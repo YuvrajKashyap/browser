@@ -25,12 +25,15 @@ try {
         throw "Expected a dedicated Chromium checkout at $revision."
     }
     if (!(Test-Path -LiteralPath ../.gclient)) { throw 'Missing parent .gclient configuration.' }
-    Invoke-Checked gclient.bat @('sync','--no-history','--shallow','--nohooks','--jobs','6','--revision',"src@$revision")
     & $git apply --reverse --check $patch 2>$null
-    if ($LASTEXITCODE -ne 0) {
-        Invoke-Checked $git @('apply','--check',$patch)
-        Invoke-Checked $git @('apply',$patch)
+    $alreadyPatched = $LASTEXITCODE -eq 0
+    if ($alreadyPatched) { Invoke-Checked $git @('apply','--reverse',$patch) }
+    try {
+        Invoke-Checked gclient.bat @('sync','--no-history','--shallow','--nohooks','--jobs','6','--revision',"src@$revision")
+    } finally {
+        if ($alreadyPatched) { Invoke-Checked $git @('apply',$patch) }
     }
+    if (!$alreadyPatched) { Invoke-Checked $git @('apply',$patch) }
     if ($PrepareOnly) { return }
 
     $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
