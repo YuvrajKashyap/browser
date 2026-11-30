@@ -53,9 +53,38 @@ def snapshot(source, destination):
     return manifest
 
 
+def restore(source, destination):
+    """Recover the verified source documents into a new offline directory."""
+    if destination.exists():
+        raise FileExistsError(destination)
+    with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
+        staged = Path(temp) / "recovered"
+        staged.mkdir()
+        with ZipFile(source) as archive:
+            names = archive.namelist()
+            if len(names) != len(set(names)) or set(names) - {*FILES, "manifest.json"}:
+                raise ValueError("Unexpected or repeated archive member")
+            manifest = json.loads(archive.read("manifest.json"))
+            hashes = manifest["sha256"]
+            if (manifest.get("format") != 1 or FILES[0] not in hashes
+                    or set(hashes) != set(names) - {"manifest.json"}):
+                raise ValueError("Invalid workspace manifest")
+            for name, expected in hashes.items():
+                digest = hashlib.sha256()
+                with archive.open(name) as reader, (staged / name).open("xb") as writer:
+                    while chunk := reader.read(1024 * 1024):
+                        digest.update(chunk)
+                        writer.write(chunk)
+                if digest.hexdigest() != expected:
+                    raise ValueError("Recovery checksum mismatch")
+        staged.rename(destination)
+    return manifest
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="Offline Arc workspace folder")
     parser.add_argument("destination", type=Path, help="New private ZIP on an NTFS volume")
     args = parser.parse_args()
-    print(json.dumps(snapshot(args.source, args.destination), indent=2))
+    action = restore if args.source.is_file() else snapshot
+    print(json.dumps(action(args.source, args.destination), indent=2))
