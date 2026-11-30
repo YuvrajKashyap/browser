@@ -28,6 +28,33 @@ def read_item(record):
     return result
 
 
+def inspect_children(items):
+    """Check every edge, including disconnected trees, without recursive calls."""
+    finished, active, issues = set(), set(), []
+    for root in items:
+        if root in finished:
+            continue
+        active.add(root)
+        stack = [(root, iter(items[root]["children"]))]
+        while stack:
+            owner, children = stack[-1]
+            try:
+                child = next(children)
+            except StopIteration:
+                active.remove(owner)
+                finished.add(owner)
+                stack.pop()
+                continue
+            if child not in items:
+                issues.append({"reason": "missing item", "owner": owner, "target": child})
+            elif child in active:
+                issues.append({"reason": "cycle", "owner": owner, "target": child})
+            elif child not in finished:
+                active.add(child)
+                stack.append((child, iter(items[child]["children"])))
+    return issues
+
+
 def inspect_workspace(sidebar, archive):
     spaces, items, favorites, issues = [], {}, [], []
     space_ids = set()
@@ -51,9 +78,7 @@ def inspect_workspace(sidebar, archive):
         if target not in items:
             issues.append({"reason": "missing item", "owner": owner, "target": target})
 
-    for identity, item in items.items():
-        for child in item["children"]:
-            validate_reference(identity, child)
+    issues.extend(inspect_children(items))
     for space in spaces:
         for root in space["roots"]:
             validate_reference(space["id"], root["item"])

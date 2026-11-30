@@ -19,3 +19,22 @@ class ArcImportTest(unittest.TestCase):
         source = {"items": ["a", {}, "a", {}], "spaces": []}
         with self.assertRaises(ValueError):
             inspect_workspace({"sidebar": {"containers": [source]}}, None)
+
+    def test_a_cycle_is_reported_without_recursion(self):
+        items = []
+        for i in range(1500):
+            items.extend([str(i), {"childrenIds": [str((i + 1) % 1500)],
+                                   "data": {"itemContainer": {}}}])
+        source = {"spaces": [], "items": items}
+        state = inspect_workspace({"sidebar": {"containers": [source]}}, None)
+        self.assertEqual(len(state["items"]), 1500)
+        self.assertEqual(state["issues"], [{"reason": "cycle", "owner": "1499", "target": "0"}])
+
+    def test_archive_is_kept_separate_from_live_items(self):
+        row = {"data": {"tab": {"savedURL": "https://example.org/"}}}
+        archive = {"items": ["archived", {"archivedAt": 123, "source": {"space": "s"},
+                                          "sidebarItem": row}]}
+        state = inspect_workspace({"sidebar": {"containers": [{"spaces": [], "items": []}]}}, archive)
+        self.assertEqual(state["items"], {})
+        self.assertEqual(state["archive"][0]["item"]["home"], "https://example.org/")
+        self.assertEqual(state["archive"][0]["archivedAt"], 123)
