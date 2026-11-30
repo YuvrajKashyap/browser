@@ -55,7 +55,35 @@ def inspect_children(items):
     return issues
 
 
-def inspect_workspace(sidebar, archive):
+def inspect_windows(document, space_ids, issues):
+    if document is None:
+        return []
+    windows = []
+    seen = set()
+    for record in document["windows"]:
+        identity = record["id"]
+        if not isinstance(identity, str) or identity in seen:
+            raise ValueError("Invalid or repeated window identity")
+        seen.add(identity)
+        space = record.get("focusedSpaceID")
+        if space is not None and space not in space_ids:
+            issues.append({"reason": "missing Space", "owner": identity, "target": space})
+        contents = record.get("contents", {})
+        panes = contents.get("splitViewState", {})
+        order = panes.get("windowContentIDs", [])
+        focused = panes.get("focusedContentID")
+        if focused is not None and focused not in order:
+            issues.append({"reason": "focus outside pane order", "owner": identity, "target": focused})
+        windows.append({"id": identity, "space": space, "panes": order, "focusedPane": focused,
+                        "contents": pairs(contents.get("windowContents", [])),
+                        "sidebarItemMap": contents.get("windowContentSidebarItemMap"),
+                        "expandedItems": record.get("expandedItems", []),
+                        "sidebarMode": record.get("sidebarMode"), "sidebarWidth": record.get("sidebarWidth"),
+                        "metrics": record.get("platformData", {}).get("windowMetrics")})
+    return windows
+
+
+def inspect_workspace(sidebar, archive, window_document=None):
     spaces, items, favorites, issues = [], {}, [], []
     space_ids = set()
     for section in sidebar["sidebar"]["containers"]:
@@ -90,7 +118,8 @@ def inspect_workspace(sidebar, archive):
             archived.append({"id": identity, "source": record.get("source"),
                              "archivedAt": record.get("archivedAt"), "reason": record.get("reason"),
                              "item": read_item(record["sidebarItem"])})
-    return {"spaces": spaces, "items": items, "favorites": favorites, "archive": archived,
+    windows = inspect_windows(window_document, space_ids, issues)
+    return {"spaces": spaces, "items": items, "favorites": favorites, "archive": archived, "windows": windows,
             "issues": issues}
 
 
@@ -98,7 +127,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     args = parser.parse_args()
-    path = args.folder / "StorableArchiveItems.json"
+    def optional_document(name):
+        path = args.folder / name
+        return json.loads(path.read_bytes()) if path.exists() else None
+
     workspace = inspect_workspace(json.loads((args.folder / "StorableSidebar.json").read_bytes()),
-                                  json.loads(path.read_bytes()) if path.exists() else None)
+                                  optional_document("StorableArchiveItems.json"),
+                                  optional_document("StorableWindows.json"))
     print(json.dumps({name: len(records) for name, records in workspace.items()}, indent=2))

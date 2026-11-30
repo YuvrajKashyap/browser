@@ -4,6 +4,20 @@ from tools.arc_import import inspect_workspace
 
 
 class ArcImportTest(unittest.TestCase):
+    def test_windows_keep_independent_space_focus_and_pane_order(self):
+        source = {"spaces": ["s", {}], "items": []}
+        windows = {"windows": [
+            {"id": "w1", "focusedSpaceID": "s", "sidebarWidth": 228,
+             "contents": {"windowContents": ["p2", {"id": "p2"}, "p1", {"id": "p1"}],
+                          "splitViewState": {"windowContentIDs": ["p1", "p2"], "focusedContentID": "p2"}}},
+            {"id": "w2", "focusedSpaceID": "lost"}]}
+        state = inspect_workspace({"sidebar": {"containers": [source]}}, None, windows)
+        first, second = state["windows"]
+        self.assertEqual((first["panes"], first["focusedPane"]), (["p1", "p2"], "p2"))
+        self.assertEqual(first["sidebarWidth"], 228)
+        self.assertEqual(second["space"], "lost")
+        self.assertEqual(state["issues"], [{"reason": "missing Space", "owner": "w2", "target": "lost"}])
+
     def test_keeps_two_placements_of_one_url_and_reports_missing_child(self):
         tab = {"data": {"tab": {"savedURL": "https://example.org/", "savedTitle": "Example"}}}
         root = {"childrenIds": ["b", "a", "gone"], "data": {"itemContainer": {}}}
