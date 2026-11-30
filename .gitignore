@@ -1,0 +1,7 @@
+/reference/
+/BROWSR_PLAN.md
+/build/
+__pycache__/
+*.exe
+*.obj
+*.json.local
