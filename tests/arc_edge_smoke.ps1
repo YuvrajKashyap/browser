@@ -67,7 +67,14 @@ public static class BrowsrEdgeWindow {
         if (near >= 0 && target >= 0) return new long[] { near, target, longest };
         System.Threading.Thread.Sleep(4);
       }
-      throw new Exception("The requested sidebar transition never reached both probes");
+      Pt pointer;
+      GetCursorPos(out pointer);
+      uint lastNear = GetPixel(screen, nearX, y);
+      uint lastTarget = GetPixel(screen, targetX, y);
+      throw new Exception(String.Format(
+          "Sidebar {0} missed its deadline. Requested pointer ({1},{2}), actual ({3},{4}), " +
+          "near and far probe colors {5:X6}/{6:X6}, first crossings {7}/{8} ms, longest sample {9} ms.",
+          page ? "dismissal" : "reveal", pointerX, y, pointer.x, pointer.y, lastNear, lastTarget, near, target, longest));
     } finally {
       if (old != IntPtr.Zero) SelectObject(mem, old);
       if (bitmap != IntPtr.Zero) DeleteObject(bitmap);

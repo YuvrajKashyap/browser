@@ -1,0 +1,434 @@
+diff --git a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.h b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.h
+--- a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.h
++++ b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.h
+@@ -5,8 +5,11 @@
+ #ifndef CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_VERTICAL_TAB_STRIP_TOP_CONTAINER_H_
+ #define CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_VERTICAL_TAB_STRIP_TOP_CONTAINER_H_
+ 
++#include <vector>
++
+ #include "base/callback_list.h"
+ #include "base/timer/timer.h"
++#include "chrome/browser/ui/spaces/space_id.h"
+ #include "ui/menus/simple_menu_model.h"
+ #include "ui/views/context_menu_controller.h"
+ #include "ui/views/layout/delegating_layout_manager.h"
+@@ -66,6 +69,11 @@
+   TabStripComboButton* GetComboButton();
+   views::LabelButton* GetCollapseButton() { return collapse_button_; }
+ 
++  views::View* GetBrowsrMenuAnchor() const;
++  void ShowBrowsrMenu(int run_types = 0);
++  bool IsBrowsrMenuShowing() const;
++  void CloseBrowsrMenu();
++
+   bool IsPositionInWindowCaption(const gfx::Point& point);
+ 
+   // views::ContextMenuController:
+@@ -91,7 +99,8 @@
+ 
+  private:
+   void OnCollapseButtonContextMenuClosed();
+-  void ShowBrowsrMenu();
++  bool GetAcceleratorForCommandId(int command_id,
++                                  ui::Accelerator* accelerator) const override;
+   void UpdateFrameControls();
+   bool UseFoldedToolbar() const;
+ 
+@@ -120,6 +129,10 @@
+ 
+   std::unique_ptr<views::ActionViewController> action_view_controller_;
+ 
++  std::vector<spaces::SpaceId> menu_space_ids_;
++  std::vector<std::unique_ptr<ui::SimpleMenuModel>> app_submenus_;
++  std::unique_ptr<ui::SimpleMenuModel> app_menu_model_;
++  std::unique_ptr<views::MenuRunner> app_menu_runner_;
+   std::unique_ptr<ui::SimpleMenuModel> context_menu_model_;
+   std::unique_ptr<views::MenuRunner> context_menu_runner_;
+   std::unique_ptr<ExpandOnHoverLock> expand_on_hover_lock_;
+diff --git a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
+--- a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
++++ b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
+@@ -10,6 +10,7 @@
+ #include "chrome/browser/ui/browser_commands.h"
+ #include "chrome/browser/ui/browser_element_identifiers.h"
+ #include "chrome/browser/ui/layout_constants.h"
++#include "chrome/browser/ui/spaces/space_model.h"
+ #include "chrome/browser/ui/tabs/organizer/organizer_panel_utils.h"
+ #include "chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_utils.h"
+ #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
+@@ -38,6 +39,12 @@
+ #include "ui/views/layout/proposed_layout.h"
+ #include "ui/views/view_class_properties.h"
+ 
++namespace {
++// Local submenu heading, outside the Chromium command range.
++constexpr int kSpacesMenu = 100000;
++constexpr int kFirstSpace = kSpacesMenu + 1;
++}  // namespace
++
+ DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(
+     VerticalTabStripTopContainer,
+     kToggleVerticalTabsExpandOnHoverElementId);
+@@ -60,8 +67,22 @@
+   collapse_button_ = AddChildButtonFor(kActionToggleCollapseVertical);
+   if (base::FeatureList::IsEnabled(stedding::kArcStyleWindow)) {
+     auto button = std::make_unique<TopContainerButton>();
+-    button->SetCallback(base::BindRepeating(&VerticalTabStripTopContainer::ShowBrowsrMenu,
+-                                            base::Unretained(this)));
++    button->SetCallback(base::BindRepeating(
++        [](VerticalTabStripTopContainer* self, const ui::Event& event) {
++          self->ShowBrowsrMenu(event.IsKeyEvent()
++              ? views::MenuRunner::SHOULD_SHOW_MNEMONICS |
++                    views::MenuRunner::INVOKED_FROM_KEYBOARD
++              : views::MenuRunner::NO_FLAGS);
++        }, base::Unretained(this)));
++#if BUILDFLAG(IS_WIN)
++    if (browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
++        !features::IsWebUIAppMenuButtonEnabled()) {
++      button->SetProperty(views::kElementIdentifierKey,
++                          kToolbarAppMenuButtonElementId);
++    }
++#endif
++    button->SetFocusBehavior(views::View::FocusBehavior::ALWAYS);
++    button->GetViewAccessibility().SetHasPopup(ax::mojom::HasPopup::kMenu);
+     button->UseBrowsrGlyph(true);
+     button->SetTooltipText(u"Browsr menu");
+     button->GetViewAccessibility().SetName(u"Browsr menu");
+@@ -432,7 +453,89 @@
+   return true;
+ }
+ 
+-void VerticalTabStripTopContainer::ShowBrowsrMenu() {
++views::View* VerticalTabStripTopContainer::GetBrowsrMenuAnchor() const {
++  return menu_button_;
++}
++
++bool VerticalTabStripTopContainer::IsBrowsrMenuShowing() const {
++  return app_menu_runner_ && app_menu_runner_->IsRunning();
++}
++
++void VerticalTabStripTopContainer::CloseBrowsrMenu() {
++  if (IsBrowsrMenuShowing()) {
++    app_menu_runner_->Cancel();
++  }
++}
++
++bool VerticalTabStripTopContainer::GetAcceleratorForCommandId(
++    int command_id, ui::Accelerator* accelerator) const {
++  auto* view = BrowserView::GetBrowserViewForBrowser(browser_);
++  return view && view->GetAcceleratorForCommandId(command_id, accelerator);
++}
++
++void VerticalTabStripTopContainer::ShowBrowsrMenu(int run_types) {
++#if BUILDFLAG(IS_WIN)
++  if (IsBrowsrMenuShowing()) {
++    return;
++  }
++  app_menu_runner_.reset();
++  app_menu_model_.reset();
++  app_submenus_.clear();
++  app_menu_model_ = std::make_unique<ui::SimpleMenuModel>(this);
++  auto& menu = *app_menu_model_;
++  using Item = std::pair<int, const char16_t*>;
++  auto group = [&](int id, const char16_t* title,
++                   std::initializer_list<Item> items) {
++    auto submenu = std::make_unique<ui::SimpleMenuModel>(this);
++    for (const auto& [command, label] : items) {
++      submenu->AddItem(command, label);
++    }
++    menu.AddSubMenu(id, title, submenu.get());
++    return app_submenus_.emplace_back(std::move(submenu)).get();
++  };
++  menu.AddItem(IDC_IMPORT_SETTINGS, u"Import from Another Browser");
++  menu.AddSeparator(ui::NORMAL_SEPARATOR);
++  menu.AddItemWithStringId(IDC_NEW_TAB, IDS_NEW_TAB);
++  menu.AddItemWithStringId(IDC_NEW_WINDOW, IDS_NEW_WINDOW);
++  menu.AddItemWithStringId(IDC_NEW_INCOGNITO_WINDOW, IDS_NEW_INCOGNITO_WINDOW);
++  menu.AddSeparator(ui::NORMAL_SEPARATOR);
++  auto* space_menu = group(kSpacesMenu, u"Spaces",
++      {{IDC_BROWSR_PREVIOUS_SPACE, u"Previous Space"}, {IDC_BROWSR_NEXT_SPACE, u"Next Space"}});
++  menu_space_ids_.clear();
++  if (auto* model = spaces::SpaceModel::From(browser_); model && !model->spaces().empty()) {
++    space_menu->AddSeparator(ui::NORMAL_SEPARATOR);
++    for (const auto& space : model->spaces()) {
++      space_menu->AddCheckItem(kFirstSpace + static_cast<int>(menu_space_ids_.size()),
++                               model->DisplayName(space->id()));
++      menu_space_ids_.push_back(space->id());
++    }
++  }
++  group(IDC_TAB_MENU, u"Tabs",
++        {{IDC_BROWSR_TOGGLE_SPACE_PIN, u"Pin or Unpin Tab"},
++         {IDC_DUPLICATE_TAB, u"Duplicate Tab"}, {IDC_RESTORE_TAB, u"Reopen Closed Tab"},
++         {IDC_SHOW_HISTORY, u"History"}, {IDC_SHOW_BOOKMARK_MANAGER, u"Bookmarks"},
++         {IDC_FIND, u"Find in Page"}});
++  menu.AddSeparator(ui::NORMAL_SEPARATOR);
++  menu.AddItem(IDC_SHOW_DOWNLOADS, u"Downloads");
++  group(IDC_EXTENSIONS_SUBMENU, u"Extensions",
++        {{IDC_MANAGE_EXTENSIONS, u"Manage Extensions"}});
++  group(IDC_DEVELOPER_MENU, u"Developer",
++        {{IDC_DEV_TOOLS, u"Developer Tools"}, {IDC_DEV_TOOLS_CONSOLE, u"JavaScript Console"},
++         {IDC_VIEW_SOURCE, u"View Page Source"}});
++  menu.AddSeparator(ui::NORMAL_SEPARATOR);
++  group(IDC_HELP_MENU, u"Help", {{IDC_ABOUT, u"About Browsr"}});
++  menu.AddItemWithStringId(IDC_OPTIONS, IDS_SETTINGS);
++  menu.AddItemWithStringId(IDC_PRINT, IDS_PRINT);
++  menu.AddSeparator(ui::NORMAL_SEPARATOR);
++  menu.AddItem(IDC_CLOSE_WINDOW, u"Close");
++  app_menu_runner_ = std::make_unique<views::MenuRunner>(
++      &menu, views::MenuRunner::HAS_MNEMONICS | run_types);
++  app_menu_runner_->RunMenuAt(GetWidget(), nullptr, menu_button_->GetBoundsInScreen(),
++                              views::MenuAnchorPosition::kTopLeft,
++                              run_types & views::MenuRunner::INVOKED_FROM_KEYBOARD
++                                  ? ui::mojom::MenuSourceType::kKeyboard
++                                  : ui::mojom::MenuSourceType::kNone);
++#else
+   context_menu_runner_.reset();
+   context_menu_model_ = std::make_unique<ui::SimpleMenuModel>(this);
+   for (auto [command, label] :
+@@ -446,6 +549,7 @@
+   context_menu_runner_->RunMenuAt(GetWidget(), nullptr, menu_button_->GetBoundsInScreen(),
+                                   views::MenuAnchorPosition::kTopLeft,
+                                   ui::mojom::MenuSourceType::kNone);
++#endif
+ }
+ 
+ void VerticalTabStripTopContainer::ShowContextMenuForViewImpl(
+@@ -498,6 +602,13 @@
+ }
+ 
+ bool VerticalTabStripTopContainer::IsCommandIdChecked(int command_id) const {
++#if BUILDFLAG(IS_WIN)
++  if (command_id >= kFirstSpace) {
++    const size_t index = command_id - kFirstSpace;
++    auto* model = index < menu_space_ids_.size() ? spaces::SpaceModel::From(browser_) : nullptr;
++    return model && model->active_id() == menu_space_ids_[index];
++  }
++#endif
+   if (command_id == IDC_TOGGLE_VERTICAL_TABS_EXPAND_ON_HOVER) {
+     return state_controller_->IsExpandOnHoverEnabled();
+   }
+@@ -505,7 +616,16 @@
+ }
+ 
+ bool VerticalTabStripTopContainer::IsCommandIdEnabled(int command_id) const {
+-  if (command_id == IDC_TOGGLE_VERTICAL_TABS_EXPAND_ON_HOVER) {
++#if BUILDFLAG(IS_WIN)
++  if (command_id >= kFirstSpace) {
++    const size_t index = command_id - kFirstSpace;
++    auto* model = index < menu_space_ids_.size() ? spaces::SpaceModel::From(browser_) : nullptr;
++    return model && model->GetSpace(menu_space_ids_[index]);
++  }
++#endif
++  if (command_id == kSpacesMenu || command_id == IDC_TAB_MENU ||
++      command_id == IDC_EXTENSIONS_SUBMENU || command_id == IDC_DEVELOPER_MENU ||
++      command_id == IDC_HELP_MENU || command_id == IDC_TOGGLE_VERTICAL_TABS_EXPAND_ON_HOVER) {
+     return true;
+   }
+   return chrome::IsCommandEnabled(browser_, command_id);
+@@ -513,6 +633,16 @@
+ 
+ void VerticalTabStripTopContainer::ExecuteCommand(int command_id,
+                                                   int event_flags) {
++#if BUILDFLAG(IS_WIN)
++  if (command_id >= kFirstSpace) {
++    const size_t index = command_id - kFirstSpace;
++    auto* model = index < menu_space_ids_.size() ? spaces::SpaceModel::From(browser_) : nullptr;
++    if (model && model->GetSpace(menu_space_ids_[index])) {
++      model->SetActiveSpace(menu_space_ids_[index]);
++    }
++    return;
++  }
++#endif
+   chrome::ExecuteCommand(browser_, command_id);
+ }
+ 
+diff --git a/chrome/browser/ui/views/toolbar/browser_app_menu_button.h b/chrome/browser/ui/views/toolbar/browser_app_menu_button.h
+--- a/chrome/browser/ui/views/toolbar/browser_app_menu_button.h
++++ b/chrome/browser/ui/views/toolbar/browser_app_menu_button.h
+@@ -19,6 +19,7 @@
+ #include "ui/views/view.h"
+ 
+ class ToolbarView;
++class VerticalTabStripTopContainer;
+ 
+ // The app menu button in the main browser window (as opposed to web app
+ // windows, which is implemented in WebAppMenuButton).
+@@ -34,7 +35,17 @@
+   // Returns true if a text is set and is visible.
+   bool IsLabelPresentAndVisible() const;
+ 
++  void SetUsesBrowsrMenu(bool enabled);
++
+   // AppMenuControl:
++  views::BubbleAnchor GetAnchor() override;
++  views::DialogDelegate* GetDialogDelegate() override;
++  views::View* GetFocusablePaneView() override;
++  void Focus(views::AccessiblePaneView* pane) override;
++  bool HasFocus() const override;
++  bool IsDrawn() const override;
++  bool IsMenuShowing() const override;
++  void CloseMenu() override;
+   void ShowMenuWithFlags(int run_types) override;
+ 
+   // Opens the app menu immediately during a drag-and-drop operation.
+@@ -65,6 +76,8 @@
+   gfx::Size GetMinimumSize() const override;
+ 
+  private:
++  VerticalTabStripTopContainer* GetBrowsrMenuHost() const;
++  bool uses_browsr_menu_ = false;
+   void OnTouchUiChanged();
+ 
+   void ButtonPressed(const ui::Event& event);
+diff --git a/chrome/browser/ui/views/toolbar/browser_app_menu_button.cc b/chrome/browser/ui/views/toolbar/browser_app_menu_button.cc
+--- a/chrome/browser/ui/views/toolbar/browser_app_menu_button.cc
++++ b/chrome/browser/ui/views/toolbar/browser_app_menu_button.cc
+@@ -12,7 +12,10 @@
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/time/time.h"
+ #include "build/branding_buildflags.h"
++#include "chrome/browser/ui/browser_element_identifiers.h"
+ #include "chrome/browser/ui/layout_constants.h"
++#include "chrome/browser/ui/views/interaction/browser_elements_views.h"
++#include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.h"
+ #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/browser/ui/views/app_menu/action_app_menu.h"
+ #include "chrome/browser/ui/views/chrome_layout_provider.h"
+@@ -42,6 +45,7 @@
+ #include "ui/views/controls/button/label_button_border.h"
+ #include "ui/views/metrics.h"
+ #include "ui/views/view.h"
++#include "ui/views/view_utils.h"
+ #include "ui/views/view_class_properties.h"
+ 
+ #if BUILDFLAG(IS_CHROMEOS)
+@@ -80,7 +84,85 @@
+   UpdateThemeBasedState();
+ }
+ 
++void BrowserAppMenuButton::SetUsesBrowsrMenu(bool enabled) {
++  if (uses_browsr_menu_ == enabled) {
++    return;
++  }
++  if (enabled) {
++    ClearProperty(views::kElementIdentifierKey);
++  }
++  uses_browsr_menu_ = enabled;
++  SetVisible(!enabled);
++  if (!enabled) {
++    SetProperty(views::kElementIdentifierKey, kToolbarAppMenuButtonElementId);
++  }
++}
++
++VerticalTabStripTopContainer* BrowserAppMenuButton::GetBrowsrMenuHost() const {
++  if (!uses_browsr_menu_ || !GetWidget()) {
++    return nullptr;
++  }
++  auto* elements = BrowserElementsViews::From(toolbar_view_->browser());
++  auto* button = elements ? elements->GetView(kToolbarAppMenuButtonElementId, true) : nullptr;
++  return button ? views::AsViewClass<VerticalTabStripTopContainer>(button->parent()) : nullptr;
++}
++
++views::BubbleAnchor BrowserAppMenuButton::GetAnchor() {
++  if (auto* host = GetBrowsrMenuHost()) {
++    return views::BubbleAnchor(host->GetBrowsrMenuAnchor());
++  }
++  return AppMenuButton::GetAnchor();
++}
++
++views::DialogDelegate* BrowserAppMenuButton::GetDialogDelegate() {
++  if (auto* host = GetBrowsrMenuHost()) {
++    return host->GetBrowsrMenuAnchor()->GetProperty(views::kAnchoredDialogKey);
++  }
++  return AppMenuButton::GetDialogDelegate();
++}
++
++views::View* BrowserAppMenuButton::GetFocusablePaneView() {
++  if (auto* host = GetBrowsrMenuHost()) {
++    return host->GetBrowsrMenuAnchor();
++  }
++  return AppMenuButton::GetFocusablePaneView();
++}
++
++void BrowserAppMenuButton::Focus(views::AccessiblePaneView* pane) {
++  if (auto* host = GetBrowsrMenuHost()) {
++    host->GetBrowsrMenuAnchor()->RequestFocus();
++  } else {
++    AppMenuButton::Focus(pane);
++  }
++}
++
++bool BrowserAppMenuButton::HasFocus() const {
++  auto* host = GetBrowsrMenuHost();
++  return host ? host->GetBrowsrMenuAnchor()->HasFocus() : AppMenuButton::HasFocus();
++}
++
++bool BrowserAppMenuButton::IsDrawn() const {
++  return GetBrowsrMenuHost() || AppMenuButton::IsDrawn();
++}
++
++bool BrowserAppMenuButton::IsMenuShowing() const {
++  auto* host = GetBrowsrMenuHost();
++  return (host && host->IsBrowsrMenuShowing()) || AppMenuButton::IsMenuShowing();
++}
++
++void BrowserAppMenuButton::CloseMenu() {
++  if (auto* host = GetBrowsrMenuHost()) {
++    host->CloseBrowsrMenu();
++  }
++  AppMenuButton::CloseMenu();
++}
++
+ void BrowserAppMenuButton::ShowMenuWithFlags(int run_types) {
++  if (auto* host = GetBrowsrMenuHost()) {
++    host->ShowBrowsrMenu(run_types);
++    return;
++  }
++
+   if (IsMenuShowing()) {
+     return;
+   }
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -713,6 +713,7 @@
+     should_display_vertical_tabs_ =
+         vertical_tab_strip_state_controller->ShouldDisplayVerticalTabs();
+   }
++  UpdateBrowsrMenuVisibility();
+   // The toolbar is only part of the window caption while the vertical tab strip
+   // is shown, so the WebUI toolbar only needs its draggable regions then.
+   if (toolbar_webview_) {
+@@ -759,9 +760,20 @@
+   }
+ }
+ 
++void ToolbarView::UpdateBrowsrMenuVisibility() {
++#if BUILDFLAG(IS_WIN)
++  if (app_menu_button_) {
++    app_menu_button_->SetUsesBrowsrMenu(should_display_vertical_tabs_ &&
++        browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
++        base::FeatureList::IsEnabled(stedding::kArcStyleWindow));
++  }
++#endif
++}
++
+ void ToolbarView::OnVerticalTabStripModeChanged(
+     tabs::VerticalTabStripStateController* controller) {
+   should_display_vertical_tabs_ = controller->ShouldDisplayVerticalTabs();
++  UpdateBrowsrMenuVisibility();
+   if (toolbar_webview_) {
+     toolbar_webview_->SetDraggableRegionsEnabled(should_display_vertical_tabs_);
+   }
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.h b/chrome/browser/ui/views/toolbar/toolbar_view.h
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.h
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.h
+@@ -376,6 +376,7 @@
+ 
+   void InitGlicContainer();
+ 
++  void UpdateBrowsrMenuVisibility();
+   void OnVerticalTabStripModeChanged(
+       tabs::VerticalTabStripStateController* controller);
+ 

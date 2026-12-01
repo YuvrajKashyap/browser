@@ -218,22 +218,27 @@ def main():
     actions = parser.add_subparsers(dest="action")
     for action in ("preview", "stage"):
         sub = actions.add_parser(action)
-        sub.add_argument("--source", type=Path, default=default_arc_folder(), help="Arc folder or verified workspace ZIP")
+        sub.add_argument("--source", type=Path, help="Arc folder or verified workspace ZIP")
         if action == "stage":
             sub.add_argument("--destination", type=Path, required=True, help="A new private local folder")
             sub.add_argument("--include-chromium", action="store_true", help="Also stage matching bookmarks, history and download records")
             selection = sub.add_mutually_exclusive_group(required=True)
             selection.add_argument("--profiles", type=int, nargs="+", metavar="NUMBER")
             selection.add_argument("--all", action="store_true")
+    gui = actions.add_parser("gui", help="Open the Arc profile picker")
+    gui.add_argument("--source", type=Path, help="Preselect an Arc folder or workspace ZIP")
+    gui.add_argument("--browser", type=Path, help="Use this built or installed Browsr executable")
     launch = actions.add_parser("open", help="Explicitly open the live pages from one staged profile")
     launch.add_argument("--browser", required=True, type=Path)
     launch.add_argument("--profile", required=True, type=Path)
     args = parser.parse_args()
-    if not args.action:
+    if args.action in (None, "gui"):
         from tools.arc_migrate_window import run
-        return run()
+        return run(getattr(args, "browser", None), getattr(args, "source", None))
     if args.action == "open":
         return open_staged(args.browser, args.profile)
+    if args.source is None:
+        args.source = default_arc_folder()
     if args.source is None:
         parser.error("Select the Arc folder or workspace ZIP with --source.")
     with tempfile.TemporaryDirectory() as temp:

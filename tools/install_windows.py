@@ -24,7 +24,7 @@ def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path, required=True)
     parser.add_argument("--destination", type=Path, default=local / "Application")
-    parser.add_argument("--profile", type=Path, default=local / "User Data")
+    parser.add_argument("--profile", type=Path, help="Existing shortcut workspace, or Browsr/User Data on first install")
     parser.add_argument("--shortcut", type=Path, help="Default: current user's Start menu/Browsr.lnk")
     parser.add_argument("--evidence", type=Path, help="Write a new JSON installation receipt here")
     return parser.parse_args()
@@ -216,7 +216,7 @@ def check_acl(folder):
         if (!([IO.Directory]::GetAccessControl($env:BROWSR_FOLDER)).AreAccessRulesProtected) {
             throw 'Runtime root still inherits parent permissions'
         }
-        foreach ($relative in @('chrome.exe','chrome.dll','locales/en-US.pak')) {
+        foreach ($relative in @('chrome.exe','chrome.dll','locales/en-US.pak','arc-importer/pythonw.exe','arc-importer/importer.zip')) {
             $acl = [IO.File]::GetAccessControl([IO.Path]::Combine($env:BROWSR_FOLDER, $relative))
             foreach ($sid in @('S-1-15-2-1','S-1-15-2-2')) {
                 $rules = @($acl.GetAccessRules($true,$true,$type) | Where-Object {
@@ -231,8 +231,24 @@ def check_acl(folder):
 
 def install(args):
     import msvcrt
-    build, dest, profile = map(full_path, (args.build, args.destination, args.profile))
+    build, dest = map(full_path, (args.build, args.destination))
     shortcut = full_path(args.shortcut or shortcut_path())
+    canonical = (shortcut == full_path(shortcut_path()) and
+                 dest == full_path(Path(os.environ["LOCALAPPDATA"]) / "Browsr" / "Application"))
+    selected_profile = args.profile
+    if selected_profile is None and canonical and shortcut.exists():
+        import re
+        # Preserve an imported daily workspace when updating with the documented
+        # install command. The shortcut publisher verifies target ownership.
+        arguments = shell("""
+            [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+            (New-Object -ComObject WScript.Shell).CreateShortcut($env:BROWSR_EXISTING).Arguments
+        """, BROWSR_EXISTING=shortcut)
+        match = re.fullmatch(r'--user-data-dir="([^"]+)" --no-default-browser-check(?: --no-first-run --browsr-import-workspace --browsr-import-launcher)?', arguments)
+        if not match:
+            raise ValueError("The existing Browsr shortcut has an unknown workspace argument")
+        selected_profile = Path(match[1])
+    profile = full_path(selected_profile or Path(os.environ["LOCALAPPDATA"]) / "Browsr" / "User Data")
     evidence = full_path(args.evidence) if args.evidence else None
     if any(a.is_relative_to(b) for a, b in [(dest, build), (build, dest), (profile, dest),
                                             (dest, profile), (profile, build), (build, profile)]):
@@ -258,6 +274,11 @@ def install(args):
         # mkdtemp and the final version directory share a filesystem. The
         # shortcut is replaced after all files and ACLs have been verified.
         with tempfile.TemporaryDirectory(prefix=".browsr-stage-", dir=dest) as temporary:
+            from tools.importer_package import importer_files
+            additional = importer_files(Path(temporary))
+            if files.keys() & additional.keys():
+                raise ValueError("Importer components overlap the Chromium archive manifest")
+            files.update(additional)
             stage = Path(temporary) / "runtime"
             stage.mkdir()
             inventory = {}
@@ -302,12 +323,21 @@ def install(args):
         # Registration is installed only for the canonical Start shortcut. A
         # custom fixture must not redirect the current user's real activator.
         if shortcut == full_path(shortcut_path()):
-            with notification_registration(helper, dest):
+            with contextlib.ExitStack() as registrations:
+                registrations.enter_context(notification_registration(helper, dest))
+                if canonical:
+                    from tools.windows_browser_registration import browser_registration
+                    registrations.enter_context(browser_registration(exe, profile, pending))
                 make_shortcut(shortcut, exe, profile, dest, pending)
+            if canonical:
+                ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, None, None)  # SHCNE_ASSOCCHANGED
         else:
             make_shortcut(shortcut, exe, profile, dest, pending)
         receipt = dict(executable=str(exe), profile=str(profile), shortcut=str(shortcut),
                        version=version, sha256=identity, files=len(inventory), import_pending=pending,
+                       default_apps_registered=canonical,
+                       importer=str(release / "Import Arc Workspace.cmd"),
+                       licenses=[name for name in inventory if name.startswith("licenses/")],
                        bytes=sum(i["bytes"] for i in inventory.values()))
         if evidence:
             with evidence.open("x", encoding="utf-8") as out:

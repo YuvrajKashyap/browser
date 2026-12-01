@@ -17,7 +17,11 @@ Use the same Windows display scale and window bounds for each reference pair. Re
 - [ ] Check the temporary Arc menu glyph against the supplied screenshot. Keep it independently replaceable with the owner's future Browsr artwork.
 - [ ] Measure menu, sidebar toggle, Back, Forward and Reload separately. Check normal, disabled, hovered, pressed and keyboard-focused appearance. Click both top-left controls with the sidebar closed.
 - [ ] Verify address position and typography, copy-link feedback, site settings and permissions. Check editing, warnings, non-web pages and fullscreen. Check extension, split and caption controls on the right.
+- [ ] Compare the two-slider site controls button and its anchored panel with the supplied Arc reference. Exercise Share URL, installed extension tiles, the pinned indicator, Add, the per-site automatic picture-in-picture switch, Secure and More. Recheck navigation, keyboard dismissal and protected warning states.
+- [ ] Compare the opened upper-left application menu with the recorded Arc menu. Check Alt+F and verify that a second upper-right three-dot launcher does not appear in the Arc-style frame. Verify About Browsr on the actual menu.
 - [ ] Check drag and resize hit targets, restore/maximize, snap, mixed DPI, secondary monitor, high contrast and reduced motion.
+
+The latest Windows reference opens the grouped application menu below the upper-left glyph. The site panel opens below the two sliders beside the address. The split control opens a separate four-direction menu. Verify the anchor, hit target, divider spacing, icons, dismissal and keyboard focus of each on the installed candidate.
 
 ## Sidebar and navigation
 
@@ -30,6 +34,7 @@ Use the same Windows display scale and window bounds for each reference pair. Re
 - [x] Exercise direct numbered Space switching, both directions of keyboard wraparound, and independent selected tabs in two windows.
 - [ ] Verify Ctrl+Tab scope, five-card order, reverse traversal, cancellation and activation on modifier release against the recorded sequence.
 - [x] On installed build b2adb24e, visit eight pages, cycle six steps while holding Ctrl, verify the underlying page remains selected, release to switch, cancel with Ctrl+Escape and use a quick Ctrl+Tab to return. Favicon click also returned a navigated pin to its original home.
+- [ ] Compare the New Tab hover tint, plus, Ctrl+T hint and neighboring Clear action with the new hover reference. Verify the command panel magnifier, selected Space tint, favicon, five visible suggestions and trailing Switch to Tab labels.
 - [ ] Exercise Ctrl+T and Ctrl+L, command search, existing-tab suggestions, paste, Escape and focus return from the web page, sidebar and fullscreen.
 - [ ] Verify pin/unpin placement, rename, reset home after navigation, double-click a Favorite, duplicate, drag between sections/windows, close/reopen and undo without merging same-URL entries.
 - [ ] Verify Space creation, renaming, theme, reorder, removal, per-window selection and profiles sharing or isolating cookies as intended.
@@ -46,21 +51,22 @@ Use the same Windows display scale and window bounds for each reference pair. Re
 - [ ] Verify native split pairs, orientation, proportions, pane order and focus. Account for every retained member of unsupported layouts.
 - [x] Exercise the native Library with archived pages, nested and empty folders, ordered children and no requests to archived URLs during import.
 - [x] Manually close a Today tab with Ctrl+W, open the native Library, restore it, switch away and back, and check the selected page and original Space.
+- [x] On installed 188b1f46, one expired Today page archived exactly once at each configured interval (12, 24, 168 and 720 hours). In each restart fixture the recent page, selected page and pin stayed open. With archiving disabled, an entry over 30 days old also stayed open past the next native timer sweep.
 - [ ] Exercise timed archiving at each interval and across sleep/restart. Check selected, pinned and playing pages, clean shutdown and exact archive counts.
 - [x] Verify private transfer of supported Chromium history and download records; inventory on-disk extensions. Preserve source backup checksums and report exceptions.
 - [x] Open the owner's staged workspace on installed build 68be2c65. The native verifier confirmed all ordered Space and tab identities, pin homes and selection in one window. Independently matched all 1,750 archive identifiers against the saved bookmark library. Inspecting the rendered window exposed Favorite icons changing on signed-out redirects and a Chromium startup banner.
 - [x] Export a used, cleanly closed Windows fixture with native clear and encrypted session journals. Restore to a fresh directory, open in installed build b2adb24e, verify the live pin and Today URL exactly once and find the original archived entry.
-- [ ] Round-trip a used Browsr profile including its pin catalog, native sessions, folder state, archive settings and bookmarks. Recheck on the installed final build.
+- [x] Round-trip a used installed 188b1f46 fixture through a fresh user-data directory. Its pin catalog, folder rows and expansion settings, archive interval, bookmarks and restored pin and Today pages matched after export. Recheck on the final package.
 
 ## Extras, distribution and everyday use
 
-- [x] On installed build 8d84c28c, identify a unique loopback website notification in Windows notification history under Browsr's registered app ID.
+- [x] On installed build 188b1f46, find the unique loopback test notification in Windows history under the registered Browsr app ID and verify Windows displays the originating host and port in its attribution field.
 - [x] Restore two Windows browser windows, including a two-pane split. Inspect the full-window capture and measure both rendered page colors. The first pane occupied 60.1% of the combined page area against the 60% source ratio.
 
 - [ ] Inspect the entire installed window in split view with each pane focused. Compare divider position, pane borders and corners, pane actions, focus indication, resizing and return to a single pane against the Windows reference.
 - [ ] Verify Browsr identity in the Start menu, taskbar, title, About, Settings, first run, permission prompts and Windows notifications. Check a real disposable notification for Browsr attribution and the originating website. Retain engine attribution in credits and use the temporary menu glyph until replacement artwork is supplied.
 
-- [ ] Verify the Ardia-inspired home background on both new-tab paths, user wallpaper settings, reduced motion and contrast. Verify the difference between an empty Space and explicitly opening home.
+- [ ] Verify the full-window Meadow oil painting from Ardia’s landing page as the default on both new-tab paths. Drag the sun past the hills into night, check grass motion and wet-paint interaction, and compare daylight and moonlight against the upstream scene. Check that the smaller painted mark, palette and uploaded photo remain selectable. Check custom wallpaper persistence, reduced motion and contrast. Verify the difference between an empty Space and explicitly opening home.
 - [ ] Check media controls, picture-in-picture, downloads, extensions and their popups, passwords/autofill, printing/PDF, find, zoom, DevTools, notifications and private browsing through the new frame.
 - [ ] Track privacy and VPN components individually with their upstream license, service dependency and actual tested integration. No VPN is bundled at this checkpoint.
 - [ ] Distinguish applicable Windows behaviors from cloud-backed or other-platform features when reviewing sync, shared items, Live Folders, Max, Easels, Notes, Boosts, Little Arc and link routing.
@@ -68,6 +74,12 @@ Use the same Windows display scale and window bounds for each reference pair. Re
 - [ ] Complete final checks on the same installed package, record failures and retests, and verify the daily shortcut uses the intended profile. Check update, external URL handling and crash recovery separately.
 
 ## Evidence
+
+The first installed Meadow build (`1e6f8cc5`) displayed the original landscape on both native new-tab pages. Dragging its sun into night produced the moon, stars and fireflies. Search accepted typed input, reduced motion displayed still day and night artwork, and a previously selected Yellow palette survived a restart. Background tabs stopped issuing drawing calls and resumed when shown. The next build (`0b72cee0`) painted the same Windows-selected photo on both pages.
+
+On `1e6f8cc5`, four fresh launches passed the upper-left menu, keyboard opening, packaged importer and New Tab hover checks. Four maximized and twenty restored-window reveal/dismiss cycles retained the folded page width while the sidebar overlay was visible. Two earlier runs under load timed out waiting for hover feedback. Separate real timer runs retained a hidden playing video in both muted and unmuted cases. Equally old paused-video and idle tabs each produced one archive entry, and both browsers closed cleanly.
+
+On installed build 51d38d52, the site-controls panel painted the six extension icons in their six distinct fixture colors, including icons loaded after opening the panel. Selecting a tile opened the real extension popup. Share URL opened its menu with Copy link. Automatic picture-in-picture changed the per-site permission in both directions, and Secure opened connection details. The address field showed the full HTTPS host at rest and the full path while editing. A local file retained its separate origin presentation.
 
 The 0f34000a installation passed the two-window maximized split fixture (60.2% against a saved 60%), timed archive across restart, workspace recovery, and delivery of a website notification under Browsr. The keyboard run passed existing-tab and archive search, recent-tab traversal and cancellation, and pinned-home navigation. That same run measured the command field 166 physical pixels right of center in a restored window.
 
@@ -80,6 +92,8 @@ On 188b1f46, the installed command overlay displayed a fixture page's distinctiv
 After the daily profile closed normally, its portable workspace export passed verification for all four included files. A separate offline restore opened all 63 browser tabs. Fifty-nine current addresses exactly matched the original transfer including duplicates. Four had advanced from mail, calendar or task Favorites to their providers' public landing or sign-in addresses in the saved session. The original pin homes were verified during import. Neither export nor the recovery check required copying account sessions.
 
 All 19 checks in the Windows acceptance runner passed on installed package 188b1f46 across the suite and one isolated retest. The populated-window test stopped when the physical pointer left the fixture during the suite. On the rerun it captured the complete populated frame, read the Add tooltip and verified the resize breakpoint. The daily Start shortcut subsequently opened this package with the intended profile. The maximized daily-window capture showed the green Space, the twelve Favorites, saved sidebar and signed-out web page. The broader interaction and visual checklist above remains open.
+
+On the 0c535da9 intermediate installation, selecting right, left, top or bottom in the visible split menu put the second test page on the corresponding side. On 38035df4, command search showed five rows, matched the reference green selection and centered the overlay to one physical pixel. The command fixture exercised history and bookmarks in a regular window and confirmed private exclusion. A real Favorite kept its current page on single click, returned home on double-click, and retained an edited home across restart. An ordinary pinned tab still returned home from a single favicon click.
 
 The private Arc behavior recordings and frame references are indexed in the local project notes. The synthetic acceptance runner is in [tools/verify_windows.ps1](tools/verify_windows.ps1). The direct Chromium revision and ordered changes are in [CHROMIUM_REVISION](CHROMIUM_REVISION) and [patches/series](patches/series).
 

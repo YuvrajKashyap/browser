@@ -4,6 +4,21 @@ from tools.arc_import import inspect_workspace
 
 
 class ArcImportTest(unittest.TestCase):
+    def test_id_bearing_record_lists_and_mixed_container_eras(self):
+        sidebar = {"sidebar": {"containers": [{
+            "spaces": [{"id": "work", "newContainerIDs": [{"pinned": {}}, "pins"],
+                        "containerIDs": ["pinned", "pins", "unpinned", "today"]}],
+            "items": [{"id": "pins", "childrenIds": []}, {"id": "today", "childrenIds": []}],
+        }]}}
+        result = inspect_workspace(sidebar, None)
+        self.assertEqual(result["spaces"][0]["roots"],
+                         [{"kind": {"pinned": {}}, "item": "pins"}, {"kind": "unpinned", "item": "today"}])
+        self.assertEqual(list(result["items"]), ["pins", "today"])
+        self.assertEqual(result["issues"], [])
+        sidebar["sidebar"]["containers"][0]["items"].append({"id": "today"})
+        with self.assertRaises(ValueError):
+            inspect_workspace(sidebar, None)
+
     def test_keeps_split_and_unknown_item_payloads_for_recovery(self):
         split = {"paneIDs": ["left", "right"], "orientation": "horizontal"}
         widget = {"url": "https://example.org", "options": {"color": "blue"}}

@@ -54,12 +54,20 @@ def check(exe, scratch):
                     if (!$id) { throw 'No Browsr Start identity' }
                     $manager=[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime]
                     $found=@($manager::History.GetHistory($id) | Where-Object { $_.Content.GetXml().Contains($env:BROWSR_MARKER) })
-                    if ($found.Count -gt 0) { 'present' } else { 'absent' }
+                    foreach ($notice in $found) {
+                        $xml = [xml]$notice.Content.GetXml()
+                        $website = $xml.SelectSingleNode("//text[@placement='attribution']")
+                        if ($website -and $website.InnerText -in @($env:BROWSR_SITE,"http://$env:BROWSR_SITE")) {
+                            'present'
+                            return
+                        }
+                    }
+                    'absent'
                 """
                 end = time.monotonic() + 25
                 while time.monotonic() < end:
-                    if shell(query, BROWSR_MARKER=marker) == "present":
-                        print("PASS Windows notification history contains this web notification under Browsr")
+                    if shell(query, BROWSR_MARKER=marker, BROWSR_SITE=origin.removeprefix("http://")) == "present":
+                        print("PASS Windows attributed the notification to Browsr and displayed its originating site")
                         return
                     time.sleep(1)
                 raise AssertionError(f"Windows did not report the fixture under Browsr. Web events: {sorted(events)}")

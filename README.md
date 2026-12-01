@@ -44,11 +44,15 @@ The native workspace patch adapts Stedding's frame, Spaces, command bar and rece
 
 ## Install the Windows build
 
-After compilation finishes, install a local copy and create a Browsr shortcut in your Start menu. Run from the repository with Python 3.11 or later.
+After compilation finishes, install a local copy and create a Browsr shortcut in your Start menu. Run from the repository with a 64-bit Windows CPython 3.11 or later installation that includes Tcl/Tk.
 
     python -m tools.install_windows --build E:/chromium/src/out/Browsr --evidence C:/path/to/new-install-receipt.json
 
-The installer copies Chromium's Windows runtime to a versioned directory under `%LOCALAPPDATA%\Browsr\Application`. Browsr uses `%LOCALAPPDATA%\Browsr\User Data` by default and runs with the build drive disconnected. Use `--profile` to select an existing Browsr user-data directory, including a workspace opened through the Arc importer. Use `--destination` to choose a different application directory. Running the installer after a rebuild verifies the files and switches the shortcut to the new version. Earlier installed versions stay available.
+The installer copies Chromium's Windows runtime to a versioned directory under `%LOCALAPPDATA%\Browsr\Application`. Browsr uses `%LOCALAPPDATA%\Browsr\User Data` by default and runs with the build drive disconnected. Use `--profile` to select an existing Browsr user-data directory, including a workspace opened through the Arc importer. Use `--destination` to choose a different application directory. Running the installer after a rebuild verifies the files and switches the shortcut to the new version. Earlier installed versions stay available. Updates preserve the workspace selected by the existing Start shortcut unless you pass a new profile. The canonical install also lists Browsr under Windows Settings > Apps > Default apps for HTTP, HTTPS, HTML and HTM. To choose it, open Default Browser Settings in the Browsr menu and make your selection in Windows. Links open in the same workspace as the Start shortcut.
+
+From an installed browser, open **Browsr menu → Import from Another Browser → Arc Workspace…**. The picker previews the available Arc profiles and Spaces. Stage selected profiles into a new folder, then choose **Open in Browsr…** to launch one with this installed version. **Other Browsers…** opens Chromium's standard importer. The release also includes **Import Arc Workspace.cmd** for launching the same picker directly. Its bundled Python/Tk runtime works without a system Python installation or the build drive.
+
+The version manifest hashes the importer, its local runtime and the licenses along with Chromium. The installation receipt lists the launcher and the packaged license files. The `licenses` directory contains Browsr's GPL license, Chromium's notice, the Stedding license and Ardia's Apache 2.0 license and attribution.
 
 **First launch with a staged Arc workspace.** Install with `--profile "C:/path/to/new-workspace/Profile 1"`, then open Browsr from Start. A pending transfer is claimed once. Later launches reopen the same profile. You can also open a staged profile explicitly through the graphical importer.
 
@@ -56,7 +60,7 @@ The installer copies Chromium's Windows runtime to a versioned directory under `
 
 Double-click **Import Arc Workspace.cmd** from the repository. The picker detects Arc's local workspace and also accepts a saved workspace ZIP. It shows the Spaces, Favorites, pins, Today tabs and archive counts for each profile. Choose a fresh destination. Staging saves a verified copy of the source documents and keeps live pages closed until you open the staged profile with Browsr.
 
-The optional Chromium profile import includes standard bookmarks when present and a consistent copy of browsing history and download records. Sign-ins and downloaded files require separate handling. Archive links and imported folder and split groups appear under **Other bookmarks → Arc Library**. Split groups in the Library retain their member links and order. The importer maps supported two-page groups to Chromium split views. More complex layouts retain their ordered links in the Library.
+The optional Chromium profile import includes standard bookmarks when present and a consistent copy of browsing history and download records. Sign-ins and downloaded files require separate handling. Archive links and imported folder and split groups appear under **Other bookmarks â†’ Arc Library**. Split groups in the Library retain their member links and order. The importer maps supported two-page groups to Chromium split views. More complex layouts retain their ordered links in the Library.
 
 For a command-line preview and staging, run:
 
@@ -73,7 +77,7 @@ Close Browsr, then choose a private ZIP outside its user-data folder. Each expor
     python -m tools.browsr_workspace restore C:/Backups/workspace.zip C:/Browsr/Restored
     & E:/chromium/src/out/Browsr/chrome.exe "--user-data-dir=C:/Browsr/Restored"
 
-Restore creates a fresh user-data directory with the selected profile as Default, sets it to reopen its previous session, and verifies the files before publishing the directory. It preserves native session records, shared Space and pin catalogs, sidebar settings, and bookmarks including the Browsr Library and archive. The ZIP is unencrypted and can contain private page addresses and serialized navigation state. Password databases, cookies, sign-in tokens, encryption keys, site storage, extension files and downloaded files are excluded. When Chromium writes both portable and encrypted session journals, export verifies matching record boundaries and copies the portable journals. Encrypted-only sessions cannot be exported.
+Restore creates a fresh user-data directory with the selected profile as Default, sets it to reopen its previous session, and verifies the files before publishing the directory. It preserves native session records, shared Space and pin catalogs, sidebar settings, the selected Meadow day/night mode, painted palette or uploaded wallpaper, and bookmarks including the Browsr Library and archive. The ZIP is unencrypted and can contain private page addresses and serialized navigation state. Password databases, cookies, sign-in tokens, encryption keys, site storage, extension files and downloaded files are excluded. When Chromium writes both portable and encrypted session journals, export verifies matching record boundaries and copies the portable journals. Encrypted-only sessions cannot be exported.
 
 ## Change the menu mark
 

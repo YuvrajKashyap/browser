@@ -1,0 +1,33 @@
+diff --git a/chrome/browser/ui/animation/browser_animation_controller.cc b/chrome/browser/ui/animation/browser_animation_controller.cc
+--- a/chrome/browser/ui/animation/browser_animation_controller.cc
++++ b/chrome/browser/ui/animation/browser_animation_controller.cc
+@@ -509,6 +509,10 @@
+       OnCancel(params);
+       current_motion_ = motion;
+       current_motion_info_ = std::move(motion_info);
++    } else if (animator_) {
++      // A reset completes this live motion synchronously. Unsubscribe its
++      // remaining timer ticks before clearing the active specification.
++      animator_->Stop();
+     }
+     OnAnimationEnded(params);
+   }
+diff --git a/chrome/browser/ui/animation/browser_animation_controller_unittest.cc b/chrome/browser/ui/animation/browser_animation_controller_unittest.cc
+--- a/chrome/browser/ui/animation/browser_animation_controller_unittest.cc
++++ b/chrome/browser/ui/animation/browser_animation_controller_unittest.cc
+@@ -274,6 +274,15 @@
+   EXPECT_FALSE(controller()->IsAnimating(kTestAnimationGroup2));
+ }
+ 
++TEST_F(BrowserAnimationControllerTest, ResetRunningMotionStopsItsTimer) {
++  controller()->Start(kTestAnimationGroup, kTestAnimationMotion1);
++  FastForwardMs(100);
++  ASSERT_TRUE(controller()->IsAnimating(kTestAnimationGroup));
++  controller()->Reset(kTestAnimationGroup, kTestAnimationMotion1);
++  FastForwardMs(1500);
++  EXPECT_FALSE(controller()->IsAnimating(kTestAnimationGroup));
++}
++
+ TEST_F(BrowserAnimationControllerTest, GetCurrentMotion) {
+   EXPECT_EQ(BrowserAnimationMotion(),
+             controller()->GetCurrentMotion(kTestAnimationGroup));

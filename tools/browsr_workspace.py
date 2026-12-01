@@ -21,7 +21,7 @@ from tools.arc_profiles import count_bookmarks
 SESSION = re.compile(r"Sessions/(Session|Tabs)_[0-9]{1,19}\Z")
 PROFILE = re.compile(r"(Default|Profile [0-9]+)\Z")
 FORMAT = "browsr-workspace-v1"
-FIXED = {"Preferences", "Bookmarks", "History"}
+FIXED = {"Preferences", "Bookmarks", "History", "background.jpg"}
 
 
 def _plain(path):
@@ -82,6 +82,23 @@ def _preferences(value):
             if not isinstance(group[key], dict):
                 raise ValueError("Invalid shared Browsr catalog")
             selected.setdefault("browsr", {}).setdefault(family, {})[key] = group[key]
+    home = browsr.get("home", {})
+    if not isinstance(home, dict):
+        raise ValueError("Invalid home preferences")
+    if "artwork_palette" in home:
+        palette = home["artwork_palette"]
+        # Nine painted palettes followed by Meadow in system, day and night modes.
+        if type(palette) is not int or not 0 <= palette <= 11:
+            raise ValueError("Invalid home artwork selection")
+        selected.setdefault("browsr", {})["home"] = {"artwork_palette": palette}
+    ntp = value.get("ntp", {})
+    if (isinstance(ntp, dict) and ntp.get("custom_background_local_to_device") is True
+            and not ntp.get("custom_background_local_to_device_id")):
+        selected["ntp"] = {"custom_background_local_to_device": True}
+        if "override_photo" in home:
+            if type(home["override_photo"]) is not bool:
+                raise ValueError("Invalid photo display preference")
+            selected.setdefault("browsr", {}).setdefault("home", {})["override_photo"] = home["override_photo"]
     archive = browsr.get("archive", {})
     if not isinstance(archive, dict):
         raise ValueError("Invalid archive preferences")
@@ -233,7 +250,7 @@ def export_workspace(user_data, destination, profile="Default", history=False):
     with _closed_profile(root), tempfile.TemporaryDirectory(dir=destination.parent) as temp:
         work = Path(temp)
         sessions = _session_paths(source)
-        watched = list(sessions.values()) + [source / "Preferences", source / "Bookmarks"]
+        watched = list(sessions.values()) + [source / "Preferences", source / "Bookmarks", source / "background.jpg"]
         if history:
             watched += [source / s for s in ("History", "History-wal", "History-journal")]
         for path in watched:
@@ -246,9 +263,13 @@ def export_workspace(user_data, destination, profile="Default", history=False):
         if not ready:
             raise ValueError("No native session contains Chromium's completed initial-state marker")
         prefs = work / "Preferences"
-        prefs.write_text(json.dumps(_preferences(json.loads((source / "Preferences").read_bytes()))),
-                         encoding="utf-8")
+        selected = _preferences(json.loads((source / "Preferences").read_bytes()))
+        prefs.write_text(json.dumps(selected), encoding="utf-8")
         files = {**sessions, "Preferences": prefs}
+        if "ntp" in selected:
+            if not (source / "background.jpg").is_file():
+                raise ValueError("The selected local wallpaper is missing from the profile")
+            files["background.jpg"] = source / "background.jpg"
         if (source / "Bookmarks").is_file():
             count_bookmarks(source / "Bookmarks")
             files["Bookmarks"] = source / "Bookmarks"
@@ -301,6 +322,8 @@ def restore_workspace(source, destination):
                     ready = True
             elif name == "Preferences":
                 prefs = json.loads(file.read_bytes())
+                if ("ntp" in prefs) != ("background.jpg" in hashes):
+                    raise ValueError("The wallpaper and its setting must be restored together")
                 if prefs != _preferences(prefs):
                     raise ValueError("Preferences contain fields outside the workspace format")
             elif name == "Bookmarks":

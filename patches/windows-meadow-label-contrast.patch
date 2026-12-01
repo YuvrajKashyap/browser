@@ -1,0 +1,50 @@
+diff --git a/ui/webui/resources/cr_components/most_visited/most_visited.css b/ui/webui/resources/cr_components/most_visited/most_visited.css
+index e9d6276..4b41c1b 100644
+--- a/ui/webui/resources/cr_components/most_visited/most_visited.css
++++ b/ui/webui/resources/cr_components/most_visited/most_visited.css
+@@ -308,6 +308,9 @@ cr-policy-indicator {
+ }
+ 
+ .tile-title span {
++  background-color: var(--most-visited-title-background, transparent);
++  border-radius: var(--most-visited-title-radius, 0);
++  padding: var(--most-visited-title-padding, 0);
+   font-weight: 400;
+   overflow: hidden;
+   text-align: center;
+diff --git a/ui/webui/resources/css/browsr_home_scene.css b/ui/webui/resources/css/browsr_home_scene.css
+index dc0dbb4..dfc822a 100644
+--- a/ui/webui/resources/css/browsr_home_scene.css
++++ b/ui/webui/resources/css/browsr_home_scene.css
+@@ -380,3 +380,31 @@ html[data-browsr-meadow] :is(#browsrSearch, cr-most-visited) {
+   margin-block: 0 12px;
+   font: inherit;
+ }
++
++/* The sky can brighten or darken independently of the system's theme. Keep
++ * small labels readable over both daylight clouds and the moonlit field. */
++:host([data-browsr-meadow]),
++html[data-browsr-meadow] {
++  --browsr-meadow-ink-surface: rgb(13 22 24 / 76%);
++}
++
++:host([data-browsr-meadow]) cr-most-visited,
++html[data-browsr-meadow] cr-most-visited {
++  --most-visited-text-color: white;
++  --most-visited-text-shadow: none;
++  --most-visited-title-background: var(--browsr-meadow-ink-surface);
++  --most-visited-title-radius: 6px;
++  --most-visited-title-padding: 2px 6px;
++}
++
++:host([data-browsr-meadow]) :is(.browsr-home-name, .browsr-artwork-picker summary),
++html[data-browsr-meadow] :is(.browsr-home-name, .browsr-artwork-picker summary) {
++  color: white;
++  background-color: var(--browsr-meadow-ink-surface);
++}
++
++:host([data-browsr-meadow]) .browsr-home-name,
++html[data-browsr-meadow] .browsr-home-name {
++  border-radius: 6px;
++  padding: 2px 6px;
++}

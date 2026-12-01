@@ -12,11 +12,17 @@ FILES = ("StorableSidebar.json", "StorableWindows.json", "StorableSessionRestora
 
 
 def pairs(entries):
-    if not isinstance(entries, list) or len(entries) % 2:
+    if not isinstance(entries, list):
         raise ValueError("Incomplete Arc key/value list")
+    if entries and all(isinstance(record, dict) for record in entries):
+        rows = ((record.get("id"), record) for record in entries)
+    else:
+        if len(entries) % 2:
+            raise ValueError("Incomplete Arc key/value list")
+        rows = zip(entries[::2], entries[1::2])
     result = {}
-    for key, value in zip(entries[::2], entries[1::2]):
-        if not isinstance(key, str) or key in result or not isinstance(value, dict):
+    for key, value in rows:
+        if not isinstance(key, str) or not key or key in result or not isinstance(value, dict):
             raise ValueError("Invalid or repeated Arc record")
         result[key] = value
     return result

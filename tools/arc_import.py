@@ -38,6 +38,21 @@ def read_item(record, identity, issues):
     return result
 
 
+def space_roots(record):
+    combined = []
+    seen = set()
+    for field in ("newContainerIDs", "containerIDs"):
+        for root in roots(record.get(field) or []):
+            kind = root["kind"]
+            if isinstance(kind, dict) and len(kind) == 1:
+                kind = next(iter(kind))
+            key = (json.dumps(kind, sort_keys=True), root["item"])
+            if key not in seen:
+                combined.append(root)
+                seen.add(key)
+    return combined
+
+
 def inspect_children(items):
     """Check every edge, including disconnected trees, without recursive calls."""
     finished, active, issues = set(), set(), []
@@ -103,7 +118,7 @@ def inspect_workspace(sidebar, archive, window_document=None):
             space_ids.add(identity)
             spaces.append({**value, "id": identity, "title": value.get("title"),
                            "profile": value.get("profile"), "appearance": value.get("customInfo"),
-                           "roots": roots(value.get("newContainerIDs") or value.get("containerIDs", []))})
+                           "roots": space_roots(value)})
         for identity, value in pairs(section.get("items", [])).items():
             if identity in items:
                 raise ValueError("Item identity collision")

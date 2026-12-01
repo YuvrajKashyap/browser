@@ -1,0 +1,51 @@
+diff --git a/chrome/browser/ui/views/commandbar/command_bar_view.h b/chrome/browser/ui/views/commandbar/command_bar_view.h
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.h
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.h
+@@ -103,7 +103,7 @@
+     std::u16string space;
+     int command = 0;
+     int64_t archive_id = 0;
+-    GURL destination;
++    GURL destination = GURL();
+     int64_t bookmark_id = 0;
+   };
+ 
+diff --git a/chrome/browser/ui/views/commandbar/command_bar_view.cc b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.cc
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+@@ -101,7 +101,7 @@
+ }
+ 
+ bool UseSystemColors(const views::View& view) {
+-  return view.GetNativeTheme()->forced_colors() != ui::ColorProviderKey::ForcedColors::kNone;
++  return view.GetWidget() && view.GetNativeTheme()->forced_colors() != ui::ColorProviderKey::ForcedColors::kNone;
+ }
+ 
+ bool Matches(const std::u16string& haystack, const std::u16string& folded_query) {
+@@ -218,6 +218,8 @@
+ }
+ 
+ CommandBarView::CommandBarView(BrowserWindowInterface* browser) : browser_(browser) {
++  GetViewAccessibility().SetRole(ax::mojom::Role::kDialog);
++  GetViewAccessibility().SetName(u"Command bar");
+   SetBackground(views::CreateRoundedRectBackground(kPanelColor, kPanelRadius));
+   SetBorder(views::CreatePaddedBorder(views::CreateRoundedRectBorder(
+       1, kPanelRadius, SkColorSetRGB(84, 84, 85)), gfx::Insets(kPanelInset)));
+@@ -266,7 +268,7 @@
+ 
+ void CommandBarView::UpdateBounds() {
+   views::View* const window = parent();
+-  if (!window) {
++  if (!window || !GetWidget()) {
+     return;
+   }
+   BrowserView* const browser_view = BrowserView::GetBrowserViewForBrowser(browser_);
+@@ -614,7 +616,7 @@
+   views::View::OnThemeChanged();
+   if (field_) {
+     const bool system = UseSystemColors(*this);
+-    const auto panel = system ? GetColorProvider()->GetColor(ui::kColorDialogBackground) : kPanelColor;
++    const auto panel = system && GetColorProvider() ? GetColorProvider()->GetColor(ui::kColorDialogBackground) : kPanelColor;
+     SetBackground(views::CreateRoundedRectBackground(panel, kPanelRadius));
+     field_->SetTextColorId(system ? ui::kColorTextfieldForeground : ui::kColorRefNeutral100);
+     field_->SetPlaceholderTextColorId(system ? ui::kColorTextfieldForegroundPlaceholder : ui::kColorRefNeutral80);

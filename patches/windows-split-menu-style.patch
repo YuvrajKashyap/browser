@@ -1,0 +1,113 @@
+--- a/chrome/browser/ui/views/toolbar/split_tabs_button.cc
++++ b/chrome/browser/ui/views/toolbar/split_tabs_button.cc
+@@ -198,11 +198,12 @@
+     menu_runner_.reset();
+     menu_model_adapter_.reset();
+     add_split_menu_ = std::make_unique<ui::SimpleMenuModel>(this);
+-    add_split_menu_->AddTitle(u"Split View Controls Menu");
+-    add_split_menu_->AddItemWithIcon(0, u"Add Right Split", ui::ImageModel::FromVectorIcon(kSplitSceneRightIcon, ui::kColorMenuIcon));
+-    add_split_menu_->AddItemWithIcon(1, u"Add Left Split", ui::ImageModel::FromVectorIcon(kSplitSceneLeftIcon, ui::kColorMenuIcon));
+-    add_split_menu_->AddItemWithIcon(2, u"Add Top Split", ui::ImageModel::FromVectorIcon(kSplitSceneUpIcon, ui::kColorMenuIcon));
+-    add_split_menu_->AddItemWithIcon(3, u"Add Bottom Split", ui::ImageModel::FromVectorIcon(kSplitSceneDownIcon, ui::kColorMenuIcon));
++    add_split_menu_->AddItem(4, u"Split View Controls Menu");
++    add_split_menu_->SetEnabledAt(0, false);
++    add_split_menu_->AddItemWithIcon(0, u"Add Right Split", ui::ImageModel::FromVectorIcon(kBrowsrSplitAddRightIcon, ui::kColorMenuIcon, 16));
++    add_split_menu_->AddItemWithIcon(1, u"Add Left Split", ui::ImageModel::FromVectorIcon(kBrowsrSplitAddLeftIcon, ui::kColorMenuIcon, 16));
++    add_split_menu_->AddItemWithIcon(2, u"Add Top Split", ui::ImageModel::FromVectorIcon(kBrowsrSplitAddTopIcon, ui::kColorMenuIcon, 16));
++    add_split_menu_->AddItemWithIcon(3, u"Add Bottom Split", ui::ImageModel::FromVectorIcon(kBrowsrSplitAddBottomIcon, ui::kColorMenuIcon, 16));
+     add_split_menu_->SetElementIdentifierAt(1, kAddRightSplit);
+     add_split_menu_->SetElementIdentifierAt(2, kAddLeftSplit);
+     add_split_menu_->SetElementIdentifierAt(3, kAddTopSplit);
+--- a/chrome/app/vector_icons/BUILD.gn
++++ b/chrome/app/vector_icons/BUILD.gn
+@@ -66,6 +66,10 @@
+     "browser_tools_touch_old.icon",
+     "browser_tools_update_chrome_refresh_old.icon",
+     "browser_tools_update_old.icon",
++    "browsr_split_add_bottom.icon",
++    "browsr_split_add_left.icon",
++    "browsr_split_add_right.icon",
++    "browsr_split_add_top.icon",
+     "brush_filled.icon",
+     "cast.icon",
+     "cast_chrome_refresh_old.icon",
+--- /dev/null
++++ b/chrome/app/vector_icons/browsr_split_add_bottom.icon
+@@ -0,0 +1,17 @@
++// Copyright 2026 Browsr contributors.
++// SPDX-License-Identifier: GPL-3.0-only
++
++CANVAS_DIMENSIONS, 16,
++STROKE, 1.f,
++CAP_SQUARE,
++MOVE_TO, 2, 3,
++LINE_TO, 13, 3,
++LINE_TO, 13, 13,
++LINE_TO, 2, 13,
++CLOSE,
++MOVE_TO, 2, 10,
++LINE_TO, 13, 10,
++MOVE_TO, 5.5f, 13,
++LINE_TO, 9.5f, 13,
++MOVE_TO, 7.5f, 11,
++LINE_TO, 7.5f, 15,
+--- /dev/null
++++ b/chrome/app/vector_icons/browsr_split_add_left.icon
+@@ -0,0 +1,17 @@
++// Copyright 2026 Browsr contributors.
++// SPDX-License-Identifier: GPL-3.0-only
++
++CANVAS_DIMENSIONS, 16,
++STROKE, 1.f,
++CAP_SQUARE,
++MOVE_TO, 2, 3,
++LINE_TO, 13, 3,
++LINE_TO, 13, 13,
++LINE_TO, 2, 13,
++CLOSE,
++MOVE_TO, 6, 3,
++LINE_TO, 6, 13,
++MOVE_TO, 0, 8,
++LINE_TO, 4, 8,
++MOVE_TO, 2, 6,
++LINE_TO, 2, 10,
+--- /dev/null
++++ b/chrome/app/vector_icons/browsr_split_add_right.icon
+@@ -0,0 +1,17 @@
++// Copyright 2026 Browsr contributors.
++// SPDX-License-Identifier: GPL-3.0-only
++
++CANVAS_DIMENSIONS, 16,
++STROKE, 1.f,
++CAP_SQUARE,
++MOVE_TO, 2, 3,
++LINE_TO, 13, 3,
++LINE_TO, 13, 13,
++LINE_TO, 2, 13,
++CLOSE,
++MOVE_TO, 9, 3,
++LINE_TO, 9, 13,
++MOVE_TO, 11, 8,
++LINE_TO, 15, 8,
++MOVE_TO, 13, 6,
++LINE_TO, 13, 10,
+--- /dev/null
++++ b/chrome/app/vector_icons/browsr_split_add_top.icon
+@@ -0,0 +1,17 @@
++// Copyright 2026 Browsr contributors.
++// SPDX-License-Identifier: GPL-3.0-only
++
++CANVAS_DIMENSIONS, 16,
++STROKE, 1.f,
++CAP_SQUARE,
++MOVE_TO, 2, 3,
++LINE_TO, 13, 3,
++LINE_TO, 13, 13,
++LINE_TO, 2, 13,
++CLOSE,
++MOVE_TO, 2, 6,
++LINE_TO, 13, 6,
++MOVE_TO, 5.5f, 3,
++LINE_TO, 9.5f, 3,
++MOVE_TO, 7.5f, 1,
++LINE_TO, 7.5f, 5,

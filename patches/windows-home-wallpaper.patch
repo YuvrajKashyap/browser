@@ -1,0 +1,176 @@
+diff --git a/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.ts b/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.ts
+index 8cfc7a0..73f4cc2 100644
+--- a/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.ts
++++ b/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.ts
+@@ -20,7 +20,11 @@ callbackRouter.setTheme.addListener(theme => {
+   const backgroundImage = `image-set(
+       url(chrome://theme/IDR_THEME_NTP_BACKGROUND?${theme.id}) 1x,
+       url(chrome://theme/IDR_THEME_NTP_BACKGROUND@2x?${theme.id}) 2x)`;
+-  style.backgroundImage = theme.hasCustomBackground ? backgroundImage : 'unset';
++  // Clear the inline property on reset so the normal theme gradient is visible.
++  style.backgroundImage = theme.uploadedBackgroundUrl ?
++      `url("${theme.uploadedBackgroundUrl}")` :
++      (theme.hasCustomBackground ? backgroundImage : '');
++  style.backgroundSize = theme.uploadedBackgroundUrl ? 'cover' : '';
+   style.backgroundRepeat = theme.backgroundTiling;
+   style.backgroundPosition = theme.backgroundPosition;
+   style.setProperty('--ntp-theme-text-color', skColorToRgba(theme.textColor));
+diff --git a/chrome/browser/ui/webui/new_tab_page_third_party/BUILD.gn b/chrome/browser/ui/webui/new_tab_page_third_party/BUILD.gn
+index 964590c..3285a07 100644
+--- a/chrome/browser/ui/webui/new_tab_page_third_party/BUILD.gn
++++ b/chrome/browser/ui/webui/new_tab_page_third_party/BUILD.gn
+@@ -25,6 +25,7 @@ source_set("new_tab_page_third_party") {
+   public_deps = [
+     ":mojo_bindings",
+     "//chrome/browser/themes",
++    "//components/themes",
+     "//chrome/common",
+     "//content/public/browser",
+     "//ui/webui",
+@@ -68,6 +69,9 @@ source_set("impl") {
+   # through the ColorProvider, exactly like the first-party WebUI NTP.
+   if (!is_android) {
+     deps += [
++      "//chrome/browser/search/background",
++      "//chrome/browser/ui/webui/new_tab_page",
++      "//chrome/browser/ui/webui/new_tab_page:core",
+       "//chrome/browser/ui/webui/ntp:ntp_resource_cache",
+       "//chrome/browser/ui/webui/util",
+     ]
+diff --git a/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party.mojom b/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party.mojom
+index 807082e..b84cc81 100644
+--- a/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party.mojom
++++ b/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party.mojom
+@@ -22,6 +22,8 @@ struct Theme {
+   string background_position;
+   // True if custom background is set.
+   bool has_custom_background;
++  // Supplied by the profile's upload service; arbitrary web URLs are excluded.
++  string uploaded_background_url;
+ 
+   // Theme settings for the NTP MV tiles.
+   most_visited.mojom.MostVisitedTheme most_visited;
+diff --git a/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_handler.cc b/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_handler.cc
+index c33be69..ab28e77 100644
+--- a/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_handler.cc
++++ b/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_handler.cc
+@@ -21,6 +21,8 @@
+ #include "ui/native_theme/native_theme.h"
+ 
+ #if !BUILDFLAG(IS_ANDROID)
++#include "chrome/browser/search/background/ntp_custom_background_service.h"
++#include "chrome/browser/search/background/ntp_custom_background_service_factory.h"
+ #include "chrome/browser/ui/webui/ntp/ntp_resource_cache.h"
+ #include "chrome/browser/ui/webui/util/webui_util_desktop.h"
+ #endif
+@@ -40,6 +42,10 @@ NewTabPageThirdPartyHandler::NewTabPageThirdPartyHandler(
+ #if BUILDFLAG(IS_ANDROID)
+   native_theme_observation_.Observe(ui::NativeTheme::GetInstanceForNativeUi());
+   Observe(web_contents);
++#else
++  if (auto* service = NtpCustomBackgroundServiceFactory::GetForProfile(profile_)) {
++    background_observation_.Observe(service);
++  }
+ #endif
+ }
+ 
+@@ -47,6 +53,16 @@ NewTabPageThirdPartyHandler::~NewTabPageThirdPartyHandler() {
+   ThemeServiceFactory::GetForProfile(profile_)->RemoveObserver(this);
+ }
+ 
++#if !BUILDFLAG(IS_ANDROID)
++void NewTabPageThirdPartyHandler::OnCustomBackgroundImageUpdated() {
++  NotifyAboutTheme();
++}
++
++void NewTabPageThirdPartyHandler::OnNtpCustomBackgroundServiceShuttingDown() {
++  background_observation_.Reset();
++}
++#endif
++
+ void NewTabPageThirdPartyHandler::UpdateTheme() {
+   NotifyAboutTheme();
+ }
+@@ -94,6 +110,15 @@ void NewTabPageThirdPartyHandler::NotifyAboutTheme() {
+         theme_provider->HasCustomImage(IDR_THEME_NTP_BACKGROUND);
+     theme->id = profile_->GetPrefs()->GetString(prefs::kCurrentThemeID);
+   }
++  if (background_observation_.IsObserving()) {
++    const auto background = background_observation_.GetSource()->GetCustomBackground();
++    if (background && background->is_uploaded_image) {
++      theme->uploaded_background_url = background->custom_background_url.spec();
++      theme->has_custom_background = true;
++      theme->background_position = "center";
++      theme->background_tiling = "no-repeat";
++    }
++  }
+ #endif  // BUILDFLAG(IS_ANDROID)
+   theme->most_visited = std::move(most_visited);
+   page_->SetTheme(std::move(theme));
+diff --git a/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_handler.h b/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_handler.h
+index 8677de7..62962f6 100644
+--- a/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_handler.h
++++ b/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_handler.h
+@@ -17,8 +17,11 @@
+ #include "ui/native_theme/native_theme.h"
+ #include "ui/native_theme/native_theme_observer.h"
+ 
+-#if BUILDFLAG(IS_ANDROID)
+ #include "base/scoped_observation.h"
++#if !BUILDFLAG(IS_ANDROID)
++#include "components/themes/ntp_custom_background_service_observer.h"
++class NtpCustomBackgroundService;
++#else
+ #include "content/public/browser/web_contents_observer.h"
+ #endif
+ 
+@@ -33,6 +36,8 @@ class NewTabPageThirdPartyHandler
+       public ThemeServiceObserver,
+ #if BUILDFLAG(IS_ANDROID)
+       public content::WebContentsObserver,
++#else
++      public NtpCustomBackgroundServiceObserver,
+ #endif
+       public ui::NativeThemeObserver {
+  public:
+@@ -68,6 +73,13 @@ class NewTabPageThirdPartyHandler
+ #endif
+   void NotifyAboutTheme();
+ 
++#if !BUILDFLAG(IS_ANDROID)
++  void OnCustomBackgroundImageUpdated() override;
++  void OnNtpCustomBackgroundServiceShuttingDown() override;
++  base::ScopedObservation<NtpCustomBackgroundService, NtpCustomBackgroundServiceObserver>
++      background_observation_{this};
++#endif
++
+   raw_ptr<Profile> profile_;
+   raw_ptr<content::WebContents> web_contents_;
+ 
+diff --git a/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_ui.cc b/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_ui.cc
+index f9f702f..5d90e8c 100644
+--- a/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_ui.cc
++++ b/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_ui.cc
+@@ -20,6 +20,10 @@
+ #include "chrome/browser/ui/webui/page_not_available_for_guest/page_not_available_for_guest_ui.h"
+ #include "chrome/browser/ui/webui/theme_source.h"
+ #include "chrome/common/pref_names.h"
++#if !BUILDFLAG(IS_ANDROID)
++#include "chrome/browser/ui/webui/new_tab_page/untrusted_source.h"
++#include "content/public/common/url_constants.h"
++#endif
+ #include "chrome/common/url_constants.h"
+ #include "chrome/common/webui_url_constants.h"
+ #include "chrome/grit/generated_resources.h"
+@@ -191,6 +195,11 @@ NewTabPageThirdPartyUI::NewTabPageThirdPartyUI(content::WebUI* web_ui)
+       profile_(Profile::FromWebUI(web_ui)),
+       web_contents_(web_ui->GetWebContents()) {
+   CreateAndAddNewTabPageThirdPartyUiHtmlSource(profile_, web_contents_);
++#if !BUILDFLAG(IS_ANDROID)
++  // An uploaded image has the same untrusted origin on both new-tab pages.
++  web_ui->AddRequestableScheme(content::kChromeUIUntrustedScheme);
++  content::URLDataSource::Add(profile_, std::make_unique<UntrustedSource>(profile_));
++#endif
+   content::URLDataSource::Add(
+       profile_, std::make_unique<FaviconSource>(
+                     profile_, chrome::FaviconUrlFormat::kFavicon2));

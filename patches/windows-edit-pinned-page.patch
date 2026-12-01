@@ -1,0 +1,240 @@
+diff --git a/chrome/browser/ui/spaces/browsr_pin_editor.h b/chrome/browser/ui/spaces/browsr_pin_editor.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/spaces/browsr_pin_editor.h
+@@ -0,0 +1,16 @@
++// Copyright 2026 The Browsr Authors
++// SPDX-License-Identifier: GPL-3.0-only
++
++#ifndef CHROME_BROWSER_UI_SPACES_BROWSR_PIN_EDITOR_H_
++#define CHROME_BROWSER_UI_SPACES_BROWSR_PIN_EDITOR_H_
++
++class GURL;
++namespace tabs {
++class TabInterface;
++}
++namespace spaces {
++bool CanEditPinnedPage(tabs::TabInterface* tab);
++bool UpdatePinnedPage(tabs::TabInterface* tab, const GURL& address);
++}
++
++#endif  // CHROME_BROWSER_UI_SPACES_BROWSR_PIN_EDITOR_H_
+diff --git a/chrome/browser/ui/spaces/space_model.cc b/chrome/browser/ui/spaces/space_model.cc
+--- a/chrome/browser/ui/spaces/space_model.cc
++++ b/chrome/browser/ui/spaces/space_model.cc
+@@ -3,6 +3,8 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/ui/spaces/space_model.h"
++#include "chrome/browser/ui/spaces/browsr_pin_editor.h"
++#include "components/prefs/scoped_user_pref_update.h"
+ 
+ #include <algorithm>
+ #include <tuple>
+@@ -967,19 +969,57 @@
+   return it == tab_spaces_.end() || it->second == active_id_;
+ }
+ 
++namespace {
++PrefService* EditablePinCatalog(tabs::TabInterface* tab) {
++  if (!tab || !tab->GetContents())
++    return nullptr;
++  auto* window = tab->GetBrowserWindowInterface();
++  const auto* model = SpaceModel::From(window);
++  if (!model || (!tab->IsPinned() && !model->IsSpacePinned(tab)) ||
++      window->GetProfile()->IsOffTheRecord())
++    return nullptr;
++  auto* prefs = window->GetProfile()->GetPrefs();
++  if (!prefs->FindPreference(tabs::kBrowsrSharedPins))
++    return nullptr;
++  const auto* records = prefs->GetDict(tabs::kBrowsrSharedPins).FindDict("records");
++  return records && records->FindDict(SharedPinIdentity::Read(tab->GetContents()))
++             ? prefs
++             : nullptr;
++}
++}  // namespace
++
++bool CanEditPinnedPage(tabs::TabInterface* tab) {
++  return EditablePinCatalog(tab) != nullptr;
++}
++
++bool UpdatePinnedPage(tabs::TabInterface* tab, const GURL& address) {
++  if (!address.is_valid() || !address.SchemeIsHTTPOrHTTPS() ||
++      address.has_username() || address.has_password())
++    return false;
++  auto* prefs = EditablePinCatalog(tab);
++  if (!prefs)
++    return false;
++  ScopedDictPrefUpdate catalog(prefs, tabs::kBrowsrSharedPins);
++  auto* record = catalog->FindDict("records")->FindDict(
++      SharedPinIdentity::Read(tab->GetContents()));
++  record->Set("home", address.spec());
++  return true;
++}
++
+ GURL SpaceModel::PinHome(const tabs::TabInterface* tab) const {
+-  if (tab) {
+-    const auto it = pin_homes_.find(tab->GetHandle());
+-    if (it != pin_homes_.end()) return it->second;
+-    // Favorites keep their canonical home with the stable per-profile pin ID.
+-    // Never infer it from the current page, which can be a signed-out redirect.
+-    if (tab->IsPinned() && shared_prefs_ && tab->GetContents()) {
+-      const auto* records = shared_prefs_->GetDict(tabs::kBrowsrSharedPins).FindDict("records");
+-      const auto* pin = records ? records->FindDict(SharedPinIdentity::Read(tab->GetContents())) : nullptr;
+-      if (const auto* home = pin ? pin->FindString("home") : nullptr) return GURL(*home);
+-    }
+-  }
+-  return GURL();
++  if (!tab || (!tab->IsPinned() && !IsSpacePinned(tab)))
++    return {};
++  // The catalog is authoritative across windows, including the short interval
++  // between another window's edit and this window's queued reconciliation.
++  if (shared_prefs_ && tab->GetContents() &&
++      shared_prefs_->FindPreference(tabs::kBrowsrSharedPins)) {
++    const auto* records = shared_prefs_->GetDict(tabs::kBrowsrSharedPins).FindDict("records");
++    const auto* pin = records ? records->FindDict(SharedPinIdentity::Read(tab->GetContents())) : nullptr;
++    if (const auto* home = pin ? pin->FindString("home") : nullptr)
++      return GURL(*home);
++  }
++  const auto it = pin_homes_.find(tab->GetHandle());
++  return it != pin_homes_.end() ? it->second : GURL();
+ }
+ 
+ bool SpaceModel::IsSpacePinned(const tabs::TabInterface* tab) const {
+@@ -1294,8 +1334,14 @@
+       strip->SetTabPinned(strip->GetIndexOfTab(tab), favorite);
+     SetSpacePinned(tab, !favorite);
+     if (!favorite) {
+-      if (auto* home = entry->FindString("home"))
+-        pin_homes_.insert_or_assign(handle, GURL(*home));
++      if (const auto* home = entry->FindString("home")) {
++        const GURL address(*home);
++        const auto old = pin_homes_.find(handle);
++        if (address.is_valid() && (old == pin_homes_.end() || old->second != address)) {
++          pin_homes_.insert_or_assign(handle, address);
++          SaveTabToSession(tab, SpaceForTab(tab));
++        }
++      }
+     }
+   }
+   bool added = false;
+diff --git a/chrome/browser/ui/tabs/tab_menu_model.cc b/chrome/browser/ui/tabs/tab_menu_model.cc
+--- a/chrome/browser/ui/tabs/tab_menu_model.cc
++++ b/chrome/browser/ui/tabs/tab_menu_model.cc
+@@ -11,6 +11,13 @@
+ #include "base/containers/flat_set.h"
+ #include "base/feature_list.h"
+ #include "base/functional/bind.h"
++#include "base/functional/callback_helpers.h"
++#include "base/strings/utf_string_conversions.h"
++#include "chrome/browser/ui/dialogs/browser_dialogs.h"
++#include "chrome/browser/ui/spaces/browsr_pin_editor.h"
++#include "chrome/browser/ui/spaces/space_model.h"
++#include "chrome/browser/ui/spaces/tab_space_restore_data.h"
++#include "ui/base/models/dialog_model.h"
+ #include "base/i18n/rtl.h"
+ #include "base/metrics/user_metrics.h"
+ #include "build/build_config.h"
+@@ -77,6 +84,36 @@
+ 
+ namespace {
+ constexpr int kTabMenuIconSize = 16;
++// A tab-menu-local action, below the first dynamic submenu range.
++constexpr int kEditPinnedPage = 62;
++static_assert(tabs::CommandSpaceUnpin < kEditPinnedPage);
++DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kPinnedPageAddress);
++
++void ShowPinnedPageEditor(tabs::TabInterface* tab) {
++  if (!spaces::CanEditPinnedPage(tab))
++    return;
++  auto* window = tab->GetBrowserWindowInterface();
++  ui::DialogModel::Builder dialog;
++  dialog.SetTitle(u"Edit Pinned Page")
++      .AddTextfield(kPinnedPageAddress, u"Web address (http:// or https://)",
++                    base::UTF8ToUTF16(spaces::SpaceModel::From(window)->PinHome(tab).spec()))
++      .AddOkButton(base::BindRepeating(
++          [](base::WeakPtr<tabs::TabInterface> target,
++             base::WeakPtr<BrowserWindowInterface> owner, const std::string& pin_id,
++             ui::DialogModel* model) {
++            if (!target || !owner || target->GetBrowserWindowInterface() != owner.get() ||
++                !spaces::CanEditPinnedPage(target.get()) ||
++                spaces::SharedPinIdentity::Read(target->GetContents()) != pin_id)
++              return true;
++            return spaces::UpdatePinnedPage(target.get(),
++                GURL(model->GetTextfieldByUniqueId(kPinnedPageAddress)->text()));
++          }, tab->GetWeakPtr(), window->GetWeakPtr(),
++          spaces::SharedPinIdentity::Read(tab->GetContents()), dialog.model()),
++          ui::DialogModel::Button::Params().SetLabel(u"Save"))
++      .AddCancelButton(base::DoNothing())
++      .SetInitiallyFocusedField(kPinnedPageAddress);
++  chrome::ShowBrowserModal(window, dialog.Build());
++}
+ }
+ 
+ DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(TabMenuModel, kAddANoteTabMenuItem);
+@@ -529,6 +566,8 @@
+   // Clear line, unlike the essentials pin above. The tab strip controller
+   // enables exactly one of the pair from the window's SpaceModel.
+   if (base::FeatureList::IsEnabled(stedding::kArcStyleWindow)) {
++    if (spaces::CanEditPinnedPage(context_tab_ptr))
++      AddItem(kEditPinnedPage, u"Edit Pinned Page");
+     AddItem(TabStripModel::CommandSpacePin, u"Pin to This Space");
+     AddItem(TabStripModel::CommandSpaceUnpin, u"Unpin from This Space");
+   }
+@@ -738,6 +777,8 @@
+ // Overridden to check if the enabled status of the item
+ // should be evaluated by the extension matcher instead of the simple model.
+ bool TabMenuModel::IsEnabledAt(size_t index) const {
++  if (GetCommandIdAt(index) == kEditPinnedPage)
++    return spaces::CanEditPinnedPage(tab_interface_.get());
+ #if BUILDFLAG(ENABLE_EXTENSIONS)
+   if (auto* matcher = GetMatcherIfExtension(index)) {
+     return matcher->IsCommandIdEnabled(GetCommandIdAt(index));
+@@ -764,6 +805,10 @@
+ // Overridden to execute core context menu command logic on activation for
+ // extension items.
+ void TabMenuModel::ActivatedAt(size_t index, int event_flags) {
++  if (GetCommandIdAt(index) == kEditPinnedPage) {
++    ShowPinnedPageEditor(tab_interface_.get());
++    return;
++  }
+ #if BUILDFLAG(ENABLE_EXTENSIONS)
+   if (auto* matcher = GetMatcherIfExtension(index)) {
+     content::WebContents* web_contents =
+diff --git a/chrome/browser/ui/spaces/space_model_window_unittest.cc b/chrome/browser/ui/spaces/space_model_window_unittest.cc
+--- a/chrome/browser/ui/spaces/space_model_window_unittest.cc
++++ b/chrome/browser/ui/spaces/space_model_window_unittest.cc
+@@ -15,6 +15,7 @@
+ 
+ #include "chrome/browser/ui/browser.h"
+ #include "chrome/browser/ui/spaces/space.h"
++#include "chrome/browser/ui/spaces/browsr_pin_editor.h"
+ #include "chrome/browser/ui/spaces/space_model.h"
+ #include "chrome/browser/ui/spaces/tab_space_restore_data.h"
+ #include "chrome/browser/ui/tabs/tab_model.h"
+@@ -328,6 +329,25 @@
+   EXPECT_EQ(nullptr, SpaceModel::From(browser()));
+ }
+ }  // namespace
++TEST_F(SpaceWindowTest, EditingPinnedPageKeepsNavigationAndOtherPinsIntact) {
++  auto* first = OpenTab();
++  auto* second = OpenTab();
++  EXPECT_FALSE(UpdatePinnedPage(second, GURL("https://new.test/")));
++  model().SetSpacePinned(first, true);
++  model().SetSpacePinned(second, true);
++  const GURL original = first->GetContents()->GetLastCommittedURL();
++  const GURL new_home("https://example.com/new-home#details");
++  EXPECT_FALSE(UpdatePinnedPage(first, GURL("javascript:void(0)")));
++  EXPECT_FALSE(UpdatePinnedPage(first, GURL("https://user:secret@example.com/")));
++  ASSERT_TRUE(UpdatePinnedPage(first, new_home));
++  EXPECT_EQ(new_home, model().PinHome(first));
++  EXPECT_EQ(original, first->GetContents()->GetLastCommittedURL());
++  EXPECT_EQ(original, model().PinHome(second));
++  model().SetSpacePinned(first, false);
++  EXPECT_FALSE(UpdatePinnedPage(first, original));
++  EXPECT_TRUE(model().PinHome(first).is_empty());
++}
++
+ TEST_F(SpaceWindowTest, SpacePinKeepsFirstCommittedHomeUntilUnpinned) {
+   auto* tab = OpenTab();
+   model().SetSpacePinned(tab, true);

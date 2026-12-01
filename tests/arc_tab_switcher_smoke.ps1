@@ -103,28 +103,60 @@ Chord 84
 [void](Wait-Until { $uia::FocusedElement.Current.ControlType -eq $types::Edit } 'Ctrl+T did not focus the command field')
 $fieldBox=$uia::FocusedElement.Current.BoundingRectangle
 $windowBox=$window.Current.BoundingRectangle
-$offset=($fieldBox.Left+$fieldBox.Width/2)-($windowBox.Left+$windowBox.Width/2)
+$namedDialog = New-Object System.Windows.Automation.PropertyCondition($uia::NameProperty,'Command bar')
+$panel = $window.FindFirst($all,$namedDialog)
+if (!$panel) { throw 'Could not identify the accessible command palette.' }
+$panelBox = $panel.Current.BoundingRectangle
+$visibleRows = @(Elements $types::Button | Where-Object {
+    $r = $_.Current.BoundingRectangle
+    $mid = $r.Top + $r.Height / 2
+    !$_.Current.IsOffscreen -and $r.Width -gt $panelBox.Width * .6 -and
+        $r.Left -ge $panelBox.Left -and $r.Right -le $panelBox.Right + 1 -and
+        $mid -gt $fieldBox.Bottom -and $mid -lt $panelBox.Bottom
+})
+if ($visibleRows.Count -ne 5) { throw "Expected five visible command rows. Found $($visibleRows.Count)." }
+$offset=($panelBox.Left+$panelBox.Width/2)-($windowBox.Left+$windowBox.Width/2)
 Write-Output "Command field '$($uia::FocusedElement.Current.Name)' at $fieldBox in window $windowBox (horizontal center offset $offset px)"
 if ($CommandCapture) {
     $capture = @'
 import ctypes
 import sys
-from tests.arc_visual_smoke import print_window, windows
+from tests.arc_visual_smoke import windows
+from ctypes import wintypes
+from PIL import ImageGrab
+import time
 
 pid, hwnd = map(int, sys.argv[1:3])
 if not any(h == hwnd and title.startswith('AnchorHome -') for h, title in windows(pid)):
     raise RuntimeError('Expected the synthetic keyboard test window')
 ctypes.windll.user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
-image = print_window(hwnd)
-image.save(sys.argv[3])
-x, y, width, height = map(int, sys.argv[4:8])
-row_icon = image.crop((x, y, x + width, y + height))
+left, top, width, height, row_top, row_width, row_height = map(int, sys.argv[4:11])
+# Command bar is a separate owned popup layered over the browser HWND.
+def owns_crop():
+    for across in range(left + 2, left + width - 1, 12):
+        for down in range(top + 2, top + height - 1, 12):
+            owner = wintypes.DWORD()
+            hit = ctypes.windll.user32.WindowFromPoint(wintypes.POINT(across, down))
+            ctypes.windll.user32.GetWindowThreadProcessId(hit, ctypes.byref(owner))
+            if owner.value != pid: return False
+    return True
+time.sleep(.25)
+if not owns_crop(): raise RuntimeError("The fixture command popup is covered")
+popup = ImageGrab.grab(bbox=(left, top, left+width, top+height), all_screens=True)
+if not owns_crop(): raise RuntimeError("Focus changed while capturing command rows")
+popup.save(sys.argv[3])
+row_icon = popup.crop((0, row_top - top, row_width, row_top - top + row_height))
+selected = (66, 105, 70)
+match = sum(n for n, rgb in row_icon.getcolors(row_icon.width * row_icon.height)
+            if all(abs(a-b) < 9 for a,b in zip(rgb,selected)))
+if match < 250:
+    raise RuntimeError(f"Expected captured green Space row tint, got {match} matching pixels; colors {sorted(row_icon.getcolors(row_icon.width*row_icon.height),reverse=True)[:5]}")
 marker = (253, 35, 142)
 if not any(all(abs(a-b) < 12 for a, b in zip(color, marker))
            for _, color in row_icon.getcolors(row_icon.width * row_icon.height)):
     raise RuntimeError('The selected command suggestion did not paint its page favicon')
 '@
-    $capture | python - $BrowserProcessId $hwnd.ToInt64() $CommandCapture ([int]($fieldBox.Left-$windowBox.Left)) ([int]($fieldBox.Bottom-$windowBox.Top)) ([int]($fieldBox.Width/4)) ([int]($fieldBox.Height*2))
+    $capture | python - $BrowserProcessId $hwnd.ToInt64() $CommandCapture ([int]$panelBox.Left) ([int]$panelBox.Top) ([int]$panelBox.Width) ([int]$panelBox.Height) ([int]$fieldBox.Bottom) ([int]($fieldBox.Width/4)) ([int]($fieldBox.Height*2))
     if ($LASTEXITCODE) { throw 'Could not capture the synthetic command field.' }
 }
 foreach ($letter in 'QUASARUNSEEN'.ToCharArray()) { Tap ([int]$letter) }
@@ -167,6 +199,51 @@ Expect-Page 'ArchivedFixture'
 Chord 87
 Expect-Page 'AnchorHome'
 Write-Output 'PASS command search restored the selected archive entry into its Space'
+foreach ($spec in @(@('PaletteVisitUnique','History'),@('PaletteSavedUnique','Bookmark'))) {
+    $name,$source=$spec
+    Chord 84
+    [void](Wait-Until { $uia::FocusedElement.Current.ControlType -eq $types::Edit } 'Missing command field')
+    foreach ($letter in $name.ToUpperInvariant().ToCharArray()) { Tap ([int]$letter) }
+    $pattern="^$name\s+.*$source$"
+    [void](Wait-Until { Elements $types::Button | Where-Object { $_.Current.Name -match $pattern } } "Missing $source suggestion")
+    Tap 40
+    Tap 13
+    Expect-Page $name
+    Chord 87
+    Expect-Page 'AnchorHome'
+}
+$originalHandle=$hwnd
+$originalWindow=$window
+try {
+    try { Press 17 $true; Press 16 $true; Tap 78 }
+    finally {
+        [NativeTestInput]::keybd_event(16,0,2,[UIntPtr]::Zero)
+        [NativeTestInput]::keybd_event(17,0,2,[UIntPtr]::Zero)
+    }
+    $hwnd=Wait-Until {
+        $candidate=[NativeTestInput]::GetForegroundWindow()
+        [uint32]$owner=0
+        [void][NativeTestInput]::GetWindowThreadProcessId($candidate,[ref]$owner)
+        if ($candidate -ne $originalHandle -and $owner -eq $BrowserProcessId) { $candidate }
+    } 'The fixture did not open its separate private window'
+    $window=$uia::FromHandle($hwnd)
+    foreach ($needle in @('PaletteSavedUnique','PaletteVisitUnique')) {
+        Chord 84
+        [void](Wait-Until { $uia::FocusedElement.Current.ControlType -eq $types::Edit } 'Missing private command field')
+        foreach ($letter in $needle.ToUpperInvariant().ToCharArray()) { Tap ([int]$letter) }
+        Start-Sleep -Milliseconds 600
+        $leaked=@(Elements $types::Button | Where-Object { $_.Current.Name -match "^$needle\s+.*(Bookmark|History|Archived)$" })
+        if ($leaked.Count) { throw "Private window exposed regular profile result $needle" }
+        Tap 27
+    }
+    $window.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
+} finally {
+    $hwnd=$originalHandle
+    $window=$originalWindow
+}
+[void](Wait-Until { Focus-Fixture } 'The active fixture did not recover focus after closing its private window')
+Write-Output 'PASS local history and bookmarks opened from their own result rows; private window excluded both regular-profile sources.'
+
 $anchor=Tabs | Where-Object { $_.Current.Name.StartsWith('AnchorHome') } | Select-Object -First 1
 $link=Wait-Until { Elements $types::Hyperlink | Where-Object {$_.Current.Name -eq 'Navigate inside this pin'} | Select-Object -First 1 } 'Synthetic pin navigation link did not appear'
 if(!$anchor -or !$link){throw 'Missing synthetic pin or same-host link'}
@@ -223,4 +300,4 @@ try { Press 17 $true; Tap 9 } finally { [NativeTestInput]::keybd_event(17,0,2,[U
 Expect-Page 'Recent8'
 Write-Output 'PASS Escape canceled without changing tab or recency; a quick Ctrl+Tab returned to the previous tab'
 $window.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
-if ([Math]::Abs($offset) -gt 2) { throw "Command field center differs from the window center by $offset physical pixels" }
+if ([Math]::Abs($offset) -gt 2) { throw "Command palette center differs from the window center by $offset physical pixels" }

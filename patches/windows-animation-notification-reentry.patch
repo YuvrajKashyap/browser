@@ -1,0 +1,129 @@
+diff --git a/chrome/browser/ui/animation/browser_animation_controller.cc b/chrome/browser/ui/animation/browser_animation_controller.cc
+--- a/chrome/browser/ui/animation/browser_animation_controller.cc
++++ b/chrome/browser/ui/animation/browser_animation_controller.cc
+@@ -490,6 +490,7 @@
+     OnCancel(params);
+     current_motion_ = motion;
+     current_motion_info_ = std::move(motion_info);
++    const auto generation = ++motion_generation_;
+     UpdateCurrentValues(base::Milliseconds(0), 0.0, params);
+     if (gfx::Animation::ShouldRenderRichAnimation()) {
+       MaybeCreateAnimator();
+@@ -498,7 +499,8 @@
+       Notify(BrowserAnimationUpdate::kStarted);
+     } else {
+       Notify(BrowserAnimationUpdate::kStarted);
+-      OnAnimationEnded(params);
++      if (motion_generation_ == generation && current_motion_)
++        OnAnimationEnded(params);
+     }
+   }
+ 
+@@ -514,6 +516,7 @@
+       // remaining timer ticks before clearing the active specification.
+       animator_->Stop();
+     }
++    ++motion_generation_;
+     OnAnimationEnded(params);
+   }
+ 
+@@ -564,10 +567,16 @@
+  private:
+   // gfx::AnimationDelegate:
+   void AnimationEnded(const gfx::Animation*) override {
++    // A container tick may have been dispatched before an observer reset this
++    // group. An idle group has no values to advance or completion to publish.
++    if (!current_motion_)
++      return;
+     const auto params = GetParamsLookup();
+     OnAnimationEnded(params);
+   }
+   void AnimationProgressed(const gfx::Animation* animation) override {
++    if (!current_motion_)
++      return;
+     const auto params = GetParamsLookup();
+     const double unscaled_percent = animation->GetCurrentValue();
+     OnAnimationProgressed(unscaled_percent, params);
+@@ -623,7 +632,10 @@
+       logger_->MaybeLog();
+       logger_.reset();
+     }
++    const auto generation = motion_generation_;
+     Notify(BrowserAnimationUpdate::kEnded);
++    if (motion_generation_ != generation)
++      return;
+     current_motion_ = BrowserAnimationMotion();
+     PersistCurrentValues(params);
+   }
+@@ -636,8 +648,10 @@
+     PersistCurrentValues(params);
+     logger_.reset();
+     animator_->Stop();
++    const auto generation = ++motion_generation_;
+     Notify(BrowserAnimationUpdate::kCanceled);
+-    current_motion_ = BrowserAnimationMotion();
++    if (motion_generation_ == generation)
++      current_motion_ = BrowserAnimationMotion();
+     return true;
+   }
+ 
+@@ -650,8 +664,10 @@
+     }
+     logger_.reset();
+     animator_->Stop();
++    const auto generation = ++motion_generation_;
+     Notify(BrowserAnimationUpdate::kCanceled);
+-    current_motion_ = BrowserAnimationMotion();
++    if (motion_generation_ == generation)
++      current_motion_ = BrowserAnimationMotion();
+     return true;
+   }
+ 
+@@ -708,6 +724,9 @@
+ 
+   ValueLookup persisted_values_;
+   ValueLookup current_values_;
++  // Observers may synchronously start another motion from an update callback.
++  // Its identity can equal the previous motion, so compare generations.
++  uint64_t motion_generation_ = 0;
+   BrowserAnimationMotion current_motion_;
+   MotionInfo current_motion_info_;
+   std::optional<Animator> animator_;
+diff --git a/chrome/browser/ui/animation/browser_animation_controller_unittest.cc b/chrome/browser/ui/animation/browser_animation_controller_unittest.cc
+--- a/chrome/browser/ui/animation/browser_animation_controller_unittest.cc
++++ b/chrome/browser/ui/animation/browser_animation_controller_unittest.cc
+@@ -12,6 +12,7 @@
+ 
+ #include "base/containers/map_util.h"
++#include "base/functional/bind.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/test/task_environment.h"
+ #include "base/time/time.h"
+ #include "chrome/browser/ui/animation/browser_animation_provider.h"
+@@ -283,6 +283,26 @@
+   EXPECT_FALSE(controller()->IsAnimating(kTestAnimationGroup));
+ }
+ 
++TEST_F(BrowserAnimationControllerTest, EndObserverCanStartTheSameMotionAgain) {
++  bool restarted = false;
++  auto subscription = controller()->Subscribe(
++      kTestAnimationGroup, base::BindRepeating(
++          [](BrowserAnimationController* controller, bool* restarted,
++             const BrowserAnimationController*, BrowserAnimationUpdate update) {
++            if (update == BrowserAnimationUpdate::kEnded && !*restarted) {
++              *restarted = true;
++              controller->Start(kTestAnimationGroup, kTestAnimationMotion1);
++            }
++          }, base::Unretained(controller()), base::Unretained(&restarted)));
++  controller()->Start(kTestAnimationGroup, kTestAnimationMotion1);
++  FastForwardMs(100);
++  controller()->Reset(kTestAnimationGroup);
++  ASSERT_TRUE(restarted);
++  EXPECT_TRUE(controller()->IsAnimating(kTestAnimationGroup));
++  FastForwardMs(1600);
++  EXPECT_FALSE(controller()->IsAnimating(kTestAnimationGroup));
++}
++
+ TEST_F(BrowserAnimationControllerTest, GetCurrentMotion) {
+   EXPECT_EQ(BrowserAnimationMotion(),
+             controller()->GetCurrentMotion(kTestAnimationGroup));

@@ -14,7 +14,9 @@ $checks = [ordered]@{
     'Native workspace backup and recovery' = @('python', '-m', 'tests.arc_workspace_roundtrip', $browser, '--scratch', $evidence)
     'Fresh migration shortcut' = @('python', '-m', 'tests.arc_shortcut_smoke', $browser, '--scratch', $evidence)
     'Windows notification attribution' = @('python', '-m', 'tests.arc_notification_smoke', $browser, '--scratch', $evidence)
-    'New tab landscape and reduced motion' = @('node', 'tests/arc_home_smoke.mjs', $browser, $evidence)
+    'Meadow day night and interaction' = @('node', 'tests/arc_meadow_smoke.mjs', $browser, $evidence)
+    'New tab palettes and reduced motion' = @('node', 'tests/arc_home_smoke.mjs', $browser, $evidence)
+    'Saved wallpaper on both home pages' = @('node', 'tests/arc_home_smoke.mjs', $browser, $evidence, '--wallpaper')
     'Recent tabs and pin home' = @('python', '-m', 'tests.arc_tab_switcher_smoke', $browser, $evidence)
     'Imported tab audio and restart' = @('python', '-m', 'tests.arc_audio_smoke', $browser, '--scratch', $evidence)
     'Populated native window capture' = @('python', '-m', 'tests.arc_visual_smoke',
@@ -22,6 +24,7 @@ $checks = [ordered]@{
     'Favorite artwork across redirects' = @('python', '-m', 'tests.arc_favorite_art_smoke', $browser, '--scratch', $evidence)
     'Space switching and restart' = @('node', 'tests/arc_browser_smoke.mjs', $browser, $evidence)
     'Multi-window migration' = @('node', 'tests/arc_multiwindow_smoke.mjs', $browser, $evidence, '--split-pairs')
+    'Split directions focus resize and archive' = @('node', 'tests/arc_split_smoke.cjs', $browser, (Join-Path $evidence 'split'))
     'Library and archive' = @('node', 'tests/arc_library_smoke.mjs', $browser, $evidence, '--live-archive')
     'Automatic archive and protected pages' = @('python', '-m', 'tests.timed_archive_smoke', $browser, '--scratch', $evidence)
     'Shared pins in separate windows' = @('node', 'tests/arc_shared_pins_smoke.mjs', $browser, $evidence)
@@ -29,6 +32,8 @@ $checks = [ordered]@{
     'Imported folder interactions' = @('python', '-m', 'tests.arc_folders_smoke', $browser, $evidence)
     'Empty Space and home' = @('powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
         'tests/arc_empty_space_smoke.ps1', '-Executable', $browser)
+    'Application menu and keyboard access' = @('powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+        'tests/arc_app_menu_smoke.ps1', '-Executable', $browser, '-EvidenceDirectory', (Join-Path $evidence 'app-menu'))
     'Hidden sidebar and hover' = @('powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
         'tests/arc_edge_smoke.ps1', '-Executable', $browser, '-CaptureDirectory', (Join-Path $evidence 'frame'))
 

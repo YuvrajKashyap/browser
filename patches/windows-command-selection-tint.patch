@@ -1,0 +1,12 @@
+diff --git a/chrome/browser/ui/views/commandbar/command_bar_view.cc b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.cc
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+@@ -630,7 +630,7 @@
+       ink = provider->GetColor(ui::kColorTextfieldSelectionForeground);
+     } else {
+       if (auto* model = spaces::SpaceModel::From(browser_); model && model->active_space()) {
+-        selection = color_utils::AlphaBlend(model->active_space()->color(), kPanelColor, 0.78f);
++        selection = color_utils::AlphaBlend(model->active_space()->color(), SkColorSetRGB(104, 104, 104), 0.74f);
+       }
+       ink = color_utils::GetColorWithMaxContrast(selection);
+     }

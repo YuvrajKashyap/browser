@@ -1,0 +1,227 @@
+diff --git a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
+--- a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
++++ b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
+@@ -5,6 +5,11 @@
+ #include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.h"
+ 
+ #include "base/time/time.h"
++#include "chrome/app/vector_icons/vector_icons.h"
++#include "chrome/browser/ui/chrome_pages.h"
++#include "chrome/common/webui_url_constants.h"
++#include "components/vector_icons/vector_icons.h"
++#include "ui/color/color_id.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/actions/chrome_action_id.h"
+ #include "chrome/browser/ui/browser_commands.h"
+@@ -42,7 +47,8 @@
+ namespace {
+ // Local submenu heading, outside the Chromium command range.
+ constexpr int kSpacesMenu = 100000;
+-constexpr int kFirstSpace = kSpacesMenu + 1;
++constexpr int kDefaultBrowserSettings = kSpacesMenu + 1;
++constexpr int kFirstSpace = kDefaultBrowserSettings + 1;
+ }  // namespace
+ 
+ DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(
+@@ -493,6 +499,7 @@
+     menu.AddSubMenu(id, title, submenu.get());
+     return app_submenus_.emplace_back(std::move(submenu)).get();
+   };
++  menu.AddItem(kDefaultBrowserSettings, u"Default Browser Settings");
+   menu.AddItem(IDC_IMPORT_SETTINGS, u"Import from Another Browser");
+   menu.AddSeparator(ui::NORMAL_SEPARATOR);
+   menu.AddItemWithStringId(IDC_NEW_TAB, IDS_NEW_TAB);
+@@ -514,9 +521,8 @@
+         {{IDC_BROWSR_TOGGLE_SPACE_PIN, u"Pin or Unpin Tab"},
+          {IDC_DUPLICATE_TAB, u"Duplicate Tab"}, {IDC_RESTORE_TAB, u"Reopen Closed Tab"},
+          {IDC_SHOW_HISTORY, u"History"}, {IDC_SHOW_BOOKMARK_MANAGER, u"Bookmarks"},
+-         {IDC_FIND, u"Find in Page"}});
++         {IDC_FIND, u"Find in Page"}, {IDC_SHOW_DOWNLOADS, u"Downloads"}});
+   menu.AddSeparator(ui::NORMAL_SEPARATOR);
+-  menu.AddItem(IDC_SHOW_DOWNLOADS, u"Downloads");
+   group(IDC_EXTENSIONS_SUBMENU, u"Extensions",
+         {{IDC_MANAGE_EXTENSIONS, u"Manage Extensions"}});
+   group(IDC_DEVELOPER_MENU, u"Developer",
+@@ -528,6 +534,18 @@
+   menu.AddItemWithStringId(IDC_PRINT, IDS_PRINT);
+   menu.AddSeparator(ui::NORMAL_SEPARATOR);
+   menu.AddItem(IDC_CLOSE_WINDOW, u"Close");
++  for (auto [command, icon] : {
++           std::pair<int, const gfx::VectorIcon*>{kDefaultBrowserSettings, &kWebAssetIcon},
++           {IDC_IMPORT_SETTINGS, &vector_icons::kArrowForwardIcon}, {IDC_NEW_TAB, &kAddIcon},
++           {IDC_NEW_WINDOW, &kNewWindowIcon}, {IDC_NEW_INCOGNITO_WINDOW, &kIncognitoIcon},
++           {kSpacesMenu, &kTabIcon}, {IDC_TAB_MENU, &kGlobeIcon},
++           {IDC_EXTENSIONS_SUBMENU, &vector_icons::kChromeExtensionIcon},
++           {IDC_DEVELOPER_MENU, &kCodeIcon}, {IDC_HELP_MENU, &kHelpCustomIcon},
++           {IDC_OPTIONS, &kSettingsIcon}, {IDC_PRINT, &kPrintIcon},
++           {IDC_CLOSE_WINDOW, &vector_icons::kCloseIcon}}) {
++    menu.SetIcon(menu.GetIndexOfCommandId(command).value(),
++                 ui::ImageModel::FromVectorIcon(*icon, ui::kColorMenuIcon, 16));
++  }
+   app_menu_runner_ = std::make_unique<views::MenuRunner>(
+       &menu, views::MenuRunner::HAS_MNEMONICS | run_types);
+   app_menu_runner_->RunMenuAt(GetWidget(), nullptr, menu_button_->GetBoundsInScreen(),
+@@ -623,7 +641,7 @@
+     return model && model->GetSpace(menu_space_ids_[index]);
+   }
+ #endif
+-  if (command_id == kSpacesMenu || command_id == IDC_TAB_MENU ||
++  if (command_id == kDefaultBrowserSettings || command_id == kSpacesMenu || command_id == IDC_TAB_MENU ||
+       command_id == IDC_EXTENSIONS_SUBMENU || command_id == IDC_DEVELOPER_MENU ||
+       command_id == IDC_HELP_MENU || command_id == IDC_TOGGLE_VERTICAL_TABS_EXPAND_ON_HOVER) {
+     return true;
+@@ -634,6 +652,10 @@
+ void VerticalTabStripTopContainer::ExecuteCommand(int command_id,
+                                                   int event_flags) {
+ #if BUILDFLAG(IS_WIN)
++  if (command_id == kDefaultBrowserSettings) {
++    chrome::ShowSettingsSubPage(browser_, chrome::kDefaultBrowserSubPage);
++    return;
++  }
+   if (command_id >= kFirstSpace) {
+     const size_t index = command_id - kFirstSpace;
+     auto* model = index < menu_space_ids_.size() ? spaces::SpaceModel::From(browser_) : nullptr;
+diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+@@ -46,6 +46,8 @@
+ #include "ui/compositor/layer.h"
+ #include "ui/gfx/animation/tween.h"
+ #include "ui/gfx/geometry/rect.h"
++#include "ui/gfx/canvas.h"
++#include "ui/views/background.h"
+ #include "ui/views/controls/scroll_view.h"
+ #include "ui/views/layout/layout_types.h"
+ #include "ui/views/layout/normalized_geometry.h"
+@@ -157,10 +159,52 @@
+ class SidebarNewTabButton : public views::LabelButton {
+   METADATA_HEADER(SidebarNewTabButton, views::LabelButton)
+  public:
+-  SidebarNewTabButton() : views::LabelButton(PressedCallback(), u"\uff0b   New Tab") {
++  explicit SidebarNewTabButton(base::RepeatingCallback<void(bool)> highlight)
++      : views::LabelButton(PressedCallback(), u"\uff0b   New Tab"),
++        highlight_(std::move(highlight)) {
+     label()->SetFontList(gfx::FontList({"Segoe UI"}, gfx::Font::NORMAL, 14,
+                                       gfx::Font::Weight::NORMAL));
+   }
++
++  void OnFocus() override {
++    views::LabelButton::OnFocus();
++    UpdateHighlight();
++  }
++  void OnBlur() override {
++    views::LabelButton::OnBlur();
++    UpdateHighlight();
++  }
++  void StateChanged(ButtonState old_state) override {
++    views::LabelButton::StateChanged(old_state);
++    UpdateHighlight();
++  }
++  void OnPaintBackground(gfx::Canvas* canvas) override {
++    views::LabelButton::OnPaintBackground(canvas);
++    if (!highlighted_ || width() < 120) {
++      return;
++    }
++    gfx::Rect text_bounds = GetLocalBounds();
++    text_bounds.Inset(gfx::Insets::VH(0, 8));
++    canvas->DrawStringRectWithFlags(u"Ctrl+T",
++        label()->font_list().DeriveWithSizeDelta(-2), label()->GetEnabledColor(),
++        text_bounds, gfx::Canvas::TEXT_ALIGN_RIGHT | gfx::Canvas::NO_SUBPIXEL_RENDERING);
++  }
++
++ private:
++  void UpdateHighlight() {
++    const bool show = GetState() == STATE_HOVERED || GetState() == STATE_PRESSED || HasFocus();
++    if (show != highlighted_) {
++      highlighted_ = show;
++      SetBackground(show ? views::CreateRoundedRectBackground(
++          SkColorSetA(label()->GetEnabledColor(), 36), 6) : nullptr);
++      if (highlight_) {
++        highlight_.Run(show);
++      }
++      SchedulePaint();
++    }
++  }
++  base::RepeatingCallback<void(bool)> highlight_;
++  bool highlighted_ = false;
+ };
+ BEGIN_METADATA(SidebarNewTabButton)
+ END_METADATA
+@@ -288,7 +332,9 @@
+     line->layer()->SetFillsBoundsOpaquely(false);
+     line->layer()->SetOpacity(0.18f);
+     plain_line_ = line;
+-    auto* button = AddChildView(std::make_unique<SidebarNewTabButton>());
++    auto* button = AddChildView(std::make_unique<SidebarNewTabButton>(
++        base::BindRepeating(&ClearTabsSeparator::SetAdjacentRowHighlighted,
++                            clear_line_->GetWeakPtrForRow())));
+     button->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+     button->SetTextSubpixelRenderingEnabled(false);
+     button->SetEnabledTextColors(kColorTabForegroundInactiveFrameActive);
+diff --git a/chrome/browser/ui/views/tabs/common/clear_tabs_separator.h b/chrome/browser/ui/views/tabs/common/clear_tabs_separator.h
+--- a/chrome/browser/ui/views/tabs/common/clear_tabs_separator.h
++++ b/chrome/browser/ui/views/tabs/common/clear_tabs_separator.h
+@@ -6,6 +6,7 @@
+ #define CHROME_BROWSER_UI_VIEWS_TABS_COMMON_CLEAR_TABS_SEPARATOR_H_
+ 
+ #include "base/functional/callback.h"
++#include "base/memory/weak_ptr.h"
+ #include "chrome/browser/ui/views/frame/frame_separator.h"
+ #include "ui/base/metadata/metadata_header_macros.h"
+ 
+@@ -25,6 +26,10 @@
+ 
+   // Shows the Clear affordance and runs `callback` when it is pressed.
+   void SetClearCallback(base::RepeatingClosure callback);
++  void SetAdjacentRowHighlighted(bool highlighted);
++  base::WeakPtr<ClearTabsSeparator> GetWeakPtrForRow() {
++    return weak_ptr_factory_.GetWeakPtr();
++  }
+ 
+   // views::View:
+   gfx::Size CalculatePreferredSize(
+@@ -43,7 +48,9 @@
+   // The rect the Clear label was last painted in, for hit testing.
+   gfx::Rect clear_rect_;
+   bool pressed_in_clear_ = false;
++  bool adjacent_row_highlighted_ = false;
+   base::RepeatingClosure clear_callback_;
++  base::WeakPtrFactory<ClearTabsSeparator> weak_ptr_factory_{this};
+ };
+ 
+ #endif  // CHROME_BROWSER_UI_VIEWS_TABS_COMMON_CLEAR_TABS_SEPARATOR_H_
+diff --git a/chrome/browser/ui/views/tabs/common/clear_tabs_separator.cc b/chrome/browser/ui/views/tabs/common/clear_tabs_separator.cc
+--- a/chrome/browser/ui/views/tabs/common/clear_tabs_separator.cc
++++ b/chrome/browser/ui/views/tabs/common/clear_tabs_separator.cc
+@@ -46,6 +46,11 @@
+   SchedulePaint();
+ }
+ 
++void ClearTabsSeparator::SetAdjacentRowHighlighted(bool highlighted) {
++  adjacent_row_highlighted_ = highlighted;
++  SchedulePaint();
++}
++
+ gfx::Size ClearTabsSeparator::CalculatePreferredSize(
+     const views::SizeBounds& available_size) const {
+   if (!clear_callback_) {
+@@ -60,8 +65,8 @@
+     return;
+   }
+ 
+-  const std::u16string label = u"Clear";
+-  const bool show_label = IsMouseHovered() || HasFocus();
++  const std::u16string label = u"\u2193 Clear";
++  const bool show_label = adjacent_row_highlighted_ || IsMouseHovered() || HasFocus();
+   const int label_width =
+       gfx::Canvas::GetStringWidth(label, LabelFont()) + 2 * kLabelGap;
+   const gfx::Rect bounds = GetContentsBounds();
+@@ -112,7 +117,7 @@
+ std::u16string ClearTabsSeparator::GetRenderedTooltipText(
+     const gfx::Point& p) const {
+   if (clear_callback_ && clear_rect_.Contains(p)) {
+-    return u"Close this Space's tabs";
++    return u"Archive this Space's unpinned tabs";
+   }
+   return std::u16string();
+ }

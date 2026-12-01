@@ -21,6 +21,7 @@ class BrowsrWorkspaceTest(unittest.TestCase):
         self.sessions = self.profile / "Sessions"
         self.sessions.mkdir(parents=True)
         self.state = {
+            "home": {"artwork_palette": 11},
             "favorites": {"home_icons": {"favorite": {"home": "https://one.test/"}}},
             "archive": {"inactive_hours": 168},
             "sidebar": {"folder_rows": {"w": [{"id": "folder"}]},
@@ -81,6 +82,39 @@ class BrowsrWorkspaceTest(unittest.TestCase):
         twin.write_bytes(encoded + struct.pack("<I", 32) + b"v10" + bytes(29))
         with self.assertRaisesRegex(ValueError, "no matching portable journal"):
             export_workspace(self.user, self.root / "different.zip")
+
+    def test_meadow_mode_survives_workspace_restore(self):
+        prefs = self.profile / "Preferences"
+        state = json.loads(prefs.read_bytes())
+        for mode in (9, 10, 11):
+            with self.subTest(mode=mode):
+                state["browsr"]["home"]["artwork_palette"] = mode
+                prefs.write_text(json.dumps(state))
+                archive = self.root / f"meadow-{mode}.zip"
+                target = self.root / f"restored-{mode}"
+                export_workspace(self.user, archive)
+                restore_workspace(archive, target)
+                restored = json.loads((target / "Default/Preferences").read_bytes())
+                self.assertEqual(restored["browsr"]["home"]["artwork_palette"], mode)
+
+    def test_chosen_photo_follows_workspace_and_old_unused_photo_stays_out(self):
+        photo = self.profile / "background.jpg"
+        photo.write_bytes(b"fixture wallpaper contents")
+        export_workspace(self.user, self.archive)
+        with zipfile.ZipFile(self.archive) as archive:
+            self.assertNotIn("background.jpg", archive.namelist())
+        prefs = self.profile / "Preferences"
+        state = json.loads(prefs.read_bytes())
+        state["ntp"] = {"custom_background_local_to_device": True}
+        state["browsr"]["home"]["override_photo"] = True
+        prefs.write_text(json.dumps(state))
+        with_photo = self.root / "with-photo.zip"
+        export_workspace(self.user, with_photo)
+        restore_workspace(with_photo, self.restored)
+        restored = self.restored / "Default"
+        self.assertEqual((restored / photo.name).read_bytes(), photo.read_bytes())
+        self.assertTrue(json.loads((restored / "Preferences").read_bytes())["browsr"]["home"]["override_photo"])
+        self.assertEqual(json.loads((restored / "Preferences").read_bytes())["ntp"], state["ntp"])
 
     def test_history_is_opt_in(self):
         db = sqlite3.connect(self.profile / "History")

@@ -1,0 +1,266 @@
+diff --git a/chrome/browser/search/background/browsr_home_pref.h b/chrome/browser/search/background/browsr_home_pref.h
+index 98143c4..9faedf8 100644
+--- a/chrome/browser/search/background/browsr_home_pref.h
++++ b/chrome/browser/search/background/browsr_home_pref.h
+@@ -4,6 +4,7 @@
+ 
+ namespace prefs {
+ inline constexpr char kBrowsrHomeArtworkPalette[] = "browsr.home.artwork_palette";
++inline constexpr char kBrowsrHomeOverridePhoto[] = "browsr.home.override_photo";
+ }  // namespace prefs
+ 
+ #endif  // CHROME_BROWSER_SEARCH_BACKGROUND_BROWSR_HOME_PREF_H_
+diff --git a/chrome/browser/search/background/ntp_custom_background_service.cc b/chrome/browser/search/background/ntp_custom_background_service.cc
+index 40992aa..2456b17 100644
+--- a/chrome/browser/search/background/ntp_custom_background_service.cc
++++ b/chrome/browser/search/background/ntp_custom_background_service.cc
+@@ -101,6 +101,7 @@ SkColor GetBitmapMainColor(const SkBitmap& bitmap) {
+ void NtpCustomBackgroundService::RegisterProfilePrefs(
+     PrefRegistrySimple* registry) {
+   registry->RegisterIntegerPref(prefs::kBrowsrHomeArtworkPalette, 9);
++  registry->RegisterBooleanPref(prefs::kBrowsrHomeOverridePhoto, false);
+   registry->RegisterDictionaryPref(prefs::kNtpCustomBackgroundDict,
+                                    NtpCustomBackgroundDefaults());
+   registry->RegisterBooleanPref(prefs::kNtpCustomBackgroundLocalToDevice,
+@@ -122,6 +123,7 @@ void NtpCustomBackgroundService::ResetNtpTheme(Profile* profile) {
+   auto* pref_service = profile->GetPrefs();
+   RemoveLocalBackgroundImageCopy(profile);
+   pref_service->ClearPref(prefs::kNtpCustomBackgroundDict);
++  pref_service->ClearPref(prefs::kBrowsrHomeOverridePhoto);
+   pref_service->SetBoolean(prefs::kNtpCustomBackgroundLocalToDevice, false);
+   pref_service->ClearPref(prefs::kNtpCustomBackgroundLocalToDeviceId);
+   pref_service->SetBoolean(prefs::kNtpCustomBackgroundInspiration, false);
+@@ -288,6 +290,9 @@ NtpCustomBackgroundService::GetCustomBackground() {
+   CHECK_CURRENTLY_ON(content::BrowserThread::UI, base::NotFatalUntil::M162);
+ 
+   if (pref_service_->GetBoolean(prefs::kNtpCustomBackgroundLocalToDevice)) {
++    if (pref_service_->GetBoolean(prefs::kBrowsrHomeOverridePhoto)) {
++      return std::nullopt;
++    }
+     auto custom_background = std::make_optional<CustomBackground>();
+     // Add a timestamp to the url to prevent the browser from using a cached
+     // version when "Upload an image" is used multiple times.
+@@ -330,6 +335,26 @@ NtpCustomBackgroundService::GetCustomBackground() {
+   return custom_background;
+ }
+ 
++void NtpCustomBackgroundService::SelectBrowsrHomeArtwork(int selection) {
++  constexpr int kSavedPhoto = 12;
++  if (selection < 0 || selection > kSavedPhoto) {
++    return;
++  }
++  const bool has_photo =
++      pref_service_->GetBoolean(prefs::kNtpCustomBackgroundLocalToDevice);
++  if (selection == kSavedPhoto && !has_photo) {
++    return;
++  }
++  if (selection != kSavedPhoto) {
++    pref_service_->SetInteger(prefs::kBrowsrHomeArtworkPalette, selection);
++  }
++  // The selected native photo and its local bytes remain available. The
++  // rendering choice changes only when the user acts, including across tabs.
++  pref_service_->SetBoolean(prefs::kBrowsrHomeOverridePhoto,
++                            has_photo && selection != kSavedPhoto);
++  NotifyAboutBackgrounds();
++}
++
+ void NtpCustomBackgroundService::SetThemeDelegate(ThemeDelegate* delegate) {
+   theme_delegate_ = delegate;
+ }
+@@ -352,8 +377,10 @@ bool NtpCustomBackgroundService::IsCustomBackgroundDisabledByPolicy() {
+ }
+ 
+ bool NtpCustomBackgroundService::IsCustomBackgroundSet() {
+-  return pref_service_->GetBoolean(prefs::kNtpCustomBackgroundLocalToDevice) ||
+-         IsCustomBackgroundPrefValid();
++  if (pref_service_->GetBoolean(prefs::kNtpCustomBackgroundLocalToDevice)) {
++    return !pref_service_->GetBoolean(prefs::kBrowsrHomeOverridePhoto);
++  }
++  return IsCustomBackgroundPrefValid();
+ }
+ 
+ void NtpCustomBackgroundService::AddValidBackdropUrlForTesting(
+@@ -413,6 +440,7 @@ void NtpCustomBackgroundService::SetBackgroundToLocalResource(
+     WallpaperSearchBackgroundManager::RemoveWallpaperSearchBackground(profile_);
+   }
+ 
++  pref_service_->ClearPref(prefs::kBrowsrHomeOverridePhoto);
+   pref_service_->SetBoolean(prefs::kNtpCustomBackgroundLocalToDevice, true);
+   pref_service_->ClearPref(prefs::kNtpCustomBackgroundLocalToDeviceId);
+ 
+@@ -430,6 +458,7 @@ void NtpCustomBackgroundService::SetBackgroundToLocalResourceWithId(
+     bool is_inspiration_image) {
+   background_updated_timestamp_ = base::TimeTicks::Now();
+   RemoveLocalBackgroundImageCopy(profile_);
++  pref_service_->ClearPref(prefs::kBrowsrHomeOverridePhoto);
+   pref_service_->SetBoolean(prefs::kNtpCustomBackgroundLocalToDevice, true);
+   pref_service_->SetString(prefs::kNtpCustomBackgroundLocalToDeviceId,
+                            id.ToString());
+diff --git a/chrome/browser/search/background/ntp_custom_background_service.h b/chrome/browser/search/background/ntp_custom_background_service.h
+index 3146503..73351ec 100644
+--- a/chrome/browser/search/background/ntp_custom_background_service.h
++++ b/chrome/browser/search/background/ntp_custom_background_service.h
+@@ -57,6 +57,9 @@ class NtpCustomBackgroundService : public NtpCustomBackgroundServiceBase {
+   virtual void SetBackgroundToLocalResourceWithId(const base::Token& id,
+                                                   bool is_inspiration_image);
+ 
++  // Reversibly display Browsr art or the saved local photo.
++  void SelectBrowsrHomeArtwork(int selection);
++
+   void SetThemeDelegate(ThemeDelegate* delegate);
+   void RemoveThemeDelegate();
+ 
+diff --git a/chrome/browser/ui/webui/new_tab_page/new_tab_page.mojom b/chrome/browser/ui/webui/new_tab_page/new_tab_page.mojom
+index 9f1b4ae..dd4b914 100644
+--- a/chrome/browser/ui/webui/new_tab_page/new_tab_page.mojom
++++ b/chrome/browser/ui/webui/new_tab_page/new_tab_page.mojom
+@@ -166,7 +166,7 @@ interface PageHandlerFactory {
+ 
+ // Browser-side handler for requests from WebUI page.
+ interface PageHandler {
+-  GetBrowsrArtwork() => (int32 palette);
++  GetBrowsrArtwork() => (int32 palette, bool has_saved_photo, bool showing_photo);
+   SetBrowsrArtwork(int32 palette);
+   // Sets the visibility of NTP tiles and the shortcuts type.
+   SetMostVisitedSettings(ntp_tiles.mojom.TileType shortcuts_type,
+diff --git a/chrome/browser/ui/webui/new_tab_page/new_tab_page_handler.cc b/chrome/browser/ui/webui/new_tab_page/new_tab_page_handler.cc
+index 483b56c..3a84924 100644
+--- a/chrome/browser/ui/webui/new_tab_page/new_tab_page_handler.cc
++++ b/chrome/browser/ui/webui/new_tab_page/new_tab_page_handler.cc
+@@ -924,12 +924,15 @@ void NewTabPageHandler::UpdateFooterVisibility() {
+ }
+ 
+ void NewTabPageHandler::GetBrowsrArtwork(GetBrowsrArtworkCallback callback) {
+-  std::move(callback).Run(profile_->GetPrefs()->GetInteger(prefs::kBrowsrHomeArtworkPalette));
++  auto* settings = profile_->GetPrefs();
++  const bool saved = settings->GetBoolean(prefs::kNtpCustomBackgroundLocalToDevice);
++  std::move(callback).Run(settings->GetInteger(prefs::kBrowsrHomeArtworkPalette),
++                          saved, saved && !settings->GetBoolean(prefs::kBrowsrHomeOverridePhoto));
+ }
+ 
+ void NewTabPageHandler::SetBrowsrArtwork(int32_t palette) {
+-  if (palette >= 0 && palette <= 11) {
+-    profile_->GetPrefs()->SetInteger(prefs::kBrowsrHomeArtworkPalette, palette);
++  if (ntp_custom_background_service_) {
++    ntp_custom_background_service_->SelectBrowsrHomeArtwork(palette);
+   }
+ }
+ 
+diff --git a/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party.mojom b/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party.mojom
+index cfa15f1..e6e53db 100644
+--- a/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party.mojom
++++ b/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party.mojom
+@@ -39,7 +39,7 @@ interface PageHandlerFactory {
+ 
+ // Browser-side handler for requests from WebUI page.
+ interface PageHandler {
+-  GetBrowsrArtwork() => (int32 palette);
++  GetBrowsrArtwork() => (int32 palette, bool has_saved_photo, bool showing_photo);
+   SetBrowsrArtwork(int32 palette);
+   FocusBrowsrAddressBar();
+   // Called to update the theme.
+diff --git a/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_handler.cc b/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_handler.cc
+index f497be8..fb661ec 100644
+--- a/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_handler.cc
++++ b/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_handler.cc
+@@ -66,7 +66,10 @@ void NewTabPageThirdPartyHandler::OnNtpCustomBackgroundServiceShuttingDown() {
+ #endif
+ 
+ void NewTabPageThirdPartyHandler::GetBrowsrArtwork(GetBrowsrArtworkCallback callback) {
+-  std::move(callback).Run(profile_->GetPrefs()->GetInteger(prefs::kBrowsrHomeArtworkPalette));
++  auto* settings = profile_->GetPrefs();
++  const bool saved = settings->GetBoolean(prefs::kNtpCustomBackgroundLocalToDevice);
++  std::move(callback).Run(settings->GetInteger(prefs::kBrowsrHomeArtworkPalette),
++                          saved, saved && !settings->GetBoolean(prefs::kBrowsrHomeOverridePhoto));
+ }
+ 
+ void NewTabPageThirdPartyHandler::FocusBrowsrAddressBar() {
+@@ -77,9 +80,15 @@ void NewTabPageThirdPartyHandler::FocusBrowsrAddressBar() {
+ }
+ 
+ void NewTabPageThirdPartyHandler::SetBrowsrArtwork(int32_t palette) {
++#if !BUILDFLAG(IS_ANDROID)
++  if (background_observation_.IsObserving()) {
++    background_observation_.GetSource()->SelectBrowsrHomeArtwork(palette);
++  }
++#else
+   if (palette >= 0 && palette <= 11) {
+     profile_->GetPrefs()->SetInteger(prefs::kBrowsrHomeArtworkPalette, palette);
+   }
++#endif
+ }
+ 
+ void NewTabPageThirdPartyHandler::UpdateTheme() {
+diff --git a/ui/webui/resources/js/browsr_home_picker.ts b/ui/webui/resources/js/browsr_home_picker.ts
+index 374dbc1..bff9a35 100644
+--- a/ui/webui/resources/js/browsr_home_picker.ts
++++ b/ui/webui/resources/js/browsr_home_picker.ts
+@@ -7,7 +7,7 @@ const palettes = [
+ ] as const;
+ 
+ interface ArtworkHandler {
+-  getBrowsrArtwork(): Promise<{palette: number}>;
++  getBrowsrArtwork(): Promise<{palette: number, hasSavedPhoto: boolean, showingPhoto: boolean}>;
+   setBrowsrArtwork(palette: number): void;
+ }
+ 
+@@ -70,6 +70,11 @@ export function installBrowsrArtwork(
+   for (const text of modes) {
+     mode.add(new Option(text));
+   }
++  const photoOption = new Option('My wallpaper');
++  mode.add(photoOption);
++  photoOption.hidden = true;
++  photoOption.disabled = true;
++  let showingPhoto = false;
+   let selected = 9;
+   let lastPalette = 7;
+   let frame: HTMLIFrameElement|null = null;
+@@ -100,7 +105,10 @@ export function installBrowsrArtwork(
+     frame.src = url;
+     sceneParent.before(frame);
+   }
+-  new MutationObserver(refreshMeadow).observe(surface, {
++  new MutationObserver(() => {
++    refreshMeadow();
++    void synchronize();
++  }).observe(surface, {
+     attributes: true,
+     attributeFilter: ['show-background-image_', 'has-custom-background'],
+   });
+@@ -109,8 +117,8 @@ export function installBrowsrArtwork(
+   }
+   const paint = (index: number) => {
+     selected = index;
+-    mode.selectedIndex = index >= 9 ? index - 9 : 3;
+-    fieldset.hidden = index >= 9;
++    mode.selectedIndex = showingPhoto ? 4 : (index >= 9 ? index - 9 : 3);
++    fieldset.hidden = showingPhoto || index >= 9;
+     if (index < 9) {
+       lastPalette = index;
+     }
+@@ -132,14 +140,23 @@ export function installBrowsrArtwork(
+   let edits = 0;
+   mode.addEventListener('change', () => {
+     edits++;
++    showingPhoto = mode.selectedIndex === 4;
++    if (showingPhoto) {
++      paint(selected);
++      handler.setBrowsrArtwork(12);
++      return;
++    }
+     const choice = mode.selectedIndex < 3 ? 9 + mode.selectedIndex : lastPalette;
+     paint(choice);
+     handler.setBrowsrArtwork(choice);
+   });
+   const synchronize = async () => {
+     const before = edits;
+-    const {palette} = await handler.getBrowsrArtwork();
++    const {palette, hasSavedPhoto, showingPhoto: photo} = await handler.getBrowsrArtwork();
+     if (before === edits && mount.isConnected) {
++      photoOption.hidden = !hasSavedPhoto;
++      photoOption.disabled = !hasSavedPhoto;
++      showingPhoto = photo;
+       paint(palette);
+     }
+   };

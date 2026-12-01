@@ -3,10 +3,15 @@
 import argparse
 import base64
 import ctypes
+from ctypes import wintypes
 import io
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.request import urlopen
+import subprocess
+import shutil
+from contextlib import contextmanager
 import tempfile
 import threading
 import time
@@ -63,6 +68,14 @@ if(stage==='away')location.href=REDIRECT;
         try:
             root = Path(tmp)
             (root / "Default").mkdir()
+            def target_for(address):
+                port = int((root / "DevToolsActivePort").read_text().splitlines()[0])
+                with urlopen(f"http://127.0.0.1:{port}/json/list", timeout=2) as response:
+                    matches = [target["id"] for target in json.load(response)
+                               if target["type"] == "page" and target["url"] == address]
+                if len(matches) == 1:
+                    return matches[0]
+                return None
             url = f"http://127.0.0.1:{home.server_port}/home"
             space = "01234567012345670123456701234567"
             fixture = {"version": 1, "active": space, "selected": "favorite",
@@ -72,11 +85,20 @@ if(stage==='away')location.href=REDIRECT;
                                  "favicon":{"png":base64.b64encode(png["captured"]).decode(),
                                             "width":32,"height":32}}]}
             (root/"Browsr import.json").write_text(json.dumps(fixture))
-            flags = ["--force-device-scale-factor=1", "--window-size=1000,700"]
+            @contextmanager
+            def browser(**kwargs):
+                try:
+                    with launched(exe, root, **kwargs) as pages:
+                        yield pages
+                finally:
+                    # Preserve synthetic crash diagnostics before temporary profile cleanup.
+                    for dump in (root / "Crashpad" / "reports").glob("*.dmp"):
+                        shutil.copy2(dump, scratch / ("pin-qa-" + dump.name))
+            flags = ["--force-device-scale-factor=1", "--force-renderer-accessibility", "--window-size=1000,700"]
             user32 = ctypes.windll.user32
             user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
             for first in (True, False):
-                with launched(exe, root, importing=first, extra_args=flags) as pages:
+                with browser(importing=first, extra_args=flags) as pages:
                     wait_for(lambda: any("/home" in page or "/signed-out" in page for page in pages()))
                     # Resolve only a window belonging to this disposable profile.
                     def browser_window():
@@ -107,14 +129,82 @@ if(stage==='away')location.href=REDIRECT;
                         state["step"] = "away"
                         wait_for(lambda: any("/signed-out" in x for x in pages()))
                         expect("redirect", "captured")
+                        # Arc uses a single icon click for a Space pin, a double
+                        # click anywhere on a Favorite, and ordinary single-click
+                        # selection must preserve the current page.
+                        state["step"] = "home"
+                        frame = print_window(hwnd)
+                        area = frame.crop((0, 24, min(290, frame.width), min(160, frame.height)))
+                        red = [(x, y + 24) for y in range(area.height) for x in range(area.width)
+                               if all(abs(a - b) <= 10 for a, b in zip(area.getpixel((x,y)), colors["captured"]))]
+                        assert red
+                        outline = wintypes.RECT()
+                        user32.GetWindowRect(hwnd, ctypes.byref(outline))
+                        x = outline.left + sum(i for i, _ in red) // len(red)
+                        y = outline.top + sum(i for _, i in red) // len(red)
+                        # This fixture fixes device scale at 1; a tile extends beyond its 18px favicon.
+                        old_point = wintypes.POINT()
+                        user32.GetCursorPos(ctypes.byref(old_point))
+                        current = user32.GetForegroundWindow()
+                        thread = ctypes.windll.kernel32.GetCurrentThreadId()
+                        other = user32.GetWindowThreadProcessId(current, None)
+                        attached = bool(other and thread != other and user32.AttachThreadInput(thread, other, True))
+                        try:
+                            user32.BringWindowToTop(hwnd)
+                            user32.SetForegroundWindow(hwnd)
+                        finally:
+                            if attached:
+                                user32.AttachThreadInput(thread, other, False)
+                        def click(where):
+                            if (user32.GetForegroundWindow() != hwnd or
+                                user32.GetAncestor(user32.WindowFromPoint(wintypes.POINT(where, y)), 2) != hwnd):
+                                raise AssertionError("The disposable Favorite tile is covered.")
+                            user32.SetCursorPos(where, y)
+                            user32.mouse_event(2, 0, 0, 0, 0)
+                            user32.mouse_event(4, 0, 0, 0, 0)
+                        try:
+                            target = wait_for(lambda: target_for(f"http://127.0.0.2:{away.server_port}/signed-out"))
+                            click(x)
+                            time.sleep(user32.GetDoubleClickTime() / 1000 + .2)
+                            assert any("/signed-out" in value for value in pages()), "Single click reset Favorite"
+                            click(x + 17)
+                            time.sleep(.055)
+                            click(x + 17)
+                            wait_for(lambda: url in pages())
+                            assert wait_for(lambda: target_for(url)) == target, pages()
+                            print("PASS single click retains Favorite location; double click on the tile returns the same tab home.", flush=True)
+                        finally:
+                            user32.SetCursorPos(old_point.x, old_point.y)
+
                     else:
                         expect("migrated-restart", "captured")
+                        new_home = url.replace("/home", "/edited-home")
+                        subprocess.run(["powershell", "-NoProfile", "-File",
+                            str(Path(__file__).with_name("arc_edit_pin.ps1")),
+                            "-FixturePid", str(pages.browser_pid), "-Original", url,
+                            "-NewHome", new_home], check=True)
+                        assert url in pages(), "Editing the home navigated the live tab."
                 if first:
                     prefs = root/"Default/Preferences"
                     previous = json.loads(prefs.read_bytes())
                     assert previous["browsr"]["favorites"]["home_icons"].pop("favorite")["home"] == url
                     del previous["browsr"]["favorites"]["home_icons"]
                     prefs.write_text(json.dumps(previous))
+                else:
+                    saved = json.loads((root/"Default/Preferences").read_bytes())
+                    records = saved["browsr"]["pins"]["catalog"]["records"]
+                    assert [entry["home"] for entry in records.values()] == [new_home]
+                    assert next(iter(records.values()))["favorite"]
+                    print("PASS edited Favorite address persisted without navigating; pin identity and type survived.", flush=True)
+            with browser(extra_args=flags) as pages:
+                target = wait_for(lambda: target_for(url))
+                subprocess.run(["powershell", "-NoProfile", "-File",
+                    str(Path(__file__).with_name("arc_edit_pin.ps1")),
+                    "-FixturePid", str(pages.browser_pid), "-Original", new_home,
+                    "-NewHome", new_home, "-VerifySaved"], check=True)
+                wait_for(lambda: new_home in pages())
+                assert wait_for(lambda: target_for(new_home)) == target, pages()
+                print("PASS restart preserved edited home and double-click navigated the original Favorite to it.")
             print("PASS original artwork, live favicon badge, other-host redirect and legacy profile upgrade")
         finally:
             home.shutdown()

@@ -1,0 +1,88 @@
+diff --git a/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.ts b/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.ts
+index b13a436..66d4b85 100644
+--- a/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.ts
++++ b/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.ts
+@@ -23,7 +23,7 @@ callbackRouter.setTheme.addListener(theme => {
+       url(chrome://theme/IDR_THEME_NTP_BACKGROUND@2x?${theme.id}) 2x)`;
+   // Clear the inline property on reset so the normal theme gradient is visible.
+   style.backgroundImage = theme.uploadedBackgroundUrl ?
+-      `url("${theme.uploadedBackgroundUrl}")` :
++      `url("browsr-uploaded.jpg?${encodeURIComponent(theme.uploadedBackgroundUrl)}")` :
+       (theme.hasCustomBackground ? backgroundImage : '');
+   style.backgroundSize = theme.uploadedBackgroundUrl ? 'cover' : '';
+   style.backgroundRepeat = theme.backgroundTiling;
+diff --git a/chrome/browser/ui/webui/new_tab_page/untrusted_source.cc b/chrome/browser/ui/webui/new_tab_page/untrusted_source.cc
+index a268320..0a72fee 100644
+--- a/chrome/browser/ui/webui/new_tab_page/untrusted_source.cc
++++ b/chrome/browser/ui/webui/new_tab_page/untrusted_source.cc
+@@ -424,6 +424,34 @@ bool UntrustedSource::IsURLBlockedByPolicy(const GURL& url) {
+   return false;
+ }
+ 
++// Only the selected, native-validated JPEG can be requested through this
++// trusted NTP endpoint. Chromium keeps the artwork renderer cross-origin.
++void SetBrowsrWallpaperFilter(Profile* profile, content::WebUIDataSource* source) {
++  source->SetRequestFilter(
++      base::BindRepeating([](const std::string& path) {
++        return path == "browsr-uploaded.jpg" ||
++               path.starts_with("browsr-uploaded.jpg?");
++      }),
++      base::BindRepeating(
++          [](base::WeakPtr<Profile> profile, const std::string&,
++             content::WebUIDataSource::GotDataCallback callback) {
++            auto* service = profile ? NtpCustomBackgroundServiceFactory::
++                GetForProfile(profile.get()) : nullptr;
++            const auto background = service ? service->GetCustomBackground() : std::nullopt;
++            if (background && background->is_uploaded_image) {
++              const std::string_view name = background->custom_background_url.path().substr(1);
++              if (IsValidBackgroundImagePath(name)) {
++                base::ThreadPool::PostTaskAndReplyWithResult(
++                    FROM_HERE, {base::TaskPriority::USER_VISIBLE, base::MayBlock()},
++                    base::BindOnce(&ReadBackgroundImageData, profile->GetPath().AppendASCII(name)),
++                    base::BindOnce(&ServeBackgroundImageData, std::move(callback)));
++                return;
++              }
++            }
++            std::move(callback).Run(nullptr);
++          }, profile->GetWeakPtr()));
++}
++
+ void RegisterBrowsrMeadowSource(Profile* profile) {
+   auto* source = content::WebUIDataSource::CreateAndAdd(
+       profile, "chrome-untrusted://browsr-meadow/");
+diff --git a/chrome/browser/ui/webui/new_tab_page/untrusted_source.h b/chrome/browser/ui/webui/new_tab_page/untrusted_source.h
+index d130cf1..40f7e4a 100644
+--- a/chrome/browser/ui/webui/new_tab_page/untrusted_source.h
++++ b/chrome/browser/ui/webui/new_tab_page/untrusted_source.h
+@@ -18,6 +18,9 @@
+ class Profile;
+ 
+ // Isolated offline artwork, with no WebUI message handlers.
++namespace content { class WebUIDataSource; }
++void SetBrowsrWallpaperFilter(Profile* profile, content::WebUIDataSource* source);
++
+ void RegisterBrowsrMeadowSource(Profile* profile);
+ 
+ // Serves chrome-untrusted://new-tab-page/* sources which can return content
+diff --git a/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_ui.cc b/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_ui.cc
+index 9997b0d..eba3447 100644
+--- a/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_ui.cc
++++ b/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_ui.cc
+@@ -190,16 +190,7 @@ void CreateAndAddNewTabPageThirdPartyUiHtmlSource(Profile* profile,
+   source->OverrideContentSecurityPolicy(
+       network::mojom::CSPDirectiveName::ChildSrc,
+       "child-src chrome-untrusted://browsr-meadow/;");
+-  // The user's photo is served by the existing local NTP image source. Scope
+-  // this permission to that image path on this new-tab page.
+-  source->OverrideContentSecurityPolicy(
+-      network::mojom::CSPDirectiveName::ImgSrc,
+-      "img-src chrome://resources chrome://theme chrome://image chrome://favicon2 "
+-      "chrome://app-icon chrome://extension-icon chrome://fileicon "
+-#if BUILDFLAG(IS_CHROMEOS)
+-      "chrome://chromeos-asset chrome://userimage "
+-#endif
+-      "chrome-untrusted://new-tab-page/background.jpg blob: data: 'self';");
++  SetBrowsrWallpaperFilter(profile, source);
+ #endif
+ }
+ }  // namespace

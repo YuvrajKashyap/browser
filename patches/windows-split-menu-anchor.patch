@@ -1,0 +1,17 @@
+--- a/chrome/browser/ui/views/toolbar/split_tabs_button.cc
++++ b/chrome/browser/ui/views/toolbar/split_tabs_button.cc
+@@ -212,8 +212,13 @@
+     auto root = menu_model_adapter_->CreateMenu();
+     root->SetSubmenuId(menu_identifier());
+     menu_runner_ = std::make_unique<views::MenuRunner>(std::move(root), views::MenuRunner::HAS_MNEMONICS);
++    // Arc places the menu slightly left of the control and extends it right.
++    // Bounds are in DIPs; the menu controller clamps to the visible work area.
++    gfx::Rect anchor = GetAnchorBoundsInScreen();
++    anchor.set_x(anchor.CenterPoint().x() - 60);
++    anchor.set_width(1);
+     menu_runner_->RunMenuAt(GetWidget(), static_cast<views::MenuButtonController*>(button_controller()),
+-                            GetAnchorBoundsInScreen(), views::MenuAnchorPosition::kTopLeft,
++                            anchor, views::MenuAnchorPosition::kTopLeft,
+                             ui::GetMenuSourceTypeForEvent(event));
+   }
+ }

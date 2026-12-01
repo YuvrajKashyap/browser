@@ -1,0 +1,249 @@
+diff --git a/chrome/browser/ui/views/toolbar/split_tabs_button.cc b/chrome/browser/ui/views/toolbar/split_tabs_button.cc
+index 5a3641ba5d..a909742fcf 100644
+--- a/chrome/browser/ui/views/toolbar/split_tabs_button.cc
++++ b/chrome/browser/ui/views/toolbar/split_tabs_button.cc
+@@ -41,6 +41,7 @@
+ #include "ui/base/interaction/element_identifier.h"
+ #include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/menu_source_utils.h"
++#include "ui/base/models/image_model.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/base/ui_base_features.h"
+ #include "ui/gfx/geometry/rect.h"
+@@ -53,6 +54,11 @@
+ #include "ui/views/controls/menu/menu_runner.h"
+ #include "ui/views/view_class_properties.h"
+ 
++DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(SplitTabsToolbarButton, kAddRightSplit);
++DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(SplitTabsToolbarButton, kAddLeftSplit);
++DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(SplitTabsToolbarButton, kAddTopSplit);
++DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(SplitTabsToolbarButton, kAddBottomSplit);
++
+ SplitTabsToolbarButton::SplitTabsToolbarButton(BrowserWindowInterface* browser)
+     : ToolbarButton(
+           views::Button::PressedCallback(),
+@@ -185,8 +191,44 @@ void SplitTabsToolbarButton::ButtonPressed(const ui::Event& event) {
+         ui::GetMenuSourceTypeForEvent(event));
+     MaybeNotifyIndirectAccessIPHUsed();
+   } else {
+-    chrome::NewSplitTab(browser_, split_tabs::SplitTabLayout::kSideBySide,
+-                        split_tabs::SplitTabCreatedSource::kToolbarButton);
++    if (menu_runner_ && menu_runner_->IsRunning()) {
++      menu_runner_->Cancel();
++      return;
++    }
++    menu_runner_.reset();
++    menu_model_adapter_.reset();
++    add_split_menu_ = std::make_unique<ui::SimpleMenuModel>(this);
++    add_split_menu_->AddTitle(u"Split View Controls Menu");
++    add_split_menu_->AddItemWithIcon(0, u"Add Right Split", ui::ImageModel::FromVectorIcon(kSplitSceneRightIcon, ui::kColorMenuIcon));
++    add_split_menu_->AddItemWithIcon(1, u"Add Left Split", ui::ImageModel::FromVectorIcon(kSplitSceneLeftIcon, ui::kColorMenuIcon));
++    add_split_menu_->AddItemWithIcon(2, u"Add Top Split", ui::ImageModel::FromVectorIcon(kSplitSceneUpIcon, ui::kColorMenuIcon));
++    add_split_menu_->AddItemWithIcon(3, u"Add Bottom Split", ui::ImageModel::FromVectorIcon(kSplitSceneDownIcon, ui::kColorMenuIcon));
++    add_split_menu_->SetElementIdentifierAt(1, kAddRightSplit);
++    add_split_menu_->SetElementIdentifierAt(2, kAddLeftSplit);
++    add_split_menu_->SetElementIdentifierAt(3, kAddTopSplit);
++    add_split_menu_->SetElementIdentifierAt(4, kAddBottomSplit);
++    menu_model_adapter_ = std::make_unique<views::MenuModelAdapter>(add_split_menu_.get());
++    auto root = menu_model_adapter_->CreateMenu();
++    root->SetSubmenuId(menu_identifier());
++    menu_runner_ = std::make_unique<views::MenuRunner>(std::move(root), views::MenuRunner::HAS_MNEMONICS);
++    menu_runner_->RunMenuAt(GetWidget(), static_cast<views::MenuButtonController*>(button_controller()),
++                            GetAnchorBoundsInScreen(), views::MenuAnchorPosition::kTopLeft,
++                            ui::GetMenuSourceTypeForEvent(event));
++  }
++}
++
++void SplitTabsToolbarButton::ExecuteCommand(int command_id, int event_flags) {
++  if (command_id < 0 || command_id > 3 || IsActiveTabInSplit())
++    return;
++  const bool stacked = command_id >= 2;
++  chrome::NewSplitTab(browser_, stacked ? split_tabs::SplitTabLayout::kStacked
++                                        : split_tabs::SplitTabLayout::kSideBySide,
++                      split_tabs::SplitTabCreatedSource::kToolbarButton);
++  auto* model = browser_->GetTabStripModel();
++  auto* active = model->GetActiveTab();
++  if (active && active->GetSplit().has_value() &&
++      (stacked ? command_id == 2 : ((command_id == 1) != base::i18n::IsRTL()))) {
++    model->ReverseTabsInSplit(active->GetSplit().value());
+   }
+ }
+ 
+@@ -200,7 +242,7 @@ void SplitTabsToolbarButton::UpdateButtonVisibility() {
+   UpdateButtonIcon();
+   UpdateStatusIndicator(is_active_tab_in_split);
+   SetVisible(pin_state_.GetValue() || is_active_tab_in_split);
+-  UpdateAccessibilityRole(is_active_tab_in_split);
++  UpdateAccessibilityRole(true);
+   UpdateAccessibilityLabel(is_active_tab_in_split);
+   MaybeAbortIndirectAccessIPH();
+ }
+diff --git a/chrome/browser/ui/views/toolbar/split_tabs_button.h b/chrome/browser/ui/views/toolbar/split_tabs_button.h
+index 18fa279149..152d2009c5 100644
+--- a/chrome/browser/ui/views/toolbar/split_tabs_button.h
++++ b/chrome/browser/ui/views/toolbar/split_tabs_button.h
+@@ -13,6 +13,7 @@
+ #include "chrome/browser/ui/views/toolbar/toolbar_button.h"
+ #include "components/prefs/pref_member.h"
+ #include "ui/base/interaction/element_identifier.h"
++#include "ui/menus/simple_menu_model.h"
+ 
+ class BrowserWindowInterface;
+ class PinnedToolbarButtonStatusIndicator;
+@@ -26,11 +27,16 @@ class MenuRunner;
+ // Pinnable toolbar button that allow users to create a split tab if the current
+ // tab is not in a split or alter the active split tab state.
+ class SplitTabsToolbarButton : public ToolbarButton,
+-                               public TabStripModelObserver {
++                               public TabStripModelObserver,
++                               public ui::SimpleMenuModel::Delegate {
+   METADATA_HEADER(SplitTabsToolbarButton, ToolbarButton)
+ 
+  public:
+   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kUpdatePinStateMenu);
++  DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kAddRightSplit);
++  DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kAddLeftSplit);
++  DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kAddTopSplit);
++  DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kAddBottomSplit);
+ 
+   explicit SplitTabsToolbarButton(BrowserWindowInterface* browser);
+   SplitTabsToolbarButton(const SplitTabsToolbarButton&) = delete;
+@@ -53,6 +59,7 @@ class SplitTabsToolbarButton : public ToolbarButton,
+  private:
+   bool IsActiveTabInSplit();
+   void ButtonPressed(const ui::Event& event);
++  void ExecuteCommand(int command_id, int event_flags) override;
+   void UpdateButtonVisibility();
+   void UpdateButtonIcon();
+   void UpdateStatusIndicator(bool show_status_indicator);
+@@ -69,6 +76,7 @@ class SplitTabsToolbarButton : public ToolbarButton,
+   raw_ptr<BrowserWindowInterface> browser_;
+   raw_ptr<PinnedToolbarButtonStatusIndicator> status_indicator_;
+   std::unique_ptr<SplitTabMenuModel> split_tab_menu_;
++  std::unique_ptr<ui::SimpleMenuModel> add_split_menu_;
+   std::unique_ptr<views::MenuModelAdapter> menu_model_adapter_;
+   std::unique_ptr<views::MenuRunner> menu_runner_;
+ };
+diff --git a/chrome/browser/ui/views/toolbar/split_tabs_button_interactive_ui_test.cc b/chrome/browser/ui/views/toolbar/split_tabs_button_interactive_ui_test.cc
+index 5c1ef1d302..490e1f3ce2 100644
+--- a/chrome/browser/ui/views/toolbar/split_tabs_button_interactive_ui_test.cc
++++ b/chrome/browser/ui/views/toolbar/split_tabs_button_interactive_ui_test.cc
+@@ -42,6 +42,7 @@
+ #include "components/prefs/pref_service.h"
+ #include "components/split_tabs/split_tab_visual_data.h"
+ #include "components/tabs/public/split_tab_collection.h"
++#include "components/tabs/public/split_tab_data.h"
+ #include "content/public/browser/browser_accessibility_state.h"
+ #include "content/public/browser/scoped_accessibility_mode.h"
+ #include "content/public/common/content_features.h"
+@@ -437,6 +438,13 @@ class SplitTabButtonInteractiveTest
+     return Steps(PressButton(kToolbarSplitTabsToolbarButtonElementId));
+   }
+ 
++  auto CreateSplitFromButton() {
++    return Steps(ClickSplitTabButton(),
++                 If([param = GetParam()] { return !param; },
++                    Then(WaitForShow(SplitTabsToolbarButton::kAddRightSplit),
++                         SelectMenuItem(SplitTabsToolbarButton::kAddRightSplit))));
++  }
++
+   auto WaitForAXNode() {
+     return Steps(
+         PollElement(
+@@ -451,8 +459,9 @@ class SplitTabButtonInteractiveTest
+                           ->GetActiveTab()
+                           ->IsSplit();
+                   const ax::mojom::Role role =
+-                      is_split ? ax::mojom::Role::kPopUpButton
+-                               : ax::mojom::Role::kButton;
++                      (is_split || !test->GetParam())
++                          ? ax::mojom::Role::kPopUpButton
++                          : ax::mojom::Role::kButton;
+                   const std::u16string name =
+                       is_split ? GetSplitTabsButtonEnabledName(test->browser())
+                                : GetSplitTabsButtonName();
+@@ -636,11 +645,47 @@ IN_PROC_BROWSER_TEST_P(SplitTabButtonInteractiveTest, EnterSplitView) {
+       ObserveState(
+           views::test::kCurrentFocusedViewId,
+           BrowserView::GetBrowserViewForBrowser(browser())->GetWidget()),
+-      ClickSplitTabButton(), WaitForTabCount(2), CheckTabInSplit(0, true),
++      CreateSplitFromButton(), WaitForTabCount(2), CheckTabInSplit(0, true),
+       CheckTabInSplit(1, true),
+       WaitForState(views::test::kCurrentFocusedViewId, kOmniboxElementId));
+ }
+ 
++// The directional menu exists on the native Views toolbar.
++#define BROWSR_DIRECTION_TEST(test_name, item, layout, original_first)          \
++  IN_PROC_BROWSER_TEST_P(SplitTabButtonInteractiveTest, test_name) {            \
++    if (GetParam()) {                                                          \
++      GTEST_SKIP() << "The WebUI toolbar uses its own split button";           \
++    }                                                                          \
++    content::WebContents* original = nullptr;                                  \
++    RunTestSequence(                                                           \
++        Do([&] { original = browser()->GetTabStripModel()->GetActiveWebContents(); }), \
++        UpdateSplitTabButtonPinState(true),                                    \
++        WaitForShow(kToolbarSplitTabsToolbarButtonElementId),                  \
++        ClickSplitTabButton(),                                                 \
++        WaitForShow(SplitTabsToolbarButton::item),                             \
++        SelectMenuItem(SplitTabsToolbarButton::item), WaitForTabCount(2),       \
++        Do([&] {                                                               \
++          auto* model = browser()->GetTabStripModel();                          \
++          auto* data = model->GetSplitData(model->GetActiveTab()->GetSplit().value()); \
++          ASSERT_TRUE(data);                                                   \
++          EXPECT_EQ(data->visual_data()->split_layout(), layout);              \
++          auto tabs = data->ListTabs();                                        \
++          ASSERT_EQ(tabs.size(), 2u);                                          \
++          EXPECT_EQ(tabs[(original_first) ? 0 : 1]->GetContents(), original);  \
++        }));                                                                   \
++  }
++BROWSR_DIRECTION_TEST(AddRight, kAddRightSplit,
++                      split_tabs::SplitTabLayout::kSideBySide,
++                      !base::i18n::IsRTL())
++BROWSR_DIRECTION_TEST(AddLeft, kAddLeftSplit,
++                      split_tabs::SplitTabLayout::kSideBySide,
++                      base::i18n::IsRTL())
++BROWSR_DIRECTION_TEST(AddTop, kAddTopSplit,
++                      split_tabs::SplitTabLayout::kStacked, false)
++BROWSR_DIRECTION_TEST(AddBottom, kAddBottomSplit,
++                      split_tabs::SplitTabLayout::kStacked, true)
++#undef BROWSR_DIRECTION_TEST
++
+ IN_PROC_BROWSER_TEST_P(SplitTabButtonInteractiveTest, ToggleMenu) {
+   RunTestSequence(
+       UpdateSplitTabButtonPinState(true),
+@@ -648,9 +693,8 @@ IN_PROC_BROWSER_TEST_P(SplitTabButtonInteractiveTest, ToggleMenu) {
+       WaitForElementNonzeroSize(kToolbarSplitTabsToolbarButtonElementId),
+       WaitForAXNode(), DoWaitForLayout(), CheckTabInSplit(0, false),
+       WaitForTabCount(1),
+-      // Since the active tab isn't in a split, the button press
+-      // should create an empty split tab.
+-      ClickSplitTabButton(), WaitForTabCount(2),
++      // The native toolbar chooses a direction before creating the split.
++      CreateSplitFromButton(), WaitForTabCount(2),
+       // Pressing the button while we are in a split should open the
+       // menu instead.
+       ClickSplitTabButton(),
+@@ -880,7 +924,7 @@ IN_PROC_BROWSER_TEST_P(SplitTabButtonInteractiveTest, A11y) {
+       WaitForElementNonzeroSize(kToolbarSplitTabsToolbarButtonElementId),
+       WaitForAXNode(),
+       CheckSplitTabButtonStrings(IDS_ACCNAME_SPLIT_TABS_TOOLBAR_BUTTON_PINNED),
+-      CheckSplitTabButtonRole(ax::mojom::Role::kButton), ClickSplitTabButton(),
++      CheckSplitTabButtonRole(GetParam() ? ax::mojom::Role::kButton : ax::mojom::Role::kPopUpButton), CreateSplitFromButton(),
+       CheckSplitTabButtonStrings(GetSplitTabsButtonEnabledStringId()),
+       CheckSplitTabButtonRole(ax::mojom::Role::kPopUpButton));
+ }
+@@ -912,12 +956,12 @@ IN_PROC_BROWSER_TEST_P(SplitTabButtonInteractiveTest, AccessibilityNode) {
+       WaitForShow(kToolbarSplitTabsToolbarButtonElementId),
+       WaitForElementNonzeroSize(kToolbarSplitTabsToolbarButtonElementId),
+       WaitForAXNode(), DoWaitForLayout(),
+-      CheckSplitTabButtonRole(ax::mojom::Role::kButton),
++      CheckSplitTabButtonRole(GetParam() ? ax::mojom::Role::kButton : ax::mojom::Role::kPopUpButton),
+       CheckSplitTabButtonStrings(IDS_ACCNAME_SPLIT_TABS_TOOLBAR_BUTTON_PINNED));
+ 
+   // Also test pop-up state
+   RunTestSequence(
+-      ClickSplitTabButton(), WaitForTabCount(2), WaitForAXNode(),
++      CreateSplitFromButton(), WaitForTabCount(2), WaitForAXNode(),
+       CheckSplitTabButtonRole(ax::mojom::Role::kPopUpButton),
+       CheckSplitTabButtonStrings(GetSplitTabsButtonEnabledStringId()));
+ }

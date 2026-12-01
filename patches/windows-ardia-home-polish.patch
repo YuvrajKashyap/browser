@@ -1,0 +1,695 @@
+diff --git a/chrome/browser/resources/new_tab_page/app.css b/chrome/browser/resources/new_tab_page/app.css
+index 661d0f1..165a081 100644
+--- a/chrome/browser/resources/new_tab_page/app.css
++++ b/chrome/browser/resources/new_tab_page/app.css
+@@ -274,6 +274,7 @@ ntp-searchbox[shown] {
+ 
+ #customizeButtons {
+   bottom: 16px;
++  display: none;
+   position: fixed;
+ }
+ 
+@@ -602,7 +603,7 @@ ntp-lens-upload-dialog {
+   height: 100%;
+   min-width: fit-content; /* Prevents OneGoogleBar cutoff at 500% zoom. */
+   overflow: auto;
+-  padding-top: var(--ntp-one-google-bar-height);
++  padding-top: max(calc(var(--ardia-bar-top) - 84.1px), 0px);
+   position: relative;
+   z-index: 1;
+ }
+@@ -613,10 +614,14 @@ ntp-lens-upload-dialog {
+ 
+ @media (forced-colors: none) {
+   :host(:not([show-background-image_])) #rhsContent {
+-    background-image:
+-        radial-gradient(ellipse at 8% 100%, rgb(47 149 138 / 22%), transparent 62%),
+-        radial-gradient(ellipse at 94% 6%, rgb(168 132 201 / 18%), transparent 58%),
+-        linear-gradient(132deg, rgb(134 173 205 / 12%), transparent 46%,
+-            rgb(222 162 115 / 14%));
++    background-image: var(--ardia-backdrop);
+   }
+ }
++
++#rhsContent #searchboxContainer {
++  --ntp-search-box-width: var(--ardia-bar-width);
++  width: var(--ardia-bar-width);
++}
++
++:host([show-background-image_]) .browsr-power-up,
++:host([show-background-image_]) #searchboxContainer::before { display: none; }
+diff --git a/chrome/browser/resources/new_tab_page/app.html b/chrome/browser/resources/new_tab_page/app.html
+index a2c9166..c434520 100644
+--- a/chrome/browser/resources/new_tab_page/app.html
++++ b/chrome/browser/resources/new_tab_page/app.html
+@@ -39,6 +39,8 @@ import {SubmitButtonIconType} from 'chrome://resources/cr_components/composebox/
+           be nicer to use Lit's conditional rendering. However, that breaks
+           StartupBrowserCreatorPickerNoParamsTest.ShowPickerWhenAlreadyLaunched on
+           the msan builder. See crbug.com/40743659. -->
++      <div class="browsr-home-grain" aria-hidden="true"></div>
++      <div class="browsr-power-up" aria-hidden="true"></div>
+       <div class="browsr-home-scene" aria-hidden="true"><i class="sun"></i><i class="far"></i><i class="near"></i></div>
+       <h1 class="browsr-home-name" dir="ltr">Browsr</h1>
+       <ntp-logo id="logo" ?single-colored="${this.singleColoredLogo_}"
+diff --git a/chrome/browser/resources/new_tab_page/ntp_searchbox.css b/chrome/browser/resources/new_tab_page/ntp_searchbox.css
+index edec01c..1477ca8 100644
+--- a/chrome/browser/resources/new_tab_page/ntp_searchbox.css
++++ b/chrome/browser/resources/new_tab_page/ntp_searchbox.css
+@@ -205,6 +205,12 @@ cr-searchbox-input::part(searchbox-input) {
+   box-shadow: 0 0 0 2px var(--cr-focus-outline-color);
+ }
+ 
++@media (prefers-color-scheme: dark) and (forced-colors: none) {
++  :host(:not([use-webkit-search-icons_])) .searchbox-icon-button {
++    filter: var(--browsr-home-glyph-filter, none);
++  }
++}
++
+ :host(:not([use-webkit-search-icons_])) #voiceSearchButton {
+   background-image: url(chrome://resources/cr_components/searchbox/icons/mic_old.svg);
+ }
+diff --git a/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.html b/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.html
+index b93e4b9..74c1d02 100644
+--- a/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.html
++++ b/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.html
+@@ -25,11 +25,7 @@
+ 
+       @media (forced-colors: none) {
+         html:not([has-custom-background]) {
+-          background-image:
+-              radial-gradient(ellipse at 8% 100%, rgb(47 149 138 / 22%), transparent 62%),
+-              radial-gradient(ellipse at 94% 6%, rgb(168 132 201 / 18%), transparent 58%),
+-              linear-gradient(132deg, rgb(134 173 205 / 12%), transparent 46%,
+-                  rgb(222 162 115 / 14%));
++          background-image: var(--ardia-backdrop);
+         }
+       }
+ 
+@@ -47,7 +43,29 @@
+         margin: 0;
+       }
+ 
+-      body { flex-direction: column; }
++      body {
++        box-sizing: border-box;
++        flex-direction: column;
++        justify-content: flex-start;
++        padding-top: max(calc(var(--ardia-bar-top) - 84.1px), 0px);
++      }
++      html[has-custom-background] .browsr-power-up,
++      html[has-custom-background] #browsrSearch::before { display: none; }
++      #browsrSearch {
++        position: relative;
++        width: var(--ardia-bar-width);
++        min-height: 48px;
++        border-radius: 20px;
++        border: 1px solid color-mix(in srgb, CanvasText 12%, transparent);
++        background: light-dark(#feffff, #2d2d2d);
++        color: light-dark(#363636, #f2f2f2);
++        box-shadow: 0 .5px 2px rgb(0 0 0 / 8%), 0 2px 1px rgb(0 0 0 / 4%);
++        font: 16px system-ui, sans-serif;
++        text-align: start;
++        padding-inline: 20px;
++        margin-bottom: 16px;
++        cursor: text;
++      }
+       html[has-custom-background] .browsr-home-scene { display: none; }
+ 
+       cr-most-visited {
+@@ -65,8 +83,11 @@
+     <script type="module" src="strings.m.js"></script>
+     <link rel="stylesheet" href="chrome://resources/css/browsr_home_scene.css">
+     <div class="browsr-artwork-picker"></div>
++    <div class="browsr-home-grain" aria-hidden="true"></div>
++      <div class="browsr-power-up" aria-hidden="true"></div>
+     <div class="browsr-home-scene" aria-hidden="true"><i class="sun"></i><i class="far"></i><i class="near"></i></div>
+     <h1 class="browsr-home-name" dir="ltr">Browsr</h1>
++    <button id="browsrSearch" type="button">Search or enter address</button>
+     <cr-most-visited></cr-most-visited>
+     <script type="module" src="new_tab_page_third_party.js"></script>
+     <link rel="stylesheet" href="chrome://resources/css/text_defaults_md.css">
+diff --git a/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.ts b/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.ts
+index d6db55b..b13a436 100644
+--- a/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.ts
++++ b/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.ts
+@@ -37,4 +37,6 @@ callbackRouter.setTheme.addListener(theme => {
+ installBrowsrArtwork(document, handler, () => {
+   window.location.assign('chrome://new-tab-page/?customize=backgrounds');
+ });
++document.querySelector('#browsrSearch')?.addEventListener(
++    'click', () => handler.focusBrowsrAddressBar());
+ handler.updateTheme();
+diff --git a/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party.mojom b/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party.mojom
+index 4f70d7c..cfa15f1 100644
+--- a/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party.mojom
++++ b/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party.mojom
+@@ -41,6 +41,7 @@ interface PageHandlerFactory {
+ interface PageHandler {
+   GetBrowsrArtwork() => (int32 palette);
+   SetBrowsrArtwork(int32 palette);
++  FocusBrowsrAddressBar();
+   // Called to update the theme.
+   UpdateTheme();
+ };
+diff --git a/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_handler.cc b/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_handler.cc
+index 20d4d06..2ee077a 100644
+--- a/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_handler.cc
++++ b/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_handler.cc
+@@ -17,6 +17,7 @@
+ #include "components/prefs/pref_service.h"
+ #include "components/search/ntp_features.h"
+ #include "content/public/browser/web_contents.h"
++#include "content/public/browser/web_contents_delegate.h"
+ #include "ui/color/color_provider.h"
+ #include "ui/gfx/color_utils.h"
+ #include "ui/native_theme/native_theme.h"
+@@ -68,6 +69,13 @@ void NewTabPageThirdPartyHandler::GetBrowsrArtwork(GetBrowsrArtworkCallback call
+   std::move(callback).Run(profile_->GetPrefs()->GetInteger(prefs::kBrowsrHomeArtworkPalette));
+ }
+ 
++void NewTabPageThirdPartyHandler::FocusBrowsrAddressBar() {
++  if (web_contents_->GetVisibility() == content::Visibility::VISIBLE &&
++      web_contents_->GetDelegate()) {
++    web_contents_->GetDelegate()->SetFocusToLocationBar();
++  }
++}
++
+ void NewTabPageThirdPartyHandler::SetBrowsrArtwork(int32_t palette) {
+   if (palette >= 0 && palette < 9) {
+     profile_->GetPrefs()->SetInteger(prefs::kBrowsrHomeArtworkPalette, palette);
+diff --git a/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_handler.h b/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_handler.h
+index 74f2ed3..d21c50b 100644
+--- a/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_handler.h
++++ b/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_handler.h
+@@ -57,6 +57,7 @@ class NewTabPageThirdPartyHandler
+   // new_tab_page_third_party::mojom::PageHandler:
+   void GetBrowsrArtwork(GetBrowsrArtworkCallback callback) override;
+   void SetBrowsrArtwork(int32_t palette) override;
++  void FocusBrowsrAddressBar() override;
+   void UpdateTheme() override;
+ 
+  private:
+diff --git a/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_ui.cc b/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_ui.cc
+index 5d90e8c..4c542f7 100644
+--- a/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_ui.cc
++++ b/chrome/browser/ui/webui/new_tab_page_third_party/new_tab_page_third_party_ui.cc
+@@ -23,6 +23,7 @@
+ #if !BUILDFLAG(IS_ANDROID)
+ #include "chrome/browser/ui/webui/new_tab_page/untrusted_source.h"
+ #include "content/public/common/url_constants.h"
++#include "services/network/public/mojom/content_security_policy.mojom.h"
+ #endif
+ #include "chrome/common/url_constants.h"
+ #include "chrome/common/webui_url_constants.h"
+@@ -185,6 +186,18 @@ void CreateAndAddNewTabPageThirdPartyUiHtmlSource(Profile* profile,
+   webui::SetupWebUIDataSource(
+       source, kNewTabPageThirdPartyResources,
+       IDR_NEW_TAB_PAGE_THIRD_PARTY_NEW_TAB_PAGE_THIRD_PARTY_HTML);
++#if !BUILDFLAG(IS_ANDROID)
++  // The user's photo is served by the existing local NTP image source. Scope
++  // this permission to that image path on this new-tab page.
++  source->OverrideContentSecurityPolicy(
++      network::mojom::CSPDirectiveName::ImgSrc,
++      "img-src chrome://resources chrome://theme chrome://image chrome://favicon2 "
++      "chrome://app-icon chrome://extension-icon chrome://fileicon "
++#if BUILDFLAG(IS_CHROMEOS)
++      "chrome://chromeos-asset chrome://userimage "
++#endif
++      "chrome-untrusted://new-tab-page/background.jpg blob: data: 'self';");
++#endif
+ }
+ }  // namespace
+ 
+diff --git a/ui/webui/resources/css/browsr_home_scene.css b/ui/webui/resources/css/browsr_home_scene.css
+index c6afc98..ee33ac6 100644
+--- a/ui/webui/resources/css/browsr_home_scene.css
++++ b/ui/webui/resources/css/browsr_home_scene.css
+@@ -7,9 +7,10 @@
+   height: 84.1px;
+   overflow: hidden;
+   flex: none;
+-  margin: 0 auto 18px;
++  margin: 0 auto;
+   pointer-events: none;
+ }
++
+ .browsr-home-scene > i {
+   position: absolute;
+   inset: 0 auto auto 0;
+@@ -17,19 +18,22 @@
+   height: 100px;
+   background: center / contain no-repeat;
+ }
++
+ .browsr-home-scene > .sun {
+-  background-image: var(--sun, url("chrome://resources/images/browsr_ardia/ntp-mark-sun.png"));
++  background-image: var(--sun, url('chrome://resources/images/browsr_ardia/ntp-mark-sun.png'));
+   --rise: 80px;
+   --drift: 6px;
+   --delay: 250ms;
+ }
++
+ .browsr-home-scene > .far {
+-  background-image: var(--back, url("chrome://resources/images/browsr_ardia/ntp-mark-back.png"));
++  background-image: var(--back, url('chrome://resources/images/browsr_ardia/ntp-mark-back.png'));
+   --rise: 46px;
+   --delay: 170ms;
+ }
++
+ .browsr-home-scene > .near {
+-  background-image: var(--front, url("chrome://resources/images/browsr_ardia/ntp-mark-front.png"));
++  background-image: var(--front, url('chrome://resources/images/browsr_ardia/ntp-mark-front.png'));
+   --rise: 48px;
+   --delay: 80ms;
+ }
+@@ -39,50 +43,306 @@
+   }
+ }
+ @keyframes browsr-landscape-rise {
+-  from { translate: var(--drift, 0px) var(--rise); }
++  from { translate: var(--drift, 0) var(--rise); }
+   to { translate: 0 0; }
+ }
+ @media (forced-colors: active) {
+   .browsr-home-scene { display: none; }
+ }
++
+ .browsr-artwork-picker {
+   position: fixed;
+-  inset: auto auto 16px 16px;
++  inset: auto 16px 14.5px auto;
+   z-index: 3;
+   font: 13px/1.45 system-ui, sans-serif;
+   color: CanvasText;
+ }
+-.browsr-artwork-picker details {
+-  max-width: min(352px, calc(100vw - 40px));
++
++
++.browsr-artwork-picker details { position: relative; }
++
++.browsr-artwork-picker summary {
++  display: grid;
++  place-items: center;
++  width: 30px;
++  height: 30px;
++  border-radius: 50%;
++  list-style: none;
++  cursor: pointer;
++  font-size: 0;
++}
++
++.browsr-artwork-picker summary::marker { content: ''; }
++
++.browsr-artwork-picker summary::after {
++  content: '';
++  width: 18px;
++  height: 18px;
++  background: currentColor;
++  mask: center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 3a9 9 0 1 0 0 18c1.7 0 2.3-1.4 1.5-2.7-1.3-2.2-.7-3.2 1.7-3.2h1.9c2.6 0 4.1-1.6 4.1-4C21.2 6.9 17.3 3 12 3Z' fill='none' stroke='black' stroke-width='1.8'/%3E%3Cg fill='black'%3E%3Ccircle cx='7.5' cy='11.4' r='1.25'/%3E%3Ccircle cx='10.3' cy='7.8' r='1.25'/%3E%3Ccircle cx='14.7' cy='7.7' r='1.25'/%3E%3Ccircle cx='17.2' cy='11.1' r='1.25'/%3E%3C/g%3E%3C/svg%3E");
++}
++
++.browsr-artwork-picker summary:hover,
++.browsr-artwork-picker details[open] summary { background: color-mix(in srgb, CanvasText 12%, transparent); }
++
++.browsr-artwork-sheet {
++  position: absolute;
++  inset: auto 0 38px auto;
++  width: min(432px, calc(100vw - 32px));
++  box-sizing: border-box;
++  color: CanvasText;
+   background: Canvas;
+-  border: 1px solid color-mix(in srgb, CanvasText 22%, Canvas);
+-  border-radius: 12px;
+-  padding: 6px 10px;
+-}
+-.browsr-artwork-picker details[open] { padding: 12px 16px; }
+-.browsr-artwork-picker summary { cursor: pointer; }
+-.browsr-artwork-picker fieldset { border: 0; margin: 12px 0; padding: 0; }
+-.browsr-artwork-picker legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
+-.browsr-artwork-picker label { display: inline-flex; margin: 3px 7px 3px 0; align-items: center; gap: 4px; }
++  border: 1px solid color-mix(in srgb, CanvasText 18%, Canvas);
++  border-radius: 16px;
++  padding: 16px;
++  box-shadow: 0 8px 28px rgb(0 0 0 / 18%);
++}
++
++.browsr-artwork-sheet h2 { font: 600 17px/1.3 system-ui, sans-serif;
++ margin: 0; }
++
++.browsr-artwork-picker fieldset { border: 0;
++ margin: 14px 0;
++ padding: 0; }
++
++.browsr-artwork-picker legend { padding: 0;
++ margin: 0 0 6px; }
++
++.browsr-artwork-picker label { display: inline-flex;
++ margin: 2px; }
++
+ .browsr-artwork-picker input {
+   appearance: none;
+-  width: 20px;
+-  height: 20px;
++  width: 28px;
++  height: 28px;
+   border: 1px solid color-mix(in srgb, CanvasText 28%, transparent);
+   background-color: var(--swatch);
+   border-radius: 50%;
+-  margin: 3px;
++  margin: 2px;
+   cursor: pointer;
+ }
+-.browsr-artwork-picker input:checked { outline: 2px solid CanvasText; outline-offset: 2px; }
+-.browsr-artwork-picker input:focus-visible { outline: 3px double Highlight; outline-offset: 3px; }
++@media (prefers-reduced-motion: no-preference) {
++  .browsr-artwork-picker details[open] .browsr-artwork-sheet {
++    transform-origin: bottom right;
++    animation: ardia-personalize-in 160ms ease-out;
++  }
++}
++@keyframes ardia-personalize-in {
++  from { opacity: 0;
++ transform: translateY(8px) scale(.97); }
++}
++@media (forced-colors: active) {
++  .browsr-artwork-picker summary::after { forced-color-adjust: none;
++ background: ButtonText; }
++}
++
++.browsr-artwork-picker input:checked { outline: 2px solid CanvasText;
++ outline-offset: 2px; }
++
++.browsr-artwork-picker input:focus-visible { outline: 3px double Highlight;
++ outline-offset: 3px; }
+ @media (forced-colors: active) { .browsr-artwork-picker input { appearance: auto; } }
+-.browsr-artwork-picker button { font: inherit; cursor: pointer; }
+-.browsr-artwork-picker small { display: block; margin-top: 8px; }
++
++.browsr-artwork-picker button { font: inherit;
++ cursor: pointer; }
++
++.browsr-artwork-picker small { display: block;
++ margin-top: 8px; }
++
+ .browsr-home-name {
+   color: var(--ntp-theme-text-color, var(--color-new-tab-page-most-visited-foreground, CanvasText));
+-  font: 600 clamp(32px, 4vw, 48px)/1.1 system-ui, sans-serif;
+-  letter-spacing: -.045em;
+-  margin: 0 0 28px;
+-  text-align: center;
++  position: fixed;
++  inset: auto auto 17px 16px;
++  z-index: 2;
++  font: 600 13px/1.4 system-ui, sans-serif;
++  margin: 0;
++}
++
++/* Ardia's window material, newTabBarTop and barWidth at regular toolbar height. */
++:host,
++ html {
++  color-scheme: light dark;
++  --ardia-bar-top: calc(max(50vh - 158px, 100px) + 39px);
++  --ardia-bar-width: min(calc(100vw - 28px), 652px);
++  --ardia-backdrop: linear-gradient(to bottom in display-p3,
++      light-dark(var(--ardia-light-top), var(--ardia-dark-top)),
++      light-dark(var(--ardia-light-bottom), var(--ardia-dark-bottom)));
++}
++@media (max-width: 707px) {
++  :host,
++ html { --ardia-bar-width: min(calc(100vw - 28px), 616px); }
++}
++@media (min-width: 1700px) {
++  :host,
++ html { --ardia-bar-width: min(calc(100vw - 28px), 774px); }
++}
++
++:host([data-ardia-palette='Plum']),
++ html[data-ardia-palette='Plum'] {
++  --ardia-light-top: color(display-p3 0.89339 0.79870 0.81524);
++  --ardia-light-bottom: color(display-p3 0.93653 0.89057 0.89814);
++  --ardia-dark-top: color(display-p3 0.25743 0.19544 0.20750);
++  --ardia-dark-bottom: color(display-p3 0.28618 0.25668 0.26277);
++  --ardia-power-color: #B5556B;
++}
++
++:host([data-ardia-palette='Blue']),
++ html[data-ardia-palette='Blue'] {
++  --ardia-light-top: color(display-p3 0.80128 0.85376 0.89042);
++  --ardia-light-bottom: color(display-p3 0.89314 0.91650 0.93355);
++  --ardia-dark-top: color(display-p3 0.19601 0.23214 0.25762);
++  --ardia-dark-bottom: color(display-p3 0.25726 0.27397 0.28637);
++  --ardia-power-color: #4691C3;
++}
++
++:host([data-ardia-palette='Purple']),
++ html[data-ardia-palette='Purple'] {
++  --ardia-light-top: color(display-p3 0.80869 0.79870 0.89042);
++  --ardia-light-bottom: color(display-p3 0.89663 0.89057 0.93355);
++  --ardia-dark-top: color(display-p3 0.20096 0.19544 0.25762);
++  --ardia-dark-bottom: color(display-p3 0.25959 0.25668 0.28637);
++  --ardia-power-color: #7873AF;
++}
++
++:host([data-ardia-palette='Pink']),
++ html[data-ardia-palette='Pink'] {
++  --ardia-light-top: color(display-p3 0.89339 0.79870 0.81524);
++  --ardia-light-bottom: color(display-p3 0.93653 0.89057 0.89814);
++  --ardia-dark-top: color(display-p3 0.25743 0.19544 0.20750);
++  --ardia-dark-bottom: color(display-p3 0.28618 0.25668 0.26277);
++  --ardia-power-color: #D37B8B;
++}
++
++:host([data-ardia-palette='Red']),
++ html[data-ardia-palette='Red'] {
++  --ardia-light-top: color(display-p3 0.89339 0.79870 0.80253);
++  --ardia-light-bottom: color(display-p3 0.93653 0.89057 0.89216);
++  --ardia-dark-top: color(display-p3 0.25743 0.19544 0.19903);
++  --ardia-dark-bottom: color(display-p3 0.28618 0.25668 0.25878);
++  --ardia-power-color: #C1575C;
++}
++
++:host([data-ardia-palette='Orange']),
++ html[data-ardia-palette='Orange'] {
++  --ardia-light-top: color(display-p3 0.89339 0.82517 0.79830);
++  --ardia-light-bottom: color(display-p3 0.93653 0.90303 0.89017);
++  --ardia-dark-top: color(display-p3 0.25743 0.21308 0.19621);
++  --ardia-dark-bottom: color(display-p3 0.28618 0.26499 0.25745);
++  --ardia-power-color: #D87249;
++}
++
++:host([data-ardia-palette='Yellow']),
++ html[data-ardia-palette='Yellow'] {
++  --ardia-light-top: color(display-p3 0.89339 0.86117 0.79830);
++  --ardia-light-bottom: color(display-p3 0.93653 0.91999 0.89017);
++  --ardia-dark-top: color(display-p3 0.25743 0.23708 0.19621);
++  --ardia-dark-bottom: color(display-p3 0.28618 0.27629 0.25745);
++  --ardia-power-color: #E3AC38;
++}
++
++:host,
++ html,
++:host([data-ardia-palette='Green']),
++ html[data-ardia-palette='Green'] {
++  --ardia-light-top: color(display-p3 0.80128 0.89082 0.85653);
++  --ardia-light-bottom: color(display-p3 0.89314 0.93395 0.91759);
++  --ardia-dark-top: color(display-p3 0.19601 0.25685 0.23503);
++  --ardia-dark-bottom: color(display-p3 0.25726 0.28560 0.27574);
++  --ardia-power-color: #3EB489;
++}
++
++:host([data-ardia-palette='Neutral']),
++ html[data-ardia-palette='Neutral'] {
++  --ardia-light-top: color(display-p3 0.92603 0.92282 0.92232);
++  --ardia-light-bottom: color(display-p3 0.94853 0.94532 0.94482);
++  --ardia-dark-top: color(display-p3 0.18259 0.18193 0.18281);
++  --ardia-dark-bottom: color(display-p3 0.19759 0.19693 0.19781);
++  --ardia-power-color: #808080a6;
++}
++
++.browsr-home-grain { display: none; }
++@media (forced-colors: none) {
++  .browsr-home-grain {
++    display: block;
++    pointer-events: none;
++    position: absolute;
++    inset: 0;
++    background-size: 128px 128px;
++    image-rendering: pixelated;
++    opacity: .05;
++  }
++}
++@media (prefers-color-scheme: dark) {
++  .browsr-home-grain { opacity: .006; }
++}
++
++:host([show-background-image_]) .browsr-home-grain,
++html[has-custom-background] .browsr-home-grain { display: none; }
++
++/* Upstream desktop CSS PowerUpFallback and HaloFallback, speed 1. */
++.browsr-power-up { display: none; }
++@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
++  .browsr-power-up {
++    display: block;
++    pointer-events: none;
++    position: absolute;
++    inset: 0;
++    overflow: hidden;
++    filter: blur(24px);
++    animation: ardia-powerup-fade 3.4s linear forwards;
++  }
++  .browsr-power-up::after {
++    content: '';
++    position: absolute;
++    inset: 20% 10% 0;
++    background-color: color-mix(in srgb, var(--ardia-power-color) 10%, transparent);
++    animation: ardia-powerup-rise 1.2s cubic-bezier(.76, 0, .24, 1) forwards;
++  }
++  #searchboxContainer::before,
++ #browsrSearch::before {
++    content: '';
++    position: absolute;
++    inset: 0;
++    pointer-events: none;
++    border-radius: 22px;
++    box-shadow: 0 0 0 1px light-dark(var(--ardia-power-color),
++        color-mix(in srgb, var(--ardia-power-color) 40%, transparent)),
++        0 0 24px color-mix(in srgb, var(--ardia-power-color) 30%, transparent);
++    animation: ardia-halo-glow 1.725s ease-out forwards;
++  }
++}
++@keyframes ardia-powerup-rise {
++  from { transform: translateY(60%); } to { transform: translateY(0); }
++}
++@keyframes ardia-powerup-fade {
++  0%,
++ 100% { opacity: 0; } 4% { opacity: 1; }
++}
++@keyframes ardia-halo-glow {
++  0%,
++ 100% { opacity: 0; } 30% { opacity: 1; }
++}
++
++/* Follow the selected Ardia material even when Chromium's profile theme uses
++ * a different appearance. Uploaded photos keep their own contrast treatment. */
++@media (forced-colors: none) {
++  :host(:not([show-background-image_])) #rhsContent,
++  html:not([has-custom-background]) body {
++    --ntp-theme-text-color: light-dark(#000, #fff);
++  }
++
++  :host(:not([show-background-image_])) cr-most-visited,
++  html:not([has-custom-background]) cr-most-visited {
++    --most-visited-text-color: var(--ntp-theme-text-color);
++  }
++
++  :host(:not([show-background-image_])) #searchbox:not([dropdown-is-visible]) {
++    --browsr-home-glyph-filter: brightness(0) invert(.8);
++    --color-searchbox-background: light-dark(#feffff, #2d2d2d);
++    --color-searchbox-foreground: light-dark(#000, #fff);
++    --color-searchbox-placeholder: light-dark(#57585a, #b5b5b5);
++    --color-searchbox-search-icon-background: light-dark(#505252, #c8c8c8);
++    --color-searchbox-lens-voice-icon-background: light-dark(#505252, #c8c8c8);
++    --cr-composebox-input-placeholder-color: var(--color-searchbox-placeholder);
++  }
+ }
+diff --git a/ui/webui/resources/js/browsr_home_picker.ts b/ui/webui/resources/js/browsr_home_picker.ts
+index 0d6815f..4722ca0 100644
+--- a/ui/webui/resources/js/browsr_home_picker.ts
++++ b/ui/webui/resources/js/browsr_home_picker.ts
+@@ -11,6 +11,29 @@ interface ArtworkHandler {
+   setBrowsrArtwork(palette: number): void;
+ }
+ 
++// Ardia desktop's deterministic FilmGrain tile (themeSwatch.ts).
++function filmGrain(): string {
++  const tile = document.createElement('canvas');
++  tile.width = tile.height = 128;
++  const context = tile.getContext('2d');
++  if (!context) {
++    return 'none';
++  }
++  const image = context.createImageData(tile.width, tile.height);
++  const fract = (n: number) => n - Math.floor(n);
++  for (let y = 0; y < tile.height; ++y) {
++    for (let x = 0; x < tile.width; ++x) {
++      const u = fract(x * .1031);
++      const v = fract(y * .1031);
++      const d = u * (v + 33.33) + v * (u + 33.33) + u * (u + 33.33);
++      const hash = fract((u + d + (v + d)) * (u + d));
++      image.data[(y * tile.width + x) * 4 + 3] = Math.round((1 - hash) * 255);
++    }
++  }
++  context.putImageData(image, 0, 0);
++  return 'url("' + tile.toDataURL('image/png') + '")';
++}
++
+ export function installBrowsrArtwork(
+     root: Document|ShadowRoot, handler: ArtworkHandler, choosePhoto: () => void) {
+   const scene = root.querySelector<HTMLElement>('.browsr-home-scene');
+@@ -18,9 +41,18 @@ export function installBrowsrArtwork(
+   if (!mount || !scene || mount.firstChild) {
+     return;
+   }
++  const grain = root.querySelector<HTMLElement>('.browsr-home-grain');
++  if (grain) {
++    grain.style.backgroundImage = filmGrain();
++  }
+   const details = document.createElement('details');
+   const summary = document.createElement('summary');
+   summary.textContent = 'Personalize';
++  summary.title = 'Personalize';
++  const sheet = document.createElement('div');
++  sheet.className = 'browsr-artwork-sheet';
++  const title = document.createElement('h2');
++  title.textContent = 'Personalize';
+   const fieldset = document.createElement('fieldset');
+   const legend = document.createElement('legend');
+   legend.textContent = 'Artwork color';
+@@ -28,6 +60,9 @@ export function installBrowsrArtwork(
+   const inputs: HTMLInputElement[] = [];
+   const paint = (index: number) => {
+     const entry = palettes[index] || palettes[7];
++    const surface = root instanceof Document ? root.documentElement : root.host;
++    surface.setAttribute('data-ardia-palette', entry[0]);
++    legend.textContent = 'Artwork color · ' + entry[0];
+     const color = entry[0].toLowerCase();
+     const prefix = color === 'green' ? '' : color + '-';
+     for (const layer of ['sun', 'back', 'front']) {
+@@ -60,17 +95,32 @@ export function installBrowsrArtwork(
+         handler.setBrowsrArtwork(index);
+       }
+     });
+-    label.append(input, name);
++    label.title = name;
++    input.setAttribute('aria-label', name);
++    label.append(input);
+     fieldset.append(label);
+     inputs.push(input);
+   }
+   const wallpaper = document.createElement('button');
+   wallpaper.type = 'button';
+-  wallpaper.textContent = 'Choose wallpaper…';
++  wallpaper.textContent = 'Choose wallpaperÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦';
+   wallpaper.addEventListener('click', choosePhoto);
+   const credit = document.createElement('small');
+   credit.textContent = 'Painted hills by Ardia';
+-  details.append(summary, fieldset, wallpaper, credit);
++  sheet.append(title, fieldset, wallpaper, credit);
++  details.append(summary, sheet);
++  document.addEventListener('pointerdown', event => {
++    if (details.open && !event.composedPath().includes(details)) {
++      details.open = false;
++    }
++  });
++  details.addEventListener('keydown', event => {
++    if (event.key === 'Escape' && details.open) {
++      event.preventDefault();
++      details.open = false;
++      summary.focus();
++    }
++  });
+   mount.append(details);
+   void synchronize();
+   window.addEventListener('focus', synchronize);

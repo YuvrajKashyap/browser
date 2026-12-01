@@ -1,0 +1,30 @@
+diff --git a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
+--- a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
++++ b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
+@@ -49,6 +49,11 @@
+ #include "ui/views/layout/proposed_layout.h"
+ #include "ui/views/view_class_properties.h"
+ 
++#if BUILDFLAG(IS_WIN)
++#include "base/win/default_apps_util.h"
++#include "base/win/windows_version.h"
++#endif
++
+ namespace {
+ // Local submenu heading, outside the Chromium command range.
+ constexpr int kSpacesMenu = 100000;
+@@ -682,7 +687,13 @@
+     return;
+   }
+   if (command_id == kDefaultBrowserSettings) {
+-    chrome::ShowSettingsSubPage(browser_, chrome::kDefaultBrowserSubPage);
++    if ((base::win::GetVersion() >= base::win::Version::WIN11 &&
++         base::win::LaunchSettingsDefaultApps(L"Browsr", /*is_per_user_install=*/true)) ||
++        base::win::LaunchDefaultAppsSettingsModernDialog(L"http")) {
++      return;
++    }
++    chrome::ShowWarningMessageBoxAsync(GetWidget()->GetNativeWindow(),
++        u"Default Browser Settings", u"Open Windows Settings, then Apps and Default apps to choose a browser.");
+     return;
+   }
+   if (command_id >= kFirstSpace) {

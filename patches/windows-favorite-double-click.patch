@@ -1,0 +1,43 @@
+diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
+--- a/chrome/browser/ui/views/tabs/common/tab_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
+@@ -693,7 +693,9 @@
+   pressed_pin_icon_ = orientation_ == TabStripOrientation::kVertical &&
+       event.IsOnlyLeftMouseButton() && !event.IsShiftDown() &&
+       !event.IsControlDown() && !event.IsAltDown() &&
+-      icon_->GetVisible() && icon_->GetMirroredBounds().Contains(event.location());
++      (GetTabInterface()->IsPinned()
++           ? event.GetClickCount() == 2 && HitTestPoint(event.location())
++           : icon_->GetVisible() && icon_->GetMirroredBounds().Contains(event.location()));
+   shift_pressed_on_mouse_down_ = event.IsShiftDown();
+   RecordMousePressedInTab();
+   UpdateHoverCard(nullptr, HoverCardUpdateType::kEvent);
+@@ -753,8 +755,9 @@
+   } else if (event.IsOnlyLeftMouseButton() &&
+              !(event.IsShiftDown() || shift_pressed_on_mouse_down_) &&
+              !IsSelectionModifierDown(event)) {
+-    const bool go_home = pressed_pin_icon_ && !IsDragging() &&
+-        icon_->GetMirroredBounds().Contains(event.location());
++    const bool go_home = pressed_pin_icon_ && !IsDragging() && !event.IsAltDown() &&
++        (GetTabInterface()->IsPinned() ? HitTestPoint(event.location())
++                                       : icon_->GetMirroredBounds().Contains(event.location()));
+     pressed_pin_icon_ = false;
+     controller->SelectTab(GetTabInterface(), GetGestureDetail(event));
+     if (!self) return;
+diff --git a/chrome/browser/ui/spaces/space_model.cc b/chrome/browser/ui/spaces/space_model.cc
+--- a/chrome/browser/ui/spaces/space_model.cc
++++ b/chrome/browser/ui/spaces/space_model.cc
+@@ -971,6 +971,13 @@
+   if (tab) {
+     const auto it = pin_homes_.find(tab->GetHandle());
+     if (it != pin_homes_.end()) return it->second;
++    // Favorites keep their canonical home with the stable per-profile pin ID.
++    // Never infer it from the current page, which can be a signed-out redirect.
++    if (tab->IsPinned() && shared_prefs_ && tab->GetContents()) {
++      const auto* records = shared_prefs_->GetDict(tabs::kBrowsrSharedPins).FindDict("records");
++      const auto* pin = records ? records->FindDict(SharedPinIdentity::Read(tab->GetContents())) : nullptr;
++      if (const auto* home = pin ? pin->FindString("home") : nullptr) return GURL(*home);
++    }
+   }
+   return GURL();
+ }

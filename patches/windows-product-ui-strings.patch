@@ -1,0 +1,540 @@
+--- a/chrome/app/chromium_strings.grd
++++ b/chrome/app/chromium_strings.grd
+@@ -902,171 +902,171 @@
+           Set Browsr as your default browser
+         </message>
+         <message name="IDS_DEFAULT_BROWSER_BUBBLE_DIALOG_BODY" desc="Main explanatory text in the default browser dialog.">
+-          Get easy access to the features you know, love, and trust by setting Chromium as your default browser.
++          Get easy access to the features you know, love, and trust by setting Browsr as your default browser.
+         </message>
+         <message name="IDS_DEFAULT_BROWSER_SUCCESS_TOAST_BODY" desc="Body text of the toast shown when Chromium is successfully set as the default browser.">
+-          Chromium is now your default browser
++          Browsr is now your default browser
+         </message>
+         <message name="IDS_DEFAULT_BROWSER_BUBBLE_DIALOG_STEPS_PINNED_COMBINED" desc="Numbered instructions. $1, $2 and $3 are the bold button names.">
+-          1. Click <ph name="BUTTON_LABEL">$1<ex>Open settings</ex></ph> below&#xA;2. Click <ph name="BUTTON_2">$2<ex>Set default</ex></ph> in your Windows settings&#xA;3. Click <ph name="BUTTON_3">$3<ex>Yes</ex></ph> in the Windows notification to pin Chromium to your taskbar for quick access
++          1. Click <ph name="BUTTON_LABEL">$1<ex>Open settings</ex></ph> below&#xA;2. Click <ph name="BUTTON_2">$2<ex>Set default</ex></ph> in your Windows settings&#xA;3. Click <ph name="BUTTON_3">$3<ex>Yes</ex></ph> in the Windows notification to pin Browsr to your taskbar for quick access
+         </message>
+       </if>
+       <if expr="is_win or is_macosx">
+         <message name="IDS_PDF_INFOBAR_TEXT" desc="Text to show in an infobar when Chromium is not the default PDF viewer.">
+-          Set Chromium as your default PDF viewer
++          Set Browsr as your default PDF viewer
+         </message>
+       </if>
+       <if expr="enable_pdf">
+         <message name="IDS_PDF_GLIC_SUMMARIZE_IPH_TEXT" desc="Text of the In Product Help message shown for the button to summarize PDF.">
+-          Get a quick overview of this document and ask questions with Gemini in Chromium
++          Get a quick overview of this document and ask questions with Gemini in Browsr
+         </message>
+         <message name="IDS_PDF_GLIC_SUMMARIZE_IPH_TEXT_NEW" desc="Text of the In Product Help message shown for the button to summarize PDF.">
+-          Share this document with Gemini in Chromium to get a quick overview and ask follow-up questions
++          Share this document with Gemini in Browsr to get a quick overview and ask follow-up questions
+         </message>
+         <message name="IDS_PDF_GLIC_SUMMARIZE_IPH_TEXT_NEW_SCREENREADER" desc="The screenreader text of the In Product Help message shown for the button to summarize PDF." is_accessibility_with_no_ui="true">
+-          Click the Summarize button to share this document with Gemini in Chromium to get a quick overview and ask follow-up questions
++          Click the Summarize button to share this document with Gemini in Browsr to get a quick overview and ask follow-up questions
+         </message>
+       </if>
+       <!-- Download Bubble Items -->
+       <message name="IDS_DOWNLOAD_BUBBLE_SUBPAGE_SUMMARY_UNKNOWN_SOURCE"
+                desc="Summary of dangerous warning for a file (like an extension) from an unknown source.">
+-        Extensions, apps, and themes from unknown sources can harm your device. Chromium recommends only installing them from the <ph name="IDS_EXTENSION_WEB_STORE_TITLE">$1<ex>Chrome Web Store</ex></ph>
++        Extensions, apps, and themes from unknown sources can harm your device. Browsr recommends only installing them from the <ph name="IDS_EXTENSION_WEB_STORE_TITLE">$1<ex>Chrome Web Store</ex></ph>
+       </message>
+       <message name="IDS_DOWNLOAD_BUBBLE_SUBPAGE_SUMMARY_WARNING_BLOCKED_LEARN_MORE_LINK"
+                desc="Text for the link to the help page about why Chromium blocks some downloaded files.">
+-        Learn why Chromium blocks some downloads
++        Learn why Browsr blocks some downloads
+       </message>
+       <message name="IDS_DOWNLOAD_BUBBLE_SUBPAGE_SUMMARY_DEEP_SCANNING_PROMPT_LOCAL_DECRYPTION"
+         desc="Subpage summary of warning for a file where we recommend providing the password for on-device decryption">
+-        This file may be dangerous<ph name="LINE_BREAK">$1</ph>Chromium can check this download for you if you provide the password. Info about the file gets sent to Google Safe Browsing, but the file content and password stay on your device.
++        This file may be dangerous<ph name="LINE_BREAK">$1</ph>Browsr can check this download for you if you provide the password. Info about the file gets sent to Google Safe Browsing, but the file content and password stay on your device.
+       </message>
+ 
+       <!-- Download Shelf Items -->
+       <message name="IDS_DOWNLOAD_STATUS_CRX_INSTALL_RUNNING"
+                desc="Message shown when a CRX has been downloaded and is being unpacked.">
+-        Adding to Chromium...
++        Adding to Browsr...
+       </message>
+ 
+       <message name="IDS_PROMPT_DOWNLOAD_CHANGES_SETTINGS"
+                desc="Message shown on the download shelf when the download is known to change settings in the browser in a malicious way.">
+-        <ph name="FILE_NAME">$1<ex>bla.exe</ex></ph> may be dangerous, so Chromium has blocked it.
++        <ph name="FILE_NAME">$1<ex>bla.exe</ex></ph> may be dangerous, so Browsr has blocked it.
+       </message>
+ 
+       <message name="IDS_PROMPT_MALICIOUS_DOWNLOAD_URL"
+          desc="Message shown to the user to validate the download when the download url is classified to lead to malware by the safebrowsing database.">
+-        This file is dangerous, so Chromium has blocked it.
++        This file is dangerous, so Browsr has blocked it.
+       </message>
+       <message name="IDS_PROMPT_MALICIOUS_DOWNLOAD_CONTENT"
+          desc="Message shown to the user to validate the download when the download content is classified to lead to malware by safebrowsing.">
+-        <ph name="FILE_NAME">$1<ex>malware.exe</ex></ph> is dangerous, so Chromium has blocked it.
++        <ph name="FILE_NAME">$1<ex>malware.exe</ex></ph> is dangerous, so Browsr has blocked it.
+       </message>
+       <message name="IDS_BLOCK_REASON_PROMPT_FOR_SCANNING"
+          desc="Message shown to the user on chrome://downloads page to explain that this download is recommended to be scanned.">
+-        Chromium recommends scanning this file because it may be dangerous.
++        Browsr recommends scanning this file because it may be dangerous.
+       </message>
+ 
+       <!-- chrome://downloads page dangerous file description strings -->
+       <message name="IDS_BLOCK_DOWNLOAD_REASON_DANGEROUS_FILETYPE"
+                desc="On the chrome://downloads page, the description shown for a blocked file with a dangerous filetype.">
+-        Chromium blocked this download because the file type isn't commonly downloaded and it may be dangerous
++        Browsr blocked this download because the file type isn't commonly downloaded and it may be dangerous
+       </message>
+       <message name="IDS_BLOCK_DOWNLOAD_REASON_DANGEROUS"
+                desc="On the chrome://downloads page, the description shown for a blocked file that is dangerous.">
+-        Chromium blocked this download because the file is dangerous
++        Browsr blocked this download because the file is dangerous
+       </message>
+       <message name="IDS_BLOCK_DOWNLOAD_REASON_DANGEROUS_COOKIE_THEFT"
+                desc="On the chrome://downloads page, the description shown for a blocked file that is dangerous because of cookie theft.">
+-        Chromium blocked this download because the file can harm your personal and social network accounts
++        Browsr blocked this download because the file can harm your personal and social network accounts
+       </message>
+       <message name="IDS_BLOCK_DOWNLOAD_REASON_UNCOMMON"
+                desc="On the chrome://downloads page, the description shown for a blocked file that is uncommon.">
+-        Chromium blocked this download because the file isn't commonly downloaded and it may be dangerous
++        Browsr blocked this download because the file isn't commonly downloaded and it may be dangerous
+       </message>
+       <message name="IDS_BLOCK_DOWNLOAD_REASON_UNCOMMON_SUSPICIOUS_ARCHIVE"
+                desc="On the chrome://downloads page, the description shown for a blocked file that is suspicious archive.">
+-        Chromium blocked this download because the archive file includes other files that may hide malware
++        Browsr blocked this download because the archive file includes other files that may hide malware
+       </message>
+       <message name="IDS_BLOCK_DOWNLOAD_REASON_POTENTIALLY_UNWANTED"
+                desc="On the chrome://downloads page, the description shown for a blocked file that is potentially unwanted.">
+-        Chromium blocked this download because the file is deceptive and may make unexpected changes to your device
++        Browsr blocked this download because the file is deceptive and may make unexpected changes to your device
+       </message>
+       <message name="IDS_BLOCK_DOWNLOAD_REASON_INSECURE"
+                desc="On the chrome://downloads page, the description shown for a blocked file that is insecure.">
+-        Chromium blocked this download because the site isn't using a secure connection and the file may have been tampered with
++        Browsr blocked this download because the site isn't using a secure connection and the file may have been tampered with
+       </message>
+       <message name="IDS_BLOCK_DOWNLOAD_REASON_UNVERIFIED_NO_SAFE_BROWSING"
+                desc="On the chrome://downloads page, the description shown for a blocked file that could not be verified because Safe Browsing is off.">
+-        Chromium blocked this download because you turned Safe Browsing off and the file can't be verified
++        Browsr blocked this download because you turned Safe Browsing off and the file can't be verified
+       </message>
+ 
+       <!-- chrome://downloads page bypass dangerous download warning prompt-->
+       <message name="IDS_DOWNLOAD_WARNING_BYPASS_PROMPT_LEARN_MORE_LINK"
+                desc="On the downloads page, the label for the link to the help center in the prompt to bypass a dangerous download warning.">
+-        Learn why Chromium blocks some files
++        Learn why Browsr blocks some files
+       </message>
+       <message name="IDS_DOWNLOAD_WARNING_BYPASS_PROMPT_LEARN_MORE_LINK_ACCESSIBLE"
+                desc="On the downloads page, accessible text for the link to the help center in the prompt to bypass a dangerous download warning.">
+-        Learn why Chromium blocks some files, opens in new tab
++        Learn why Browsr blocks some files, opens in new tab
+       </message>
+ 
+       <!-- Abandon in-progress downloads confirmation dialog -->
+       <if expr="not is_macosx">
+         <message name="IDS_ABANDON_DOWNLOAD_DIALOG_BROWSER_MESSAGE" desc="Message on a dialog shown when the user closes the browser while one or more downloads are in progress. This string is shown on Windows, ChromeOS, and Linux, which all use 'Exit' to refer to closing a browser.">
+-          Exit Chromium anyway?
++          Exit Browsr anyway?
+         </message>
+       </if>
+       <if expr="is_macosx">
+         <message name="IDS_ABANDON_DOWNLOAD_DIALOG_BROWSER_MESSAGE" desc="Mac OSX Only: Message on a dialog shown when the user closes the browser while one or more downloads are in progress. This string is shown on Mac OSX only, which uses 'Quit' to refer to closing a browser.">
+-          Quit Chromium anyway?
++          Quit Browsr anyway?
+         </message>
+       </if>
+ 
+       <!-- Quit all apps confirmation dialog -->
+       <if expr="is_macosx">
+         <message name="IDS_QUIT_WITH_APPS_TITLE" desc="Title for a notification explaining that Chrome is running in the background.">
+-          Chromium is in background mode.
++          Browsr is in background mode.
+         </message>
+       </if>
+ 
+       <!-- Google API keys info bar -->
+       <message name="IDS_MISSING_GOOGLE_API_KEYS" desc="Message shown when Google API keys are missing. This message is followed by a 'Learn more' link.">
+-        Google API keys are missing. Some functionality of Chromium will be disabled.
++        Google API keys are missing. Some functionality of Browsr will be disabled.
+       </message>
+ 
+       <if expr="enable_extensions_core">
+         <!-- Extension installed bubble -->
+         <message name="IDS_EXTENSION_INSTALLED_HEADING" desc="Title of the extension-installed bubble. Instructs that the extension was installed.">
+-          <ph name="EXTENSION_NAME">$1<ex>Gmail Checker</ex></ph> has been added to Chromium
++          <ph name="EXTENSION_NAME">$1<ex>Gmail Checker</ex></ph> has been added to Browsr
+         </message>
+         <if expr="is_android">
+           <message name="IDS_EXTENSION_INSTALLED_MANAGE_INFO_IN_MAIN_MENU" desc="Text displayed in the post install dialog when the extensions menu is unpinned on Android informing them they can manage their extensions in the main menu.">
+-            Manage your extensions by clicking Extensions in the Chromium main menu.
++            Manage your extensions by clicking Extensions in the Browsr main menu.
+           </message>
+         </if>
+ 
+         <!-- Extension uninstall prompt -->
+         <message name="IDS_EXTENSION_UNINSTALL_PROMPT_REMOVE_DATA_CHECKBOX" desc="Checkbox text to ask the user whether they want to remove associated data at uninstall time. Only used when uninstalling an app associated with a particular website.">
+-          Also delete data from Chromium (<ph name="URL">$1<ex>www.google.com</ex></ph>)
++          Also delete data from Browsr (<ph name="URL">$1<ex>www.google.com</ex></ph>)
+         </message>
+ 
+         <!-- Extension alerts. -->
+         <message name="IDS_EXTENSION_ALERT_ITEM_BLOCKLISTED_MALWARE" desc="A statement that an extension has been newly blocklisted for malware.">
+-          Chromium found that "<ph name="EXTENSION_NAME">$1<ex>Gmail Checker</ex></ph>" contains malware
++          Browsr found that "<ph name="EXTENSION_NAME">$1<ex>Gmail Checker</ex></ph>" contains malware
+         </message>
+         <message name="IDS_EXTENSIONS_ALERT_ITEM_BLOCKLISTED_MALWARE_TITLE" desc="A statement that multiple extension/apps have been newly blocklisted for malware.">
+-          Chromium found that these items contain malware:
++          Browsr found that these items contain malware:
+         </message>
+         <message name="IDS_EXTENSIONS_MV2_DEPRECATION_MESSAGE_DISABLED_SUBTITLE" desc="Subtitle text displayed in the manifest v2 deprecation message for a specific extension during the disabled stage.">
+-          Chromium recommends that you remove it. <ph name="BEGIN_LINK">&lt;a href="$1" aria-description="$2" target="_blank"&gt;</ph>Learn more about supported extensions<ph name="END_LINK">&lt;/a&gt;</ph>
++          Browsr recommends that you remove it. <ph name="BEGIN_LINK">&lt;a href="$1" aria-description="$2" target="_blank"&gt;</ph>Learn more about supported extensions<ph name="END_LINK">&lt;/a&gt;</ph>
+         </message>
+         <message name="IDS_EXTENSIONS_MV2_DEPRECATION_PANEL_DISABLED_SUBTITLE" desc="Subtitle text displayed in the manifest v2 deprecation panel for the disabled stage.">
+           {NUM_EXTENSIONS, plural,
+-            =1 {Chromium recommends that you remove it. <ph name="BEGIN_LINK">&lt;a href="$1" aria-description="$2" target="_blank"&gt;</ph>Learn more about supported extensions<ph name="END_LINK">&lt;/a&gt;</ph>}
+-            other {Chromium recommends that you remove them. <ph name="BEGIN_LINK">&lt;a href="$1" aria-description="$2" target="_blank"&gt;</ph>Learn more about supported extensions<ph name="END_LINK">&lt;/a&gt;</ph>}
++            =1 {Browsr recommends that you remove it. <ph name="BEGIN_LINK">&lt;a href="$1" aria-description="$2" target="_blank"&gt;</ph>Learn more about supported extensions<ph name="END_LINK">&lt;/a&gt;</ph>}
++            other {Browsr recommends that you remove them. <ph name="BEGIN_LINK">&lt;a href="$1" aria-description="$2" target="_blank"&gt;</ph>Learn more about supported extensions<ph name="END_LINK">&lt;/a&gt;</ph>}
+           }
+         </message>
+         <message name="IDS_EXTENSIONS_MV2_DEPRECATION_PANEL_REMOVE_BUTTON_ACC_LABEL" desc="The (accessible) label for the button to remove an extension.">
+-          Remove <ph name="EXTENSION_NAME">$1<ex>Google Translate</ex></ph> from Chromium
++          Remove <ph name="EXTENSION_NAME">$1<ex>Google Translate</ex></ph> from Browsr
+         </message>
+         <message name="IDS_EXTENSIONS_MENU_ZERO_STATE_DESC" desc="Description in the Extensions Menu when there are no extensions installed." formatter_data="android_java">
+           Extensions are add-ons that let you customize Chromium. From staying organized, to simplifying everyday tasks, extensions help you make Chromium your own.
+@@ -1078,61 +1078,61 @@
+ 
+       <!-- Extension Safety Check Detail Page strings -->
+       <message name="IDS_SAFETY_CHECK_EXTENSIONS_MALWARE" desc="The text explaining the reason for disabling extension. The extension in question contains malware.">
+-        This extension contains malware and is unsafe. Remove it from Chromium so it can no longer see and change your data on sites you visit, including your personal info.
++        This extension contains malware and is unsafe. Remove it from Browsr so it can no longer see and change your data on sites you visit, including your personal info.
+       </message>
+       <message name="IDS_SAFETY_CHECK_EXTENSIONS_POLICY_VIOLATION" desc="The text explaining the reason for disabling extension. The extension in question violates Chrome Web Store policy.">
+-        This extension violates the Chrome Web Store policy, and might be unsafe. Remove it from Chromium so it can no longer see and change your data on sites you visit, including your personal info.
++        This extension violates the Chrome Web Store policy, and might be unsafe. Remove it from Browsr so it can no longer see and change your data on sites you visit, including your personal info.
+       </message>
+       <message name="IDS_SAFETY_CHECK_EXTENSIONS_UNPUBLISHED" desc="The text explaining the reason for disabling extension. The extension in question was unpublished by the developer.">
+-        This extension was unpublished by its developer, and might be unsafe. Remove it from Chromium so it can no longer see and change your data on sites you visit, including your personal info.
++        This extension was unpublished by its developer, and might be unsafe. Remove it from Browsr so it can no longer see and change your data on sites you visit, including your personal info.
+       </message>
+       <message name="IDS_EXTENSIONS_SAFETY_CHECK_PRIMARY_LABEL" desc="Alerts the user that the extension should be reviewed.">
+-        Chromium recommends you review this extension
++        Browsr recommends you review this extension
+       </message>
+       <message name="IDS_EXTENSIONS_SAFETY_CHECK_OFFSTORE" desc="Alerts the user that the extension is not from the Chrome web store.">
+-        Chromium can't verify where this extension comes from, and it might be unsafe. Remove it from Chromium so it can no longer see and change your data on sites you visit, including personal info.
++        Browsr can't verify where this extension comes from, and it might be unsafe. Remove it from Browsr so it can no longer see and change your data on sites you visit, including personal info.
+       </message>
+       <message name="IDS_EXTENSIONS_SAFETY_CHECK_OFFSTORE_ON" desc="Alerts the user that the extension is not from the Chrome web store.">
+-        On • Chromium can't verify where this extension comes from
++        On • Browsr can't verify where this extension comes from
+       </message>
+       <message name="IDS_EXTENSIONS_SAFETY_CHECK_OFFSTORE_OFF" desc="Alerts the user that the extension is not from the Chrome web store.">
+-        Off • Chromium can't verify where this extension comes from
++        Off • Browsr can't verify where this extension comes from
+       </message>
+       <message name="IDS_EXTENSIONS_SAFETY_CHECK_NO_PRIVACY_PRACTICES" desc="Alerts the user that the extension has not disclosed its privacy practices.">
+-        This extension hasn't published privacy practices, such as how it collects and uses data. Chromium recommends that you remove it.
++        This extension hasn't published privacy practices, such as how it collects and uses data. Browsr recommends that you remove it.
+       </message>
+ 
+       <!-- chrome://extensions page -->
+   <message name="IDS_EXTENSIONS_SC_DESCRIPTION" desc="Detailed message displayed in the Safety Check description section.">
+     {NUM_EXTENSIONS, plural,
+-     =1 {Chromium recommends that you remove it}
+-     other {Chromium recommends that you remove them}}
++     =1 {Browsr recommends that you remove it}
++     other {Browsr recommends that you remove them}}
+   </message>
+       <message name="IDS_EXTENSIONS_ITEM_SHOW_ACCESS_REQUESTS_IN_TOOLBAR" desc="The label on the toggle to allow the extension to show site access requests in the toolbar.">
+-        Allow extension to show access requests in the Chromium toolbar
++        Allow extension to show access requests in the Browsr toolbar
+       </message>
+       <message name="IDS_EXTENSIONS_INCOGNITO_WARNING" desc="Warns the user that Chromium cannot prevent extensions from recording history in Incognito mode. Displayed in extensions management UI after an extension is selected to be run in Incognito mode.">
+-        Warning: Chromium cannot prevent extensions from recording your browsing history. To disable this extension in Incognito mode, unselect this option.
++        Warning: Browsr cannot prevent extensions from recording your browsing history. To disable this extension in Incognito mode, unselect this option.
+       </message>
+       <message name="IDS_EXTENSIONS_ISOLATED_MODE_WARNING" desc="Warns the user that Chromium cannot prevent extensions from recording history in Isolated mode. Displayed in extensions management UI after an extension is selected to be run in Isolated mode.">
+-        Warning: Chromium cannot prevent extensions from recording your browsing history. To disable this extension in Isolated mode, unselect this option.
++        Warning: Browsr cannot prevent extensions from recording your browsing history. To disable this extension in Isolated mode, unselect this option.
+       </message>
+       <message name="IDS_EXTENSIONS_UNINSTALL" desc="The label for a control that triggers an extension uninstall.">
+-        Remove from Chromium
++        Remove from Browsr
+       </message>
+       <message name="IDS_EXTENSIONS_SHORTCUT_SCOPE_IN_CHROME" desc="The label to indicate that a shortcut will be triggerable only from within the Chrome application.">
+-        In Chromium
++        In Browsr
+       </message>
+       <message name="IDS_PENDING_CHANGE_WARNING" desc="The message shown to users when an extension setting change will ba applied after Chrome restarts.">
+-        Changes to this setting will be applied once Chromium restarts.
++        Changes to this setting will be applied once Browsr restarts.
+       </message>
+ 
+       <if expr="enable_extensions">
+         <message name="IDS_EXTENSIONS_MULTIPLE_UNSUPPORTED_DISABLED_BODY" desc="Body of the dialog shown when multiple unsupported extensions have been disabled.">
+-          To make Chromium safer, we disabled some extensions that aren't listed in the <ph name="IDS_EXTENSION_WEB_STORE_TITLE">$1<ex>Chrome Web Store</ex></ph> and may have been added without your knowledge.
++          To make Browsr safer, we disabled some extensions that aren't listed in the <ph name="IDS_EXTENSION_WEB_STORE_TITLE">$1<ex>Chrome Web Store</ex></ph> and may have been added without your knowledge.
+         </message>
+         <message name="IDS_EXTENSIONS_SINGLE_UNSUPPORTED_DISABLED_BODY" desc="Body of the dialog shown when a single unsupported extension has been disabled.">
+-          To make Chromium safer, we disabled the following extension that isn't listed in the <ph name="IDS_EXTENSION_WEB_STORE_TITLE">$1<ex>Chrome Web Store</ex></ph> and may have been added without your knowledge.
++          To make Browsr safer, we disabled the following extension that isn't listed in the <ph name="IDS_EXTENSION_WEB_STORE_TITLE">$1<ex>Chrome Web Store</ex></ph> and may have been added without your knowledge.
+         </message>
+       </if>
+ 
+@@ -1143,19 +1143,19 @@
+ 
+       <!-- Main Chrome menu -->
+       <message name="IDS_APPMENU_TOOLTIP" desc="The tooltip to show for the browser menu">
+-        Customize and control Chromium
++        Customize and control Browsr
+       </message>
+ 
+       <message name="IDS_APPMENU_TOOLTIP_UPDATE_AVAILABLE" desc="The tooltip to show for the browser menu when an update is available">
+-        Customize and control Chromium. Update is available.
++        Customize and control Browsr. Update is available.
+       </message>
+ 
+       <message name="IDS_APPMENU_TOOLTIP_ALERT" desc="The tooltip to show for the browser menu when a non-update alert is displayed">
+-        Customize and control Chromium. Something needs your attention - click for details.
++        Customize and control Browsr. Something needs your attention - click for details.
+       </message>
+ 
+       <message name="IDS_OPEN_IN_CHROME" desc="The text label of the Open in Chrome menu item for the Hosted App app menu">
+-        &amp;Open in Chromium
++        &amp;Open in Browsr
+       </message>
+ 
+       <if expr="use_titlecase and not is_chromeos">
+@@ -1172,7 +1172,7 @@
+           </else>
+         </if>
+         <message name="IDS_RELAUNCH_TO_UPDATE" desc="In Title Case: The text label of the relaunch to update Chrome menu item">
+-          Relaunch to Update &amp;Chromium
++          Relaunch to Update &amp;Browsr
+         </message>
+       </if>
+       <if expr="not use_titlecase and not is_chromeos">
+@@ -1189,7 +1189,7 @@
+           </else>
+         </if>
+         <message name="IDS_RELAUNCH_TO_UPDATE" desc="The text label of the relaunch to update Chrome menu item">
+-          Relaunch to update &amp;Chromium
++          Relaunch to update &amp;Browsr
+         </message>
+       </if>
+       <if expr="is_chromeos">
+@@ -1203,26 +1203,26 @@
+ 
+       <if expr="is_macosx">
+         <message name="IDS_APP_MENU_PRODUCT_NAME" desc="The application's short name, used for the Mac's application menu, activity monitor, etc. This should be less than 16 characters. Example: Chrome, not Google Chrome." translateable="false">
+-          Chromium
++          Browsr
+         </message>
+         <message name="IDS_HELPER_NAME" desc="The helper application's name.  Should contain the Chrome application name (IDS_PRODUCT_NAME). Example: Google Chrome Helper.">
+-          Chromium Helper
++          Browsr Helper
+         </message>
+         <message name="IDS_SHORT_HELPER_NAME" desc="The helper application's short name, used for the Mac's application menu, activity monitor, etc. Example: Chrome Helper, not Google Chrome Helper.">
+-          Chromium Helper
++          Browsr Helper
+         </message>
+       </if>
+ 
+       <!-- Page menu. Android has separate strings for its menu -->
+       <if expr="not is_android">
+         <message name="IDS_CUSTOMIZE_CHROME" desc="The text label of the Customize Chrome menu item">
+-          C&amp;ustomize your Chromium
++          C&amp;ustomize your Browsr
+         </message>
+         <message name="IDS_OTHER_CHROME_PROFILES_TITLE" desc="The title of the Other Chrome profiles section">
+-          Other Chromium profiles
++          Other Browsr profiles
+         </message>
+         <message name="IDS_MANAGE_CHROME_PROFILES" desc="The text label of the manage chrome profile item">
+-          &amp;Manage Chromium profiles
++          &amp;Manage Browsr profiles
+         </message>
+       </if>
+ 
+@@ -1232,33 +1232,33 @@
+ 
+       <!-- Chrome sign-in page -->
+       <message name="IDS_CHROME_SIGNIN_TITLE" desc="Title on the about:chrome-signin page" translateable="false">
+-        Chromium
++        Browsr
+       </message>
+ 
+       <!-- DICE sign-in promo strings -->
+       <message name="IDS_PROFILES_DICE_SYNC_PROMO" desc="Text describing the benefits of turning on Sync.">
+-        Sync and personalize Chromium across your devices
++        Sync and personalize Browsr across your devices
+       </message>
+ 
+       <!-- One click sign-in infobar -->
+       <if expr="not is_chromeos">
+         <message name="IDS_SYNC_WRONG_EMAIL" desc="Message shown when sync setup failed due to the user entering the wrong email address for sign-in.">
+-          You were signed in to Chromium as <ph name="USER_EMAIL_ADDRESS">$1<ex>foo@gmail.com</ex></ph>. Please use the same account to sign in again.
++          You were signed in to Browsr as <ph name="USER_EMAIL_ADDRESS">$1<ex>foo@gmail.com</ex></ph>. Please use the same account to sign in again.
+         </message>
+         <message name="IDS_SYNC_USED_PROFILE_ERROR" desc="An error message shown when user tries to sign in to a profile that is used by other user name before.">
+-          Someone previously signed in to Chromium on this computer as <ph name="ACCOUNT_EMAIL_LAST">$1<ex>user@example.com</ex></ph>. Please create a new Chromium user to keep your information separate.
++          Someone previously signed in to Browsr on this computer as <ph name="ACCOUNT_EMAIL_LAST">$1<ex>user@example.com</ex></ph>. Please create a new Browsr user to keep your information separate.
+         </message>
+       </if>
+ 
+       <!-- Session Restore Infobar -->
+       <message name="IDS_SESSION_RESTORE_TURN_OFF_RESTORE_FROM_SESSION" desc="Message that appears in the session restore infobar when the user has restored their tabs once.">
+-        Continue where you left off: Chromium restored your tabs from your last session. You can turn this off in
++        Continue where you left off: Browsr restored your tabs from your last session. You can turn this off in
+       </message>
+       <message name="IDS_SESSION_RESTORE_TURN_OFF_RESTORE_FROM_RESTART" desc="Message that appears in the session restore infobar when the user has restored their tabs multiple times.">
+-        Continue where you left off: Chromium restores your tabs every time you restart. To turn this off, go to
++        Continue where you left off: Browsr restores your tabs every time you restart. To turn this off, go to
+       </message>
+       <message name="IDS_SESSION_RESTORE_TURN_ON" desc="Message that appears in the session restore infobar to get the user to opt-in into session restore.">
+-        Continue where you left off: Chromium can restore your tabs every time you restart. To turn this on, go to
++        Continue where you left off: Browsr can restore your tabs every time you restart. To turn this on, go to
+       </message>
+       <message name="IDS_SESSION_RESTORE_LINK" desc="Text for the link in the session restore infobar to open the Settings page.">
+          Settings.
+@@ -1268,61 +1268,61 @@
+       </message>
+       <!-- Enterprise sign-in dialog -->
+       <message name="IDS_ENTERPRISE_VALUE_PROPOSITION_PROFILE_REQUIRED_BY_ORG_TITLE" desc="Title of the screen in the profile creation flow where the user is asked whether they want to confirm signing in to Chromium with their enterprise account when it is mandatory to sign in to Chromium with the enterprise account.">
+-        Your organization requires you to sign into Chromium
++        Your organization requires you to sign into Browsr
+       </message>
+ 
+       <!-- Signin Search AI Mode promo -->
+       <message name="IDS_AI_SIGNIN_PROMO_SUBTITLE" desc="The message shown in a sign-in promo bubble that is shown to users not signed-in to the browser when they click in an AI Mode Search result link.">
+-        You can keep chatting with AI Mode without switching tabs. To get started, sign in to Chromium. You'll also get your passwords and more on all your devices.
++        You can keep chatting with AI Mode without switching tabs. To get started, sign in to Browsr. You'll also get your passwords and more on all your devices.
+       </message>
+       <message name="IDS_AI_SIGNIN_PROMO_AVATAR_PILL_TEXT" translateable="false" meaning="Text shown on the expanded avatar pill when the Signin Search AI Bubble promo is shown to the user">
+-        Sign in to Chromium?
++        Sign in to Browsr?
+       </message>
+ 
+       <if expr="toolkit_views">
+         <message name="IDS_ENTERPRISE_SIGNIN_TITLE" desc="The title of the dialog to confirm linking the browser profile with the signed-in enterprise account">
+-          Link your Chromium data to this account?
++          Link your Browsr data to this account?
+         </message>
+         <message name="IDS_ENTERPRISE_SIGNIN_EXPLANATION_WITHOUT_PROFILE_CREATION" desc="The warning message displayed to an enterprise user about to link their profile to their Google account. This message is followed by a 'Learn more' link.">
+-          You are signing in with a managed account and giving its administrator control over your Chromium profile. Your Chromium data, such as your apps, bookmarks, history, passwords, and other settings will become permanently tied to <ph name="USER_NAME">$1<ex>pat@example.com</ex></ph>. You will be able to delete this data via the Google Accounts Dashboard, but you will not be able to associate this data with another account. <ph name="LEARN_MORE">$2<ex>Learn more</ex></ph>
++          You are signing in with a managed account and giving its administrator control over your Browsr profile. Your Browsr data, such as your apps, bookmarks, history, passwords, and other settings will become permanently tied to <ph name="USER_NAME">$1<ex>pat@example.com</ex></ph>. You will be able to delete this data via the Google Accounts Dashboard, but you will not be able to associate this data with another account. <ph name="LEARN_MORE">$2<ex>Learn more</ex></ph>
+         </message>
+         <message name="IDS_ENTERPRISE_SIGNIN_EXPLANATION_WITH_PROFILE_CREATION" desc="The warning message displayed to an enterprise user about to link their profile to their Google account. Additionally notifies the user that they can create a new profile instead. This message is followed by a 'Learn more' link.">
+-          You are signing in with a managed account and giving its administrator control over your Chromium profile. Your Chromium data, such as your apps, bookmarks, history, passwords, and other settings will become permanently tied to <ph name="USER_NAME">$1<ex>pat@example.com</ex></ph>. You will be able to delete this data via the Google Accounts Dashboard, but you will not be able to associate this data with another account. You can optionally create a new profile to keep your existing Chromium data separate. <ph name="LEARN_MORE">$2<ex>Learn more</ex></ph>
++          You are signing in with a managed account and giving its administrator control over your Browsr profile. Your Browsr data, such as your apps, bookmarks, history, passwords, and other settings will become permanently tied to <ph name="USER_NAME">$1<ex>pat@example.com</ex></ph>. You will be able to delete this data via the Google Accounts Dashboard, but you will not be able to associate this data with another account. You can optionally create a new profile to keep your existing Browsr data separate. <ph name="LEARN_MORE">$2<ex>Learn more</ex></ph>
+         </message>
+         <message name="IDS_ENTERPRISE_VALUE_PROPOSITION_PROFILE_REQUIRED_BY_ORG_KNOWN_DOMAIN_TITLE" desc="Title of the screen in the profile creation flow where the user is asked whether they want to confirm signing in to Chromium with their enterprise account when it is mandatory to sign in to Chromium with the enterprise account.">
+-          Your organization, <ph name="MANAGER">$1<ex>manager.com</ex></ph>, requires you to sign into Chromium
++          Your organization, <ph name="MANAGER">$1<ex>manager.com</ex></ph>, requires you to sign into Browsr
+         </message>
+         <message name="IDS_ENTERPRISE_VALUE_PROPOSITION_PROFILE_SUGGESTED_TITLE" desc="Title of the screen in the profile creation flow where the user is asked whether they want to confirm signing in to Chromium with their enterprise account.">
+-          Sign in to Chromium?
++          Sign in to Browsr?
+         </message>
+       </if>
+ 
+       <!-- Management bubble -->
+       <message name="IDS_MANAGEMENT_DIALOG_BROWSER_MANAGED" desc="Disclosure that an unnamed organization is managing the browser.">
+-        Your organization manages Chromium
++        Your organization manages Browsr
+       </message>
+       <message name="IDS_MANAGEMENT_DIALOG_BROWSER_MANAGED_BY" desc="Disclosure that a known organization is managing the browser.">
+-        <ph name="MANAGER">$1<ex>The Company</ex></ph> manages Chromium
++        <ph name="MANAGER">$1<ex>The Company</ex></ph> manages Browsr
+       </message>
+       <message name="IDS_MANAGEMENT_DIALOG_BROWSER_MANAGED_BY_MULTIPLE_ORGANIZATIONS" desc="Disclosure that multiple organization are managing the browser and profile.">
+-        Multiple organizations manage Chromium
++        Multiple organizations manage Browsr
+       </message>
+ 
+       <!-- Managed profile required interstitial -->
+       <message name="IDS_MANAGED_PROFILE_INTERSTITIAL_PRIMARY_PARAGRAPH" desc="The main text of the interstitial that tells the user that their organization requires them to sign in to Chrome with their managed account in order to access it.">
+-       To continue, sign in to Chromium as <ph name="EMAIL">$1<ex>user@example.com</ex></ph>. This makes sure that you've got your organization's policies.
++       To continue, sign in to Browsr as <ph name="EMAIL">$1<ex>user@example.com</ex></ph>. This makes sure that you've got your organization's policies.
+       </message>
+ 
+       <!-- Extension requests sign in to Chrome through chrome.identity API -->
+       <if expr="enable_extensions">
+         <message name="IDS_EXTENSION_ASKS_IDENTITY_WHILE_SIGNED_IN_WEB_ONLY_TITLE" desc="This string is the heading of a dialog intended to inform the user that one of their installed extensions wants them to sign in to Chrome to be able to use their Google Account.">
+-          The extension "<ph name="EXTENSION_NAME">$1<ex>Screencast</ex></ph>" wants you to sign in to Chromium
++          The extension "<ph name="EXTENSION_NAME">$1<ex>Screencast</ex></ph>" wants you to sign in to Browsr
+         </message>
+         <message name="IDS_EXTENSION_ASKS_IDENTITY_WHILE_SIGNED_IN_WEB_ONLY_BODY_PART_1" desc="This string is the body of a dialog intended to inform the user that one of their installed extensions wants them to sign in to Chrome to be able to use their Google Account.">
+-         To use this extension as <ph name="USER_EMAIL_ADDRESS">$1<ex>elisa.g.beckett@gmail.com</ex></ph>, sign in to Chromium.
++         To use this extension as <ph name="USER_EMAIL_ADDRESS">$1<ex>elisa.g.beckett@gmail.com</ex></ph>, sign in to Browsr.
+         </message>
+         <message name="IDS_EXTENSION_ASKS_IDENTITY_WHILE_SIGNED_IN_WEB_ONLY_TITLE_FALLBACK" desc="This string is the heading of a dialog intended to inform the user that one of their installed extensions wants them to sign in to Chrome to be able to use their Google Account. Used when the extension name couldn't be retrieved.">
+-          An extension wants you to sign in to Chromium
++          An extension wants you to sign in to Browsr
+         </message>
+       </if>
+ 
+@@ -1365,10 +1365,10 @@
+           Customize Browsr to give your browser a new look
+         </message>
+         <message name="IDS_NTP_MOBILE_PROMO_TITLE" desc="Title of the NTP promo that promotes the browser on mobile.">
+-          Get Chromium on your phone
++          Get Browsr on your phone
+         </message>
+         <message name="IDS_NTP_MOBILE_PROMO_PASSWORDS_TITLE" desc="Title of the NTP promo that promotes the browser on mobile for passwords.">
+-          Get the Chromium app to save passwords on the go
++          Get the Browsr app to save passwords on the go
+         </message>
+       </if>
+ 
+@@ -1377,7 +1377,7 @@
+         Customize Browsr to give it a new look
+       </message>
+       <message name="IDS_IPH_CUSTOMIZE_CHROME_AUTO_OPEN_SCREENREADER" desc="The screenreader of the IPH to auto open Customize Chromium" is_accessibility_with_no_ui="true">
+-        Click the Customize Chromium button on the New Tab Page to give Chromium a new look
++        Click the Customize Browsr button on the New Tab Page to give Browsr a new look
+       </message>
+ 
+       <!-- Realbox Strings -->
+@@ -1391,7 +1391,7 @@
+       <!-- Signin Email Confirmation tab modal dialog -->
+       <if expr="not is_chromeos">
+         <message name="IDS_SIGNIN_EMAIL_CONFIRMATION_TITLE" desc="Title of the signin email confirmation tab modal dialog.">
+-          <ph name="USER_EMAIL_ADDRESS">$1<ex>foo@gmail.com</ex></ph> was previously using Chromium
++          <ph name="USER_EMAIL_ADDRESS">$1<ex>foo@gmail.com</ex></ph> was previously using Browsr
+         </message>
+       </if>
+ 
+@@ -1399,7 +1399,7 @@
+       <if expr="not use_titlecase">
+         <message name="IDS_AVATAR_BUTTON_INTERCEPT_BUBBLE_CHROME_SIGNIN_TEXT"
+           desc="Text asking the user to sign into Chromium while the Chromium Signin Bubble intercept is shown.">
+-          Sign in to Chromium?
++          Sign in to Browsr?
+         </message>
+         <message name="IDS_SIGNIN_DICE_WEB_INTERCEPT_BUBBLE_CHROME_SIGNIN_TITLE" desc="Title of the Chromium Signin Bubble intercept that is shown when a signed out user signs in on the web with it's first account.">
+           Make Chromium your own
+@@ -2077,12 +2077,12 @@
+ 
+       <!-- Side panel strings -->
+       <message name="IDS_SIDE_PANEL_CUSTOMIZE_CHROME_TITLE" desc="The name of the Customize Chrome feature in the side panel combo box.">
+-        Customize Chromium
++        Customize Browsr
+       </message>
+ 
+       <!-- History Strings -->
+       <message name="IDS_HISTORY_HISTORY_MENU_ITEM" desc="Label displayed in history sidebar button to display history.">
+-        Chromium history
++        Browsr history
+       </message>
+ 
+       <!-- Lens Overlay Strings -->

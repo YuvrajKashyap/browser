@@ -1,0 +1,414 @@
+diff --git a/chrome/browser/ui/views/location_bar/BUILD.gn b/chrome/browser/ui/views/location_bar/BUILD.gn
+--- a/chrome/browser/ui/views/location_bar/BUILD.gn
++++ b/chrome/browser/ui/views/location_bar/BUILD.gn
+@@ -91,6 +91,8 @@
+       "location_bar_bubble_delegate_view.cc",
+       "location_bar_layout.cc",
+       "location_bar_view.cc",
++      "browsr_site_controls.cc",
++      "browsr_site_controls.h",
+       "location_icon_state_helper.cc",
+       "location_icon_view.cc",
+       "omnibox_chip_button.cc",
+@@ -145,6 +147,8 @@
+       "//chrome/browser/ui/user_education",
+       "//chrome/browser/ui/views:bubble_anchor_util_views",
+       "//chrome/browser/ui/views:content_setting_bubble_contents",
++      "//chrome/browser/ui/extensions",
++      "//chrome/browser/ui/toolbar",
+       "//chrome/browser/ui/views:layout_provider",
+       "//chrome/browser/ui/views/frame:toolbar_button_provider",
+       "//chrome/browser/ui/views/interaction",
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/ui/views/location_bar/location_bar_view.h"
++#include "chrome/browser/ui/views/location_bar/browsr_site_controls.h"
+ 
+ #include <algorithm>
+ #include <memory>
+@@ -180,6 +181,7 @@
+ namespace {
+ 
+ DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kBrowsrCopyPageAddress);
++DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kBrowsrSiteControls);
+ 
+ int IncrementalMinimumWidth(const views::View* view) {
+   return (view && view->GetVisible()) ? view->GetMinimumSize().width() : 0;
+@@ -550,6 +552,18 @@
+     copy->SetPreferredSize(gfx::Size(24, 24));
+     copy->SetVisible(false);
+     AddChildView(std::move(copy));
++
++    auto controls = views::CreateVectorImageButton(views::Button::PressedCallback());
++    controls->SetCallback(base::BindRepeating(&browsr::ShowSiteControls,
++        weak_factory_.GetWeakPtr(), base::Unretained(controls.get())));
++    controls->SetProperty(views::kElementIdentifierKey, kBrowsrSiteControls);
++    controls->SetTooltipText(u"Site controls");
++    controls->GetViewAccessibility().SetName(u"Site controls");
++    controls->SetImageModel(views::Button::STATE_NORMAL,
++        ui::ImageModel::FromVectorIcon(browsr::SiteControlsIcon(), kColorToolbarText, 14));
++    controls->SetPreferredSize(gfx::Size(24, 24));
++    controls->SetVisible(false);
++    AddChildView(std::move(controls));
+   }
+ 
+   auto clear_all_button = views::CreateVectorImageButton(base::BindRepeating(
+@@ -915,12 +929,14 @@
+       !ShouldChipOverrideLocationIcon() && !location_icon_view_->GetShowText() &&
+       command_updater()->IsCommandEnabled(IDC_COPY_URL);
+   if (copy) copy->SetVisible(compact_secure);
++  auto* site_controls = GetViewByElementId(kBrowsrSiteControls);
++  if (site_controls) site_controls->SetVisible(compact_secure);
+   if (compact_secure) {
+     leading_decorations.AddDecoration(vertical_padding, location_height, false,
+                                       0, 0, icon_left, copy);
+-    location_icon_view_->SetVisible(true);
++    location_icon_view_->SetVisible(false);
+     trailing_decorations.AddDecoration(vertical_padding, location_height, false,
+-                                       0, 0, trailing_decorations_edge_padding, location_icon_view_);
++                                       0, 0, trailing_decorations_edge_padding, site_controls);
+   } else if (ShouldShowKeywordBubble()) {
+     location_icon_view_->SetVisible(false);
+     leading_decorations.AddDecoration(
+diff --git a/chrome/browser/ui/views/location_bar/browsr_site_controls.h b/chrome/browser/ui/views/location_bar/browsr_site_controls.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/views/location_bar/browsr_site_controls.h
+@@ -0,0 +1,13 @@
++// Copyright 2026 The Browsr Authors
++// SPDX-License-Identifier: GPL-3.0-only
++#ifndef CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_BROWSR_SITE_CONTROLS_H_
++#define CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_BROWSR_SITE_CONTROLS_H_
++#include "base/memory/weak_ptr.h"
++class LocationBarView;
++namespace gfx { struct VectorIcon; }
++namespace views { class View; }
++namespace browsr {
++const gfx::VectorIcon& SiteControlsIcon();
++void ShowSiteControls(base::WeakPtr<LocationBarView> bar, views::View* anchor);
++}
++#endif
+diff --git a/chrome/browser/ui/views/location_bar/browsr_site_controls.cc b/chrome/browser/ui/views/location_bar/browsr_site_controls.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/views/location_bar/browsr_site_controls.cc
+@@ -0,0 +1,315 @@
++// Copyright 2026 The Browsr Authors
++// SPDX-License-Identifier: GPL-3.0-only
++#include "chrome/browser/ui/views/location_bar/browsr_site_controls.h"
++
++#include <memory>
++#include <string>
++#include <vector>
++
++#include "base/functional/bind.h"
++#include "base/callback_list.h"
++#include "base/numerics/safe_conversions.h"
++#include "chrome/app/chrome_command_ids.h"
++#include "chrome/app/vector_icons/vector_icons.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/color_utils.h"
++#include "ui/gfx/paint_vector_icon.h"
++#include "ui/color/color_provider.h"
++#include "content/public/browser/visibility.h"
++#include "chrome/browser/command_updater.h"
++#include "chrome/browser/profiles/profile.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "chrome/browser/content_settings/host_content_settings_map_factory.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/extensions/extensions_container.h"
++#include "chrome/browser/ui/toolbar/toolbar_action_view_model.h"
++#include "chrome/browser/ui/toolbar/toolbar_actions_model.h"
++#include "chrome/browser/ui/views/location_bar/location_bar_view.h"
++#include "components/content_settings/core/browser/host_content_settings_map.h"
++#include "components/security_state/core/security_state.h"
++#include "components/omnibox/browser/location_bar_model.h"
++#include "ui/views/controls/button/image_button.h"
++#include "components/vector_icons/vector_icons.h"
++#include "content/public/browser/web_contents.h"
++#include "content/public/browser/web_contents_observer.h"
++#include "ui/gfx/vector_icon_types.h"
++#include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/background.h"
++#include "ui/views/bubble/bubble_dialog_delegate_view.h"
++#include "ui/views/controls/button/image_button_factory.h"
++#include "ui/views/controls/button/label_button.h"
++#include "ui/views/controls/button/toggle_button.h"
++#include "ui/views/controls/label.h"
++#include "ui/views/controls/scroll_view.h"
++#include "ui/views/controls/separator.h"
++#include "ui/views/layout/box_layout.h"
++#include "ui/views/widget/widget.h"
++
++namespace browsr {
++namespace {
++using namespace gfx;
++constexpr PathElement kSliders[] = {
++    CANVAS_DIMENSIONS, 20, STROKE, 1.4f,
++    MOVE_TO, 1, 5, LINE_TO, 10, 5, MOVE_TO, 15, 5, LINE_TO, 19, 5,
++    MOVE_TO, 1, 15, LINE_TO, 5, 15, MOVE_TO, 10, 15, LINE_TO, 19, 15,
++    CIRCLE, 12.5f, 5, 2.5f, CIRCLE, 7.5f, 15, 2.5f};
++constexpr VectorIconRep kReps[] = {{kSliders}};
++constexpr VectorIcon kIcon(kReps, 1, "BrowsrSiteControls");
++// Outlined tray and curved share arrow from the Windows interaction reference.
++constexpr PathElement kSharePath[] = {
++    CANVAS_DIMENSIONS, 20, STROKE, 1.5f,
++    MOVE_TO, 8, 4, LINE_TO, 4, 4, CUBIC_TO, 2.8f, 4, 2, 5, 2, 6,
++    LINE_TO, 2, 16, CUBIC_TO, 2, 17, 3, 18, 4, 18, LINE_TO, 14, 18,
++    CUBIC_TO, 15, 18, 16, 17, 16, 16, LINE_TO, 16, 13,
++    MOVE_TO, 7, 13, CUBIC_TO, 7, 9, 9, 6, 13, 6, LINE_TO, 13, 2,
++    LINE_TO, 19, 7, LINE_TO, 13, 12, LINE_TO, 13, 9,
++    CUBIC_TO, 10, 9, 8, 11, 7, 13, CLOSE};
++constexpr VectorIconRep kShareReps[] = {{kSharePath}};
++constexpr VectorIcon kShare(kShareReps, 1, "BrowsrShare");
++
++class SitePermissionSwitch : public views::ToggleButton {
++  METADATA_HEADER(SitePermissionSwitch, views::ToggleButton)
++ public:
++  explicit SitePermissionSwitch(PressedCallback callback)
++      : ToggleButton(std::move(callback), /*has_thumb_shadow=*/false) {
++    SetPreferredSize(gfx::Size(40, 28));
++  }
++ protected:
++  gfx::Rect GetTrackBounds() const override {
++    auto bounds = GetContentsBounds();
++    bounds.ClampToCenteredSize(gfx::Size(40, 20));
++    return bounds;
++  }
++  gfx::Rect GetThumbBounds() const override {
++    const auto track = GetTrackBounds();
++    const int diameter = track.height() - 8;
++    const int travel = track.width() - diameter - 8;
++    return gfx::Rect(track.x() + 4 + base::ClampRound(travel * GetAnimationProgress()),
++                     track.y() + 4, diameter, diameter);
++  }
++};
++BEGIN_METADATA(SitePermissionSwitch)
++END_METADATA
++
++constexpr auto kPip = ContentSettingsType::AUTO_PICTURE_IN_PICTURE;
++
++class ExtensionTile : public views::ImageButton {
++  METADATA_HEADER(ExtensionTile, views::ImageButton)
++ public:
++  ExtensionTile(PressedCallback callback, bool pinned)
++      : ImageButton(std::move(callback)), pinned_(pinned) {
++    views::ConfigureVectorImageButton(this);
++  }
++ protected:
++  void PaintButtonContents(gfx::Canvas* canvas) override {
++    views::ImageButton::PaintButtonContents(canvas);
++    if (pinned_) {
++      canvas->DrawImageInt(gfx::CreateVectorIcon(kKeepIcon, 10,
++          GetColorProvider()->GetColor(ui::kColorLabelForeground)), width()-11, height()-11);
++    }
++  }
++ private:
++  const bool pinned_;
++};
++
++BEGIN_METADATA(ExtensionTile)
++END_METADATA
++
++// The panel belongs to one document. Close it when the active document changes.
++class SitePanel : public views::View, public content::WebContentsObserver {
++  METADATA_HEADER(SitePanel, views::View)
++ public:
++  explicit SitePanel(base::WeakPtr<LocationBarView> bar)
++      : content::WebContentsObserver(bar->GetWebContents()), bar_(bar) {
++    SetLayoutManager(std::make_unique<views::BoxLayout>(
++        views::BoxLayout::Orientation::kVertical, gfx::Insets(), 9));
++    const bool dark = color_utils::IsDark(bar->GetColorProvider()->GetColor(ui::kColorDialogBackground));
++    const ui::ColorVariant tile_fill = dark
++        ? ui::ColorVariant(SkColorSetRGB(57, 57, 57))
++        : ui::ColorVariant(ui::kColorSysSurfaceContainerHigh);
++    auto* share = AddChildView(std::make_unique<views::LabelButton>(
++        base::BindRepeating(&SitePanel::RunCommand, base::Unretained(this), IDC_SHARING_HUB),
++        u"Share URL"));
++    share->SetHorizontalAlignment(gfx::ALIGN_CENTER);
++    share->SetImageModel(views::Button::STATE_NORMAL, ui::ImageModel::FromVectorIcon(
++        kShare, ui::kColorLabelForeground, 16));
++    share->SetPreferredSize(gfx::Size(230, 34));
++    share->SetBackground(views::CreateRoundedRectBackground(tile_fill, 5));
++    share->SetEnabled(bar->command_updater()->IsCommandEnabled(IDC_SHARING_HUB));
++    AddChildView(std::make_unique<views::Separator>());
++    auto* heading = AddChildView(std::make_unique<views::Label>(u"Extensions"));
++    heading->SetFontList(heading->font_list().DeriveWithWeight(gfx::Font::Weight::SEMIBOLD));
++    heading->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++    heading->SetEnabledColor(ui::kColorLabelForegroundSecondary);
++
++    auto scroller = std::make_unique<views::ScrollView>();
++    scroller->SetBackgroundColor(std::nullopt);
++    auto grid = std::make_unique<views::View>();
++    grid->SetLayoutManager(std::make_unique<views::BoxLayout>(
++        views::BoxLayout::Orientation::kVertical, gfx::Insets(), 8));
++    auto* row = static_cast<views::View*>(nullptr);
++    size_t count = 0;
++    auto add_tile = [&](std::u16string name, ui::ImageModel icon,
++                        views::Button::PressedCallback callback, bool enabled, bool pinned, bool show_background) {
++      if (count++ % 4 == 0) {
++        row = grid->AddChildView(std::make_unique<views::View>());
++        row->SetLayoutManager(std::make_unique<views::BoxLayout>(
++            views::BoxLayout::Orientation::kHorizontal, gfx::Insets::VH(4, 6), 27));
++      }
++      auto tile = std::make_unique<ExtensionTile>(std::move(callback), pinned);
++      tile->SetPreferredSize(gfx::Size(32, 32));
++      tile->SetImageModel(views::Button::STATE_NORMAL, icon);
++      tile->SetTooltipText(name);
++      tile->GetViewAccessibility().SetName(name);
++      tile->SetEnabled(enabled);
++      if (show_background)
++        tile->SetBackground(views::CreateRoundedRectBackground(tile_fill, 6));
++      return row->AddChildView(std::move(tile));
++    };
++    auto* model = ToolbarActionsModel::Get(bar->browser()->GetProfile());
++    auto* container = ExtensionsContainer::From(*bar->browser());
++    if (model && container) {
++      std::vector<std::string> actions = model->pinned_action_ids();
++      for (const auto& id : model->action_ids())
++        if (!model->IsActionPinned(id)) actions.push_back(id);
++      for (const auto& id : actions) {
++        if (auto* action = container->GetActionForId(id)) {
++          auto* tile = add_tile(action->GetActionName(), action->GetIcon(web_contents(), gfx::Size(16,16)),
++                   base::BindRepeating(&SitePanel::RunExtension, base::Unretained(this), id),
++                   action->IsEnabled(web_contents()), model->IsActionPinned(id), true);
++          icon_updates_.push_back(action->RegisterIconUpdateObserver(base::BindRepeating(
++              &SitePanel::RefreshExtensionIcon, base::Unretained(this), id, tile)));
++        }
++      }
++    }
++    add_tile(u"Add extensions", ui::ImageModel::FromVectorIcon(
++        vector_icons::kAdd2Icon, ui::kColorLabelForeground, 16),
++        base::BindRepeating(&SitePanel::RunCommand, base::Unretained(this), IDC_FIND_EXTENSIONS),
++        bar->command_updater()->IsCommandEnabled(IDC_FIND_EXTENSIONS), false, false);
++    scroller->SetContents(std::move(grid));
++    scroller->ClipHeightTo(0, 168);
++    AddChildView(std::move(scroller));
++    AddChildView(std::make_unique<views::Separator>());
++    auto* pip_row = AddChildView(std::make_unique<views::View>());
++    auto* layout = pip_row->SetLayoutManager(std::make_unique<views::BoxLayout>(
++        views::BoxLayout::Orientation::kHorizontal, gfx::Insets::VH(8, 0), 6));
++    auto* label = pip_row->AddChildView(std::make_unique<views::Label>(u"Automatic Picture-In-Picture"));
++    label->SetFontList(label->font_list().DeriveWithSizeDelta(2));
++    label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++    layout->SetFlexForView(label, 1);
++    toggle_ = pip_row->AddChildView(std::make_unique<SitePermissionSwitch>(
++        base::BindRepeating(&SitePanel::TogglePip, base::Unretained(this))));
++    toggle_->GetViewAccessibility().SetName(u"Automatic Picture-In-Picture");
++    toggle_->SetTrackOnColor(SkColorSetRGB(248, 128, 100));
++    toggle_->SetThumbOnColor(SK_ColorBLACK);
++    RefreshPermission();
++    AddChildView(std::make_unique<views::Separator>());
++    auto* footer = AddChildView(std::make_unique<views::View>());
++    auto* footer_layout = footer->SetLayoutManager(std::make_unique<views::BoxLayout>());
++    auto* secure = footer->AddChildView(std::make_unique<views::LabelButton>(
++        base::BindRepeating(&SitePanel::OpenSecurity, base::Unretained(this)), u"Secure"));
++    secure->SetBackground(views::CreateRoundedRectBackground(tile_fill, 6));
++    secure->SetImageModel(views::Button::STATE_NORMAL, ui::ImageModel::FromVectorIcon(
++        vector_icons::kLockIcon, ui::kColorLabelForeground, 12));
++    footer_layout->SetFlexForView(footer->AddChildView(std::make_unique<views::View>()), 1);
++    auto* more = footer->AddChildView(std::make_unique<views::LabelButton>(
++        base::BindRepeating(&SitePanel::RunCommand, base::Unretained(this), IDC_SHOW_APP_MENU), u"\u2022\u2022\u2022"));
++    more->GetViewAccessibility().SetName(u"More actions");
++  }
++
++  void PrimaryPageChanged(content::Page&) override { Close(); }
++  void WebContentsDestroyed() override { Close(); }
++  void OnVisibilityChanged(content::Visibility visibility) override {
++    if (visibility == content::Visibility::HIDDEN) Close();
++  }
++
++ private:
++  void Close() { if (GetWidget()) GetWidget()->Close(); }
++  bool Current() const {
++    return bar_ && web_contents() && bar_->GetWebContents() == web_contents() &&
++        bar_->GetLocationBarModel()->GetSecurityLevel() == security_state::SECURE;
++  }
++  void RunCommand(int command) {
++    if (!Current()) { Close(); return; }
++    auto bar = bar_;
++    Close();
++    if (bar && bar->command_updater()->IsCommandEnabled(command))
++      bar->command_updater()->ExecuteCommand(command);
++  }
++  void OpenSecurity() {
++    auto bar = bar_;
++    bool current = Current();
++    Close();
++    if (current && bar) bar->ShowPageInfoDialog();
++  }
++  void RefreshExtensionIcon(const std::string& id, ExtensionTile* tile) {
++    if (!Current()) return;
++    auto* container = ExtensionsContainer::From(*bar_->browser());
++    auto* action = container ? container->GetActionForId(id) : nullptr;
++    if (!action) {
++      tile->SetEnabled(false);
++      return;
++    }
++    tile->SetImageModel(views::Button::STATE_NORMAL,
++                        action->GetIcon(web_contents(), gfx::Size(16, 16)));
++    tile->SetEnabled(action->IsEnabled(web_contents()));
++  }
++  void RunExtension(const std::string& id) {
++    if (!Current()) { Close(); return; }
++    auto* container = ExtensionsContainer::From(*bar_->browser());
++    auto* action = container ? container->GetActionForId(id) : nullptr;
++    const bool enabled = action && action->IsEnabled(web_contents());
++    Close();
++    if (enabled) action->ExecuteUserAction(ToolbarActionViewModel::InvocationSource::kMenuEntry);
++  }
++  void RefreshPermission() {
++    auto* map = HostContentSettingsMapFactory::GetForProfile(bar_->browser()->GetProfile());
++    const auto& url = web_contents()->GetLastCommittedURL();
++    content_settings::SettingInfo info;
++    const auto value = map->GetContentSetting(url, url, kPip, &info);
++    toggle_->SetIsOn(value == CONTENT_SETTING_ALLOW);
++    toggle_->SetEnabled(info.source == content_settings::SettingSource::kUser);
++  }
++  void TogglePip() {
++    if (!Current()) { Close(); return; }
++    auto* map = HostContentSettingsMapFactory::GetForProfile(bar_->browser()->GetProfile());
++    const auto url = web_contents()->GetLastCommittedURL();
++    content_settings::SettingInfo info;
++    map->GetContentSetting(url, url, kPip, &info);
++    if (info.source == content_settings::SettingSource::kUser)
++      map->SetContentSettingDefaultScope(url, url, kPip,
++          toggle_->GetIsOn() ? CONTENT_SETTING_ALLOW : CONTENT_SETTING_BLOCK);
++    RefreshPermission();
++  }
++  base::WeakPtr<LocationBarView> bar_;
++  raw_ptr<views::ToggleButton> toggle_ = nullptr;
++  // The extension loader may complete after this bubble first paints.
++  std::vector<base::CallbackListSubscription> icon_updates_;
++};
++BEGIN_METADATA(SitePanel)
++END_METADATA
++}  // namespace
++
++const gfx::VectorIcon& SiteControlsIcon() { return kIcon; }
++
++void ShowSiteControls(base::WeakPtr<LocationBarView> bar, views::View* anchor) {
++  if (!bar || !bar->GetWebContents() ||
++      bar->GetLocationBarModel()->GetSecurityLevel() != security_state::SECURE) return;
++  auto bubble = std::make_unique<views::BubbleDialogDelegate>(anchor, views::BubbleBorder::TOP_CENTER);
++  bubble->SetTitle(u"Site controls");
++  bubble->SetShowTitle(false);
++  bubble->SetButtons(0);
++  bubble->set_fixed_width(256);
++  bubble->set_corner_radius(9);
++  if (color_utils::IsDark(bar->GetColorProvider()->GetColor(ui::kColorDialogBackground))) {
++    bubble->SetBackgroundColor(SkColorSetRGB(46, 46, 46));
++  }
++  bubble->set_margins(gfx::Insets(12));
++  bubble->SetContentsView(std::make_unique<SitePanel>(bar));
++  auto* delegate = bubble.get();
++  auto* widget = views::BubbleDialogDelegate::CreateBubbleDeprecated(std::move(bubble),
++      views::Widget::InitParams::NATIVE_WIDGET_OWNS_WIDGET);
++  delegate->GetBubbleFrameView()->SetDisplayVisibleArrow(true);
++  widget->Show();
++}
++}  // namespace browsr

@@ -8,7 +8,7 @@ from tkinter import filedialog, messagebox, ttk
 from tools.arc_migrate import SCOPE, default_arc_folder, open_staged, preview, stage
 
 
-def run():
+def run(browser=None, initial_source=None):
     window = tk.Tk()
     window.title("Import from Arc · Browsr")
     window.minsize(780, 540)
@@ -16,7 +16,7 @@ def run():
     frame.pack(fill="both", expand=True)
     frame.columnconfigure(0, weight=1)
     frame.rowconfigure(4, weight=1)
-    source = tk.StringVar(value=str(default_arc_folder() or ""))
+    source = tk.StringVar(value=str(initial_source or default_arc_folder() or ""))
     status = tk.StringVar(value="Choose your Arc folder or a previously verified workspace ZIP.")
     extras = tk.BooleanVar(value=False)
     ttk.Label(frame, text="Import from Arc", font=("Segoe UI", 17, "bold")).grid(sticky="w")
@@ -137,7 +137,7 @@ def run():
 
         def launch():
             number = int(tree.selection()[0])
-            exe = filedialog.askopenfilename(title="Choose the built Browsr executable",
+            exe = browser or filedialog.askopenfilename(title="Choose the built Browsr executable",
                 filetypes=[("Windows executable", "*.exe")], parent=window)
             card = verified.cards[number - 1]
             count = card["pins"] + card["today"] + card["favorites"]

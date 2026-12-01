@@ -1,0 +1,82 @@
+diff --git a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
+--- a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
++++ b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
+@@ -5,6 +5,11 @@
+ #include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.h"
+ 
+ #include "base/time/time.h"
++#include "base/base_paths.h"
++#include "base/command_line.h"
++#include "base/path_service.h"
++#include "base/process/launch.h"
++#include "chrome/browser/ui/simple_message_box.h"
+ #include "chrome/app/vector_icons/vector_icons.h"
+ #include "chrome/browser/ui/chrome_pages.h"
+ #include "chrome/common/webui_url_constants.h"
+@@ -48,7 +53,9 @@
+ // Local submenu heading, outside the Chromium command range.
+ constexpr int kSpacesMenu = 100000;
+ constexpr int kDefaultBrowserSettings = kSpacesMenu + 1;
+-constexpr int kFirstSpace = kDefaultBrowserSettings + 1;
++constexpr int kImportMenu = kDefaultBrowserSettings + 1;
++constexpr int kImportArc = kImportMenu + 1;
++constexpr int kFirstSpace = kImportArc + 1;
+ }  // namespace
+ 
+ DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(
+@@ -500,7 +507,8 @@
+     return app_submenus_.emplace_back(std::move(submenu)).get();
+   };
+   menu.AddItem(kDefaultBrowserSettings, u"Default Browser Settings");
+-  menu.AddItem(IDC_IMPORT_SETTINGS, u"Import from Another Browser");
++  group(kImportMenu, u"Import from Another Browser",
++        {{kImportArc, u"Arc Workspace…"}, {IDC_IMPORT_SETTINGS, u"Other Browsers…"}});
+   menu.AddSeparator(ui::NORMAL_SEPARATOR);
+   menu.AddItemWithStringId(IDC_NEW_TAB, IDS_NEW_TAB);
+   menu.AddItemWithStringId(IDC_NEW_WINDOW, IDS_NEW_WINDOW);
+@@ -536,7 +544,7 @@
+   menu.AddItem(IDC_CLOSE_WINDOW, u"Close");
+   for (auto [command, icon] : {
+            std::pair<int, const gfx::VectorIcon*>{kDefaultBrowserSettings, &kWebAssetIcon},
+-           {IDC_IMPORT_SETTINGS, &vector_icons::kArrowForwardIcon}, {IDC_NEW_TAB, &kAddIcon},
++           {kImportMenu, &vector_icons::kArrowForwardIcon}, {IDC_NEW_TAB, &kAddIcon},
+            {IDC_NEW_WINDOW, &kNewWindowIcon}, {IDC_NEW_INCOGNITO_WINDOW, &kIncognitoIcon},
+            {kSpacesMenu, &kTabIcon}, {IDC_TAB_MENU, &kGlobeIcon},
+            {IDC_EXTENSIONS_SUBMENU, &vector_icons::kChromeExtensionIcon},
+@@ -641,7 +649,8 @@
+     return model && model->GetSpace(menu_space_ids_[index]);
+   }
+ #endif
+-  if (command_id == kDefaultBrowserSettings || command_id == kSpacesMenu || command_id == IDC_TAB_MENU ||
++  if (command_id == kImportMenu || command_id == kImportArc ||
++      command_id == kDefaultBrowserSettings || command_id == kSpacesMenu || command_id == IDC_TAB_MENU ||
+       command_id == IDC_EXTENSIONS_SUBMENU || command_id == IDC_DEVELOPER_MENU ||
+       command_id == IDC_HELP_MENU || command_id == IDC_TOGGLE_VERTICAL_TABS_EXPAND_ON_HOVER) {
+     return true;
+@@ -652,6 +661,26 @@
+ void VerticalTabStripTopContainer::ExecuteCommand(int command_id,
+                                                   int event_flags) {
+ #if BUILDFLAG(IS_WIN)
++  if (command_id == kImportArc) {
++    base::FilePath browser_exe;
++    if (base::PathService::Get(base::FILE_EXE, &browser_exe)) {
++      const auto bundle = browser_exe.DirName().AppendASCII("arc-importer");
++      base::CommandLine command(bundle.AppendASCII("pythonw.exe"));
++      command.AppendArg("-I");
++      command.AppendArg("-B");
++      command.AppendArg("-m");
++      command.AppendArg("browsr_arc_importer");
++      command.AppendArg("gui");
++      command.AppendArg("--browser");
++      command.AppendArgPath(browser_exe);
++      base::LaunchOptions options;
++      options.current_directory = bundle;
++      if (base::LaunchProcess(command, options).IsValid()) return;
++    }
++    chrome::ShowWarningMessageBoxAsync(GetWidget()->GetNativeWindow(),
++        u"Import from Arc", u"The Arc importer could not start. Reinstall the Browsr Windows package to restore it.");
++    return;
++  }
+   if (command_id == kDefaultBrowserSettings) {
+     chrome::ShowSettingsSubPage(browser_, chrome::kDefaultBrowserSubPage);
+     return;

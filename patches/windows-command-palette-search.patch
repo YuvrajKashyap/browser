@@ -1,0 +1,414 @@
+diff --git a/chrome/browser/ui/views/commandbar/command_bar_view.h b/chrome/browser/ui/views/commandbar/command_bar_view.h
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.h
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.h
+@@ -5,7 +5,10 @@
+ #ifndef CHROME_BROWSER_UI_VIEWS_COMMANDBAR_COMMAND_BAR_VIEW_H_
+ #define CHROME_BROWSER_UI_VIEWS_COMMANDBAR_COMMAND_BAR_VIEW_H_
+ 
++#include <set>
+ #include <vector>
++
++#include "base/task/cancelable_task_tracker.h"
+ 
+ #include "url/gurl.h"
+ 
+@@ -22,6 +25,8 @@
+ 
+ class BrowserWindowInterface;
+ class BrowserView;
++
++namespace history { class QueryResults; }
+ 
+ namespace views {
+ class ScrollView;
+@@ -98,6 +103,8 @@
+     std::u16string space;
+     int command = 0;
+     int64_t archive_id = 0;
++    GURL destination;
++    int64_t bookmark_id = 0;
+   };
+ 
+   // Builds the field and the list.
+@@ -111,6 +118,9 @@
+   void FindTabs(const std::u16string& query);
+   void FindArchived(const std::u16string& query);
+   void OpenArchived(int64_t id);
++  void FindProfilePages(const std::u16string& query);
++  void OnHistoryResults(const std::u16string& query, history::QueryResults matches);
++  void AddResultRow(const Result& result, bool chosen);
+   void FindCommands(const std::u16string& query);
+   void SetActionQuery(bool show);
+ 
+@@ -130,6 +140,8 @@
+   raw_ptr<views::Textfield> field_ = nullptr;
+   raw_ptr<views::ScrollView> list_ = nullptr;
+   std::vector<Result> results_;
++  std::set<GURL> shown_urls_;
++  base::CancelableTaskTracker history_queries_;
+   GURL typed_destination_;
+   bool closing_ = false;
+   // Set once the field has focus; focus changes before that are the bar's own.
+diff --git a/chrome/browser/ui/views/commandbar/BUILD.gn b/chrome/browser/ui/views/commandbar/BUILD.gn
+--- a/chrome/browser/ui/views/commandbar/BUILD.gn
++++ b/chrome/browser/ui/views/commandbar/BUILD.gn
+@@ -20,6 +20,9 @@
+     "//chrome/browser/profiles:profile",
+     "//chrome/browser/autocomplete",
+     "//chrome/browser/bookmarks",
++    "//chrome/browser/history",
++    "//components/history/core/browser",
++    "//components/query_parser",
+     "//chrome/browser/ui/spaces:browsr_archive",
+     "//components/bookmarks/browser",
+     "//chrome/browser/ui/navigator",
+diff --git a/chrome/browser/ui/views/commandbar/command_bar_view.cc b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.cc
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+@@ -19,6 +19,13 @@
+ #include "base/memory/ptr_util.h"
+ #include "chrome/app/chrome_command_ids.h"
+ #include "chrome/browser/bookmarks/bookmark_model_factory.h"
++#include "chrome/browser/history/history_service_factory.h"
++#include "components/history/core/browser/history_service.h"
++#include "components/history/core/browser/history_types.h"
++#include "components/bookmarks/browser/titled_url_match.h"
++#include "components/query_parser/query_parser.h"
++#include "ui/gfx/color_utils.h"
++#include "ui/native_theme/native_theme.h"
+ #include "chrome/browser/ui/spaces/browsr_live_archive.h"
+ #include "components/bookmarks/browser/bookmark_model.h"
+ #include "components/bookmarks/browser/bookmark_utils.h"
+@@ -58,13 +65,13 @@
+ namespace {
+ 
+ constexpr int kBarWidth = 720;
+-constexpr int kListHeight = 320;
+-constexpr int kRowHeight = 44;
++constexpr int kRowHeight = 50;
++constexpr int kListHeight = 5 * kRowHeight;
+ constexpr int kFieldHeight = 52;
+-constexpr int kPanelRadius = 16;
+-constexpr int kRowRadius = 10;
+-constexpr int kPanelInset = 12;
+-constexpr int kFontSizeDelta = 3;
++constexpr int kPanelRadius = 12;
++constexpr int kRowRadius = 7;
++constexpr int kPanelInset = 4;
++constexpr int kFontSizeDelta = 1;
+ constexpr size_t kMaxResults = 8;
+ 
+ // Let the command field take Tab before the focus manager moves to a result.
+@@ -87,11 +94,15 @@
+ BEGIN_METADATA(CommandField)
+ END_METADATA
+ 
+-// The overlay is its own surface floating over the page, so it takes the
+-// dialog colours of the current theme (light panel in light mode, dark in
+-// dark), never the toolbar's. The chosen row is a quiet tint of the text
+-// colour, the way a menu highlights, rather than a block of accent colour.
+-constexpr SkAlpha kSelectedRowAlpha = 0x1F;
++constexpr SkColor kPanelColor = SkColorSetRGB(12, 12, 13);
++
++bool IsStoredPage(const GURL& url) {
++  return url.SchemeIsHTTPOrHTTPS() && !url.has_username() && !url.has_password();
++}
++
++bool UseSystemColors(const views::View& view) {
++  return view.GetNativeTheme()->forced_colors() != ui::ColorProviderKey::ForcedColors::kNone;
++}
+ 
+ bool Matches(const std::u16string& haystack, const std::u16string& folded_query) {
+   if (folded_query.empty()) {
+@@ -138,14 +149,24 @@
+     icon->SetImageSize(gfx::Size(18, 18));
+     icon->SetCornerRadius(3);
+     auto* label = AddChildView(std::make_unique<views::Label>(title));
++    title_ = label;
+     label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+     label->SetFontList(label->font_list().DeriveWithSizeDelta(kFontSizeDelta));
+     label->SetSubpixelRenderingEnabled(false);
+     layout->SetFlexForView(label, 1);
+     auto* action = AddChildView(std::make_unique<views::Label>(hint + u"  \u2192"));
+-    action->SetEnabledColor(ui::kColorLabelForegroundSecondary);
++    action_ = action;
+     action->SetSubpixelRenderingEnabled(false);
+   }
++
++  void SetInk(SkColor title, SkColor hint) {
++    title_->SetEnabledColor(title);
++    action_->SetEnabledColor(hint);
++  }
++
++ private:
++  raw_ptr<views::Label> title_;
++  raw_ptr<views::Label> action_;
+ };
+ 
+ BEGIN_METADATA(CommandBarView, ResultRow)
+@@ -197,9 +218,9 @@
+ }
+ 
+ CommandBarView::CommandBarView(BrowserWindowInterface* browser) : browser_(browser) {
+-  SetBackground(views::CreateRoundedRectBackground(ui::kColorDialogBackground,
+-                                                   kPanelRadius));
+-  SetBorder(views::CreateEmptyBorder(gfx::Insets(kPanelInset)));
++  SetBackground(views::CreateRoundedRectBackground(kPanelColor, kPanelRadius));
++  SetBorder(views::CreatePaddedBorder(views::CreateRoundedRectBorder(
++      1, kPanelRadius, SkColorSetRGB(84, 84, 85)), gfx::Insets(kPanelInset)));
+   AddAccelerator(ui::Accelerator(ui::VKEY_ESCAPE, ui::EF_NONE));
+   BuildContents();
+ }
+@@ -208,7 +229,13 @@
+ 
+ void CommandBarView::BuildContents() {
+   SetLayoutManager(std::make_unique<views::BoxLayout>(
+-      views::BoxLayout::Orientation::kVertical, gfx::Insets(), 8));
++      views::BoxLayout::Orientation::kVertical, gfx::Insets(), 2));
++  auto* header = AddChildView(std::make_unique<views::View>());
++  auto* header_layout = header->SetLayoutManager(std::make_unique<views::BoxLayout>(
++      views::BoxLayout::Orientation::kHorizontal, gfx::Insets::VH(0, 11), 9));
++  auto* search_icon = header->AddChildView(std::make_unique<views::ImageView>(
++      ui::ImageModel::FromVectorIcon(vector_icons::kSearchIcon, ui::kColorRefNeutral90, 18)));
++  search_icon->SetImageSize(gfx::Size(18, 18));
+ 
+   auto field = std::make_unique<CommandField>(base::BindRepeating(
+       [](CommandBarView* bar) {
+@@ -219,12 +246,17 @@
+   field->set_controller(this);
+   field->SetPlaceholderText(u"Search or Enter URL...");
+   field->SetPreferredSize(gfx::Size(kBarWidth, kFieldHeight));
+-  field->SetBackgroundColor(ui::kColorTextfieldBackground);
++  field->SetBackgroundEnabled(false);
++  field->SetTextColorId(ui::kColorRefNeutral100);
++  field->SetPlaceholderTextColorId(ui::kColorRefNeutral80);
+   field->SetFontList(field->GetFontList().DeriveWithSizeDelta(kFontSizeDelta));
+-  field->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 12)));
+-  field_ = AddChildView(std::move(field));
++  field->SetBorder(views::CreateEmptyBorder(gfx::Insets()));
++  field_ = header->AddChildView(std::move(field));
++  header_layout->SetFlexForView(field_, 1);
+ 
+   auto list = std::make_unique<views::ScrollView>();
++  list->SetBackgroundColor(std::nullopt);
++  list->SetDrawOverflowIndicator(false);
+   list->SetContents(std::make_unique<views::View>());
+   list->ClipHeightTo(0, kListHeight);
+   list_ = AddChildView(std::move(list));
+@@ -244,8 +276,9 @@
+   const gfx::Rect contents = gfx::ToEnclosingRect(contents_f);
+   // Arc centers its command field over the entire window in both sidebar states.
+   const gfx::Size preferred = GetPreferredSize();
+-  const int width = std::min(preferred.width(), std::max(0, window->width() - 24));
+-  const int top = contents.y() + contents.height() / 4;
++  const int width = std::min(kBarWidth, std::max(0, window->width() - 24));
++  const int top = std::max(contents.y(), static_cast<int>(window->height() * 0.535) -
++      (kListHeight + kFieldHeight + 2 * (kPanelInset + 1)) / 2);
+   const gfx::Point center = views::View::ConvertPointFromScreen(
+       window, GetWidget()->GetWindowBoundsInScreen().CenterPoint());
+   SetBoundsRect(gfx::Rect(center.x() - width / 2, top, width,
+@@ -257,6 +290,7 @@
+     return;
+   }
+   closing_ = true;
++  history_queries_.TryCancelAll();
+   watching_focus_ = false;
+   parent_observation_.Reset();
+   SetVisible(false);
+@@ -320,9 +354,10 @@
+   spaces::SpaceModel* const spaces = spaces::SpaceModel::From(browser_);
+ 
+   const std::u16string folded_query = base::i18n::FoldCase(query);
+-  for (int i = 0; i < tabs->count() && results_.size() < kMaxResults; ++i) {
++  for (int i = 0; i < tabs->count(); ++i) {
+     tabs::TabInterface* const tab = tabs->GetTabAtIndex(i);
+-    if (spaces::SpaceModel::IsEmptySpaceSurface(tab)) {
++    shown_urls_.insert(tab->GetContents()->GetVisibleURL());
++    if (results_.size() >= kMaxResults || spaces::SpaceModel::IsEmptySpaceSurface(tab)) {
+       continue;
+     }
+     const std::u16string title(tab->GetTitle());
+@@ -359,6 +394,7 @@
+     if (!entry->is_url() || open.contains(entry->url()) ||
+         (!Matches(entry->GetTitle(), folded) &&
+          !Matches(url_formatter::FormatUrl(entry->url()), folded))) continue;
++    if (!shown_urls_.insert(entry->url()).second) continue;
+     results_.push_back({{}, entry->GetTitle(), u"Archived", 0, entry->id()});
+     if (--remaining == 0) break;
+   }
+@@ -383,6 +419,57 @@
+   if (params.navigated_or_inserted_contents && !space.empty())
+     browsr::RestoreSpace(params.navigated_or_inserted_contents, space, true);
+   Close();
++}
++
++void CommandBarView::FindProfilePages(const std::u16string& query) {
++  auto* profile = browser_->GetProfile();
++  if (!profile || profile->IsOffTheRecord() || profile->IsGuestSession()) return;
++
++  auto* bookmarks = BookmarkModelFactory::GetForBrowserContext(profile);
++  if (bookmarks && bookmarks->loaded()) {
++    const auto library_id = browsr::LibraryNodeId(profile);
++    const auto* library = library_id ? bookmarks::GetBookmarkNodeByID(bookmarks, *library_id) : nullptr;
++    std::vector<const bookmarks::BookmarkNode*> nodes;
++    if (query.empty()) {
++      bookmarks::GetMostRecentlyUsedEntries(bookmarks, 32, &nodes);
++    } else {
++      for (const auto& match : bookmarks->GetBookmarksMatching(
++               query, 32, query_parser::MatchingAlgorithm::ALWAYS_PREFIX_SEARCH)) {
++        nodes.push_back(static_cast<const bookmarks::BookmarkNode*>(match.node.get()));
++      }
++    }
++    size_t added = 0;
++    for (const auto* node : nodes) {
++      if (!node || !node->is_url() || (library && node->HasAncestor(library)) ||
++          !IsStoredPage(node->url()) || !shown_urls_.insert(node->url()).second) continue;
++      const auto title = node->GetTitle().empty() ? url_formatter::FormatUrl(node->url()) : node->GetTitle();
++      results_.push_back({{}, title, u"Bookmark", 0, 0, node->url(), node->id()});
++      if (++added == 4) break;
++    }
++  }
++  auto* history = HistoryServiceFactory::GetForProfile(profile, ServiceAccessType::IMPLICIT_ACCESS);
++  if (!history) return;
++  history::QueryOptions options;
++  options.max_count = 24;
++  history->QueryHistory(query, options, base::BindOnce(&CommandBarView::OnHistoryResults,
++      weak_factory_.GetWeakPtr(), query), &history_queries_);
++}
++
++void CommandBarView::OnHistoryResults(const std::u16string& query, history::QueryResults matches) {
++  if (closing_ || field_->GetText() != query || browser_->GetProfile()->IsOffTheRecord()) return;
++  size_t added = 0;
++  for (const auto& entry : matches) {
++    if (entry.hidden() || !IsStoredPage(entry.url()) || !shown_urls_.insert(entry.url()).second) continue;
++    const auto title = entry.title().empty() ? url_formatter::FormatUrl(entry.url()) : entry.title();
++    const bool first = results_.empty() && !typed_destination_.is_valid();
++    results_.push_back({{}, title, u"History", 0, 0, entry.url()});
++    AddResultRow(results_.back(), first);
++    if (++added == 5) break;
++  }
++  if (added) {
++    list_->contents()->InvalidateLayout();
++    UpdateBounds();
++  }
+ }
+ 
+ void CommandBarView::FindCommands(const std::u16string& query) {
+@@ -424,6 +511,8 @@
+ 
+ void CommandBarView::UpdateResults(const std::u16string& query) {
+   selected_row_ = 0;
++  history_queries_.TryCancelAll();
++  shown_urls_.clear();
+   results_.clear();
+   const bool actions = !edit_location_ && query.starts_with(u">");
+   if (actions) {
+@@ -432,6 +521,7 @@
+   } else {
+     FindTabs(query);
+     FindArchived(query);
++    FindProfilePages(query);
+   }
+   views::View* const contents = list_->contents();
+   contents->RemoveAllChildViews();
+@@ -469,11 +559,19 @@
+   }
+ 
+   for (const Result& result : results_) {
++    AddResultRow(result, !typed_destination_.is_valid() && &result == &results_.front());
++  }
++  contents->InvalidateLayout();
++  UpdateBounds();
++}
++
++void CommandBarView::AddResultRow(const Result& result, bool chosen) {
+     const std::u16string trailing =
+         result.space.empty() ? u"Switch to Tab" : result.space;
+     ui::ImageModel icon = ui::ImageModel::FromVectorIcon(
+-        result.archive_id ? vector_icons::kHistoryIcon : vector_icons::kGlobeIcon,
+-        ui::kColorLabelForeground, 18);
++        (result.archive_id || (result.destination.is_valid() && !result.bookmark_id))
++            ? vector_icons::kHistoryIcon : vector_icons::kGlobeIcon,
++        ui::kColorRefNeutral90, 18);
+     if (auto* tab = result.tab.Get()) {
+       if (auto* driver = favicon::ContentFaviconDriver::FromWebContents(tab->GetContents())) {
+         const gfx::Image favicon = driver->GetFavicon();
+@@ -486,35 +584,63 @@
+         base::BindRepeating(&CommandBarView::GoTo, base::Unretained(this),
+                             result),
+         result.title, trailing, icon);
+-    StyleRow(row.get(), !typed_destination_.is_valid() && &result == &results_.front());
+-    contents->AddChildView(std::move(row));
+-  }
+-  contents->InvalidateLayout();
++    StyleRow(row.get(), chosen);
++    list_->contents()->AddChildView(std::move(row));
+ }
+ 
+ void CommandBarView::StyleRow(ResultRow* row, bool chosen) {
++  const auto* provider = GetColorProvider();
++  const bool system = UseSystemColors(*this) && provider;
++  SkColor ink = system ? provider->GetColor(ui::kColorLabelForeground) : SK_ColorWHITE;
++  SkColor hint = system ? ink : SkColorSetRGB(190, 190, 193);
+   if (chosen) {
+-    // Resolved here rather than by id: the tint is the text colour at a low
+-    // alpha, and a colour id cannot carry an alpha. Before the bar is in a
+-    // widget there is no provider; white is the dark-mode answer and the
+-    // rows are rebuilt on the first theme pass anyway.
+-    const ui::ColorProvider* const provider = GetColorProvider();
+-    const SkColor text = provider
+-                             ? provider->GetColor(ui::kColorLabelForeground)
+-                             : SK_ColorWHITE;
+-    row->SetBackground(views::CreateRoundedRectBackground(
+-        SkColorSetA(text, kSelectedRowAlpha), kRowRadius));
+-  }
++    SkColor selection = SkColorSetRGB(65, 97, 72);
++    if (system) {
++      selection = provider->GetColor(ui::kColorTextfieldSelectionBackground);
++      ink = provider->GetColor(ui::kColorTextfieldSelectionForeground);
++    } else {
++      if (auto* model = spaces::SpaceModel::From(browser_); model && model->active_space()) {
++        selection = color_utils::AlphaBlend(model->active_space()->color(), kPanelColor, 0.78f);
++      }
++      ink = color_utils::GetColorWithMaxContrast(selection);
++    }
++    hint = ink;
++    row->SetBackground(views::CreateRoundedRectBackground(selection, kRowRadius));
++  }
++  row->SetInk(ink, hint);
+ }
+ 
+ void CommandBarView::OnThemeChanged() {
+   views::View::OnThemeChanged();
+   if (field_) {
++    const bool system = UseSystemColors(*this);
++    const auto panel = system ? GetColorProvider()->GetColor(ui::kColorDialogBackground) : kPanelColor;
++    SetBackground(views::CreateRoundedRectBackground(panel, kPanelRadius));
++    field_->SetTextColorId(system ? ui::kColorTextfieldForeground : ui::kColorRefNeutral100);
++    field_->SetPlaceholderTextColorId(system ? ui::kColorTextfieldForegroundPlaceholder : ui::kColorRefNeutral80);
+     UpdateResults(std::u16string(field_->GetText()));
+   }
+ }
+ 
+ void CommandBarView::GoTo(const Result& result) {
++  if (result.destination.is_valid()) {
++    auto* profile = browser_->GetProfile();
++    if (profile->IsOffTheRecord() || !IsStoredPage(result.destination)) return;
++    if (result.bookmark_id) {
++      auto* model = BookmarkModelFactory::GetForBrowserContext(profile);
++      const auto* node = model && model->loaded() ? bookmarks::GetBookmarkNodeByID(model, result.bookmark_id) : nullptr;
++      if (!node || node->url() != result.destination) {
++        UpdateResults(std::u16string(field_->GetText()));
++        return;
++      }
++      model->UpdateLastUsedTime(node, base::Time::Now(), true);
++    }
++    NavigateParams params(browser_, result.destination, ui::PAGE_TRANSITION_AUTO_BOOKMARK);
++    params.disposition = edit_location_ ? WindowOpenDisposition::kCurrentTab : WindowOpenDisposition::kNewForegroundTab;
++    Close();
++    Navigate(&params);
++    return;
++  }
+   if (result.archive_id) {
+     OpenArchived(result.archive_id);
+     return;
