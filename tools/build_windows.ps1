@@ -8,7 +8,9 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot
 $revision = (Get-Content (Join-Path $repo CHROMIUM_REVISION) -Raw).Trim()
-$patch = Join-Path $repo 'patches/windows-brand.patch'
+$patches = @('windows-brand.patch', 'windows-workspace.patch') | ForEach-Object {
+    Join-Path $repo "patches/$_"
+}
 $git = (Get-Command git.exe).Source
 $env:PATH = "$(Resolve-Path $DepotToolsDirectory);$env:PATH"
 $env:DEPOT_TOOLS_WIN_TOOLCHAIN = '0'
@@ -25,15 +27,28 @@ try {
         throw "Expected a dedicated Chromium checkout at $revision."
     }
     if (!(Test-Path -LiteralPath ../.gclient)) { throw 'Missing parent .gclient configuration.' }
-    & $git apply --reverse --check $patch 2>$null
-    $alreadyPatched = $LASTEXITCODE -eq 0
-    if ($alreadyPatched) { Invoke-Checked $git @('apply','--reverse',$patch) }
+    $removed = [System.Collections.Generic.Stack[string]]::new()
     try {
-        Invoke-Checked gclient.bat @('sync','--no-history','--shallow','--nohooks','--jobs','6','--revision',"src@$revision")
+        for ($i = $patches.Count - 1; $i -ge 0; $i--) {
+            $patch = $patches[$i]
+            & $git apply --reverse --check $patch 2>$null
+            if ($LASTEXITCODE -eq 0) {
+                Invoke-Checked $git @('apply','--reverse',$patch)
+                $removed.Push($patch)
+            } else {
+                Invoke-Checked $git @('apply','--check',$patch)
+            }
+        }
+        Invoke-Checked gclient.bat @('sync','--no-history','--shallow','--nohooks','--jobs','4','--revision',"src@$revision")
     } finally {
-        if ($alreadyPatched) { Invoke-Checked $git @('apply',$patch) }
+        while ($removed.Count) {
+            Invoke-Checked $git @('apply',$removed.Pop())
+        }
     }
-    if (!$alreadyPatched) { Invoke-Checked $git @('apply',$patch) }
+    foreach ($patch in $patches) {
+        & $git apply --reverse --check $patch 2>$null
+        if ($LASTEXITCODE -ne 0) { Invoke-Checked $git @('apply',$patch) }
+    }
     if ($PrepareOnly) { return }
 
     $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -49,7 +64,7 @@ try {
         )
     }
     Invoke-Checked gn.bat @('gen','out/Browsr')
-    Invoke-Checked autoninja.bat @('-C','out/Browsr','chrome')
+    Invoke-Checked autoninja.bat @('-j','4','-C','out/Browsr','chrome')
 } finally {
     Pop-Location
 }
