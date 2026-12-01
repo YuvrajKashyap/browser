@@ -1,0 +1,54 @@
+diff --git a/chrome/browser/ui/views/tabs/tab/tab_icon.cc b/chrome/browser/ui/views/tabs/tab/tab_icon.cc
+--- a/chrome/browser/ui/views/tabs/tab/tab_icon.cc
++++ b/chrome/browser/ui/views/tabs/tab/tab_icon.cc
+@@ -41,6 +41,7 @@
+ #include "ui/gfx/image/image_skia_operations.h"
+ #include "ui/gfx/paint_throbber.h"
+ #include "ui/gfx/scoped_canvas.h"
++#include "third_party/skia/include/core/SkRRect.h"
+ #include "ui/native_theme/native_theme.h"
+ #include "ui/views/border.h"
+ #include "ui/views/cascading_property.h"
+@@ -53,6 +54,20 @@
+ 
+ constexpr int kAttentionIndicatorRadius = 3;
+ constexpr int kLoadingAnimationStrokeWidthDp = 2;
++
++void DrawSidebarFavicon(gfx::Canvas* canvas, const gfx::ImageSkia& icon,
++                        const gfx::Rect& bounds) {
++  gfx::ScopedCanvas clip(canvas);
++  if (base::FeatureList::IsEnabled(stedding::kArcStyleWindow)) {
++    // Arc clips the icon itself, including opaque square PNGs, independently
++    // of the larger Favorite tile. Preserve the site's original alpha inside.
++    const float radius = std::min(bounds.width(), bounds.height()) * 0.22f;
++    const auto rect = SkRect::MakeXYWH(bounds.x(), bounds.y(), bounds.width(), bounds.height());
++    canvas->ClipPath(SkPath::RRect(SkRRect::MakeRectXY(rect, radius, radius)), true);
++  }
++  canvas->DrawImageInt(icon, 0, 0, icon.width(), icon.height(), bounds.x(),
++                       bounds.y(), bounds.width(), bounds.height(), true);
++}
+ 
+ bool NetworkStateIsAnimated(tabs::TabNetworkState network_state) {
+   return network_state != tabs::TabNetworkState::kNone &&
+@@ -295,9 +310,7 @@
+   // . a circle in the bottom right (or left in rtl) of the favicon.
+   if (!icon.isNull()) {
+     canvas->SaveLayerAlpha(0xff);
+-    canvas->DrawImageInt(icon, 0, 0, icon.width(), icon.height(),
+-                         bounds.x(), bounds.y(), bounds.width(),
+-                         bounds.height(), false);
++    DrawSidebarFavicon(canvas, icon, bounds);
+     cc::PaintFlags clear_flags;
+     clear_flags.setAntiAlias(true);
+     clear_flags.setBlendMode(SkBlendMode::kClear);
+@@ -435,9 +448,7 @@
+     canvas->Translate(gfx::Vector2d(-bounds.x(), -bounds.y()));
+   }
+ 
+-  canvas->DrawImageInt(icon, 0, 0, icon.width(), icon.height(), bounds.x(),
+-                       bounds.y(), bounds.width(), bounds.height(),
+-                       /*filter=*/true);
++  DrawSidebarFavicon(canvas, icon, bounds);
+ 
+   // Emits a custom event when the favicon finishes shrinking and the discard
+   // ring gets painted

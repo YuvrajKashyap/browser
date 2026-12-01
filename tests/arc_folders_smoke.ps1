@@ -3,6 +3,8 @@ param([Parameter(Mandatory)][int]$BrowserProcessId,
       [Parameter(Mandatory)][ValidateSet('Import','Restore')][string]$Phase,
       [Parameter(Mandatory)][string]$Profile, [Parameter(Mandatory)][string]$NewTabUrl)
 $ErrorActionPreference = 'Stop'
+trap { Write-Error "Folder fixture failed at line $($_.InvocationInfo.ScriptLineNumber): $($_.Exception.Message)" -ErrorAction Continue; exit 1 }
+. (Join-Path $PSScriptRoot 'focus_fixture_window.ps1')
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $uia = [System.Windows.Automation.AutomationElement]
 $scope = [System.Windows.Automation.TreeScope]
@@ -30,7 +32,12 @@ function Check-Row([string]$Name, [bool]$Tab = $false, [bool]$Visible = $true) {
     throw "Expected $Name visibility $Visible in fixture PID $BrowserProcessId"
 }
 function Toggle([string]$Name) {
-    (Check-Row $Name).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $folder = (Check-Row $Name).GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+    if ($folder.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded) {
+        $folder.Collapse()
+    } else {
+        $folder.Expand()
+    }
     Start-Sleep -Milliseconds 450
 }
 function Open-AddMenu {
@@ -65,6 +72,10 @@ function Name-Folder([string]$Name) {
     Start-Sleep -Milliseconds 350
 }
 $parent = Check-Row 'ResearchFolder'
+$mainWindow = Get-Process -Id $BrowserProcessId
+if (![BrowsrFixtureFocus]::Select($mainWindow.MainWindowHandle, $BrowserProcessId)) {
+    throw 'Could not focus the synthetic browser before testing its folder controls'
+}
 if ($Phase -eq 'Restore') {
     [void](Check-Row 'NestedFolder' $false $false)
     [void](Check-Row 'NestedPin' $true $false)

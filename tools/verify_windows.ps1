@@ -10,6 +10,8 @@ $root = Split-Path $PSScriptRoot
 $evidence = (New-Item -ItemType Directory -Path $EvidenceDirectory -ErrorAction Stop).FullName
 $checks = [ordered]@{
     'Offline migration and recovery' = @('python', '-m', 'unittest', 'discover', '-s', 'tests')
+    'Populated native window capture' = @('python', '-m', 'tests.arc_visual_smoke',
+        $browser, (Join-Path $evidence 'visual'))
     'Space switching and restart' = @('node', 'tests/arc_browser_smoke.mjs', $browser, $evidence)
     'Multi-window migration' = @('node', 'tests/arc_multiwindow_smoke.mjs', $browser, $evidence, '--split-pairs')
     'Library and archive' = @('node', 'tests/arc_library_smoke.mjs', $browser, $evidence, '--live-archive')
@@ -21,8 +23,7 @@ $checks = [ordered]@{
         'tests/arc_empty_space_smoke.ps1', '-Executable', $browser)
     'Hidden sidebar and hover' = @('powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
         'tests/arc_edge_smoke.ps1', '-Executable', $browser)
-    'Populated native window capture' = @('python', '-m', 'tests.arc_visual_smoke',
-        $browser, (Join-Path $evidence 'visual'))
+
 }
 $failed = @()
 Push-Location $root

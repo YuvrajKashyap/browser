@@ -7,6 +7,23 @@ from tools.arc_transfer import archive_transfer, build_transfer, write_transfer
 
 
 class TransferTest(unittest.TestCase):
+    def test_only_explicit_arc_audio_modes_change_imported_tabs(self):
+        modes = ["mute", "allowAudio", "future", None]
+        items = ["root", {"childrenIds": list("abcd")}]
+        for key, mode in zip("abcd", modes):
+            items.extend([key, {"isUnread": True, "data": {"tab": {
+                "savedURL": "https://example.org/", "savedMuteStatus": mode,
+                "timeLastActiveAt": 1.0}}}])
+        state = inspect_workspace({"sidebar": {"containers": [{"spaces": ["s", {
+            "containerIDs": [{"pinned": {}}, "root"]}], "items": items}]}}, None)
+        transfer = build_transfer(state, "s")
+        self.assertEqual([tab.get("muted") for tab in transfer["tabs"]],
+                         [True, False, None, None])
+        self.assertTrue(state["items"]["a"]["isUnread"])
+        self.assertTrue(transfer["hierarchy"]["items"]["a"]["sourceUnread"])
+        self.assertEqual(transfer["tabs"][0]["sourceLastActiveAt"], 1.0)
+        self.assertTrue(all("last_seen_ms" not in tab for tab in transfer["tabs"]))
+
     def test_archive_maps_known_internal_pages_and_holds_other_local_schemes(self):
         addresses = ["about:blank", "arc://history/", "arc://extensions/?id=" + "a" * 32,
                      "arc://quit/", "arc://history.example/", "file:///private.txt", "javascript:void(0)"]

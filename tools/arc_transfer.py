@@ -220,6 +220,8 @@ def build_transfer(workspace, selected_space=None):
             source_kind = item["kind"]
             node_kind = {"list": "folder", "splitView": "split"}.get(source_kind, source_kind)
             node = {"kind": node_kind, "title": item.get("title"), "children": []}
+            if isinstance(item.get("isUnread"), bool):
+                node["sourceUnread"] = item["isUnread"]
             if node_kind == "split":
                 node["layout"] = item["data"][source_kind]
             nodes[identity] = node
@@ -231,6 +233,13 @@ def build_transfer(workspace, selected_space=None):
                     tabs.append({"source": identity, "space": space, "kind": kind,
                                  "url": home, "home": home if kind != "today" else "",
                                  "title": item.get("title") or item.get("savedTitle") or home})
+                    audio = item["data"]["tab"].get("savedMuteStatus")
+                    if audio in ("allowAudio", "mute"):
+                        tabs[-1]["muted"] = audio == "mute"
+                    last_active = item["data"]["tab"].get("timeLastActiveAt")
+                    if ((type(last_active) is int and abs(last_active) <= 2**53)
+                            or (isinstance(last_active, float) and math.isfinite(last_active))):
+                        tabs[-1]["sourceLastActiveAt"] = last_active
                 else:
                     record_status[identity] = "held"
                     held[identity] = "missing or unsupported web address"

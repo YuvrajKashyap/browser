@@ -1,0 +1,39 @@
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -516,7 +516,7 @@
+       {.child_view = top_button_container_.get(),
+        .visible = true,
+        .bounds = gfx::Rect(
+-           horizontal_padding, 0,
++           space_switcher_ ? std::max(0, horizontal_padding - 6) : horizontal_padding, 0,
+            blending_with_organizer_tray
+                ? button_size.width()
+                : std::max(0, available.width() - 2 * horizontal_padding),
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -1794,6 +1794,11 @@
+   gfx::Insets interior_margin =
+       GetLayoutInsets(LayoutInset::TOOLBAR_INTERIOR_MARGIN);
+ 
++  if (should_display_vertical_tabs_ &&
++      base::FeatureList::IsEnabled(stedding::kArcStyleWindow)) {
++    interior_margin.set_left(0);
++  }
++
+   const bool is_trailing_contextual_tasks_visible =
+       IsTrailingContextualTasksButtonVisible();
+   const bool is_leading_contextual_tasks_visible =
+diff --git a/chrome/browser/ui/views/tabs/vertical/top_container_button.cc b/chrome/browser/ui/views/tabs/vertical/top_container_button.cc
+--- a/chrome/browser/ui/views/tabs/vertical/top_container_button.cc
++++ b/chrome/browser/ui/views/tabs/vertical/top_container_button.cc
+@@ -81,7 +81,7 @@
+ 
+   const ui::ImageModel image_model = ui::ImageModel::FromVectorIcon(
+       browsr_menu_glyph_ ? (*browsr_menu_glyph_ ? kMenuGlyph : kSidebarGlyph) : *icon_image.GetVectorIcon().vector_icon(), GetForegroundColor(),
+-      GetLayoutConstant(LayoutConstant::kVerticalTabStripButtonIconSize));
++      browsr_menu_glyph_ ? 16 : GetLayoutConstant(LayoutConstant::kVerticalTabStripButtonIconSize));
+ 
+   SetImageModel(views::Button::STATE_NORMAL, image_model);
+   SetImageModel(views::Button::STATE_HOVERED, image_model);

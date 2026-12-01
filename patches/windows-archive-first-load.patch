@@ -1,0 +1,20 @@
+diff --git a/chrome/browser/ui/spaces/browsr_live_archive.cc b/chrome/browser/ui/spaces/browsr_live_archive.cc
+index 2c2a8dc..58c9bac 100644
+--- a/chrome/browser/ui/spaces/browsr_live_archive.cc
++++ b/chrome/browser/ui/spaces/browsr_live_archive.cc
+@@ -132,7 +132,14 @@ void ArchiveExpiredTabs(BrowserWindowInterface* browser, base::Time now) {
+   auto* strip = browser->GetTabStripModel();
+   auto* spaces = spaces::SpaceModel::From(browser);
+   auto* bookmarks = BookmarkModelFactory::GetForBrowserContext(profile);
+-  if (!strip || strip->closing_all() || !spaces || !bookmarks || !bookmarks->loaded()) return;
++  if (!strip || strip->closing_all() || !spaces || !bookmarks) return;
++  if (!bookmarks->loaded()) {
++    bookmarks::ScheduleCallbackOnBookmarkModelLoad(*bookmarks, base::BindOnce(
++        [](base::WeakPtr<BrowserWindowInterface> alive) {
++          if (alive) ArchiveExpiredTabs(alive.get(), base::Time::Now());
++        }, browser->GetWeakPtr()));
++    return;
++  }
+   // A suspended laptop can wake well after the next scheduled check. Compare
+   // persisted wall-clock dates, and recheck each candidate against live state.
+   for (int i = strip->count() - 1; i >= 0; --i) {

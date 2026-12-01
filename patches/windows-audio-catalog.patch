@@ -1,0 +1,34 @@
+diff --git a/chrome/browser/ui/spaces/space_model.cc b/chrome/browser/ui/spaces/space_model.cc
+--- a/chrome/browser/ui/spaces/space_model.cc
++++ b/chrome/browser/ui/spaces/space_model.cc
+@@ -1198,6 +1198,8 @@
+     auto entry = prior ? prior->Clone() : base::DictValue();
+     const auto item = SharedPinIdentity::ArcItem(contents);
+     if (!item.empty()) entry.Set("folder_item", item);
++    if (auto audio = ExplicitTabAudio::Read(contents))
++      entry.Set("muted", *audio);
+     entry.Set("favorite", favorite);
+     entry.Set("space", SpaceForTab(tab).ToString());
+     entry.Set("home", home.spec());
+@@ -1307,6 +1309,8 @@
+     std::map<std::string, std::string> extra = {
+         {kSessionPinIdKey, id}, {kSessionPinHomeKey, *address},
+         {kSessionTabSpaceKey, *space}, {kSessionTabSpacePinKey, favorite ? "0" : "1"}};
++    if (auto audio = entry->FindBool("muted"))
++      extra.emplace(kSessionTabMutedKey, *audio ? "1" : "0");
+     if (const auto* item = entry->FindString("folder_item"))
+       extra.emplace(kSessionArcItemKey, *item);
+     auto* contents = chrome::AddRestoredTab(
+diff --git a/chrome/browser/ui/spaces/browsr_import.cc b/chrome/browser/ui/spaces/browsr_import.cc
+--- a/chrome/browser/ui/spaces/browsr_import.cc
++++ b/chrome/browser/ui/spaces/browsr_import.cc
+@@ -429,6 +429,9 @@
+         model->IsSpacePinned(tab) != (kind == "pin") ||
+         (kind != "favorite" && model->SpaceForTab(tab).ToString() != *expected.FindString("space")))
+       return "Ordered tab identities, pin kinds or Space membership differ.";
++    if (auto audio = expected.FindBool("muted");
++        audio && spaces::ExplicitTabAudio::Read(tab->GetContents()) != audio)
++      return "A restored tab's audio choice differs.";
+     if (kind == "pin" && model->PinHome(tab) != GURL(*expected.FindString("home")))
+       return "A pin's home address differs.";
+   }

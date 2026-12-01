@@ -1,0 +1,57 @@
+diff --git a/chrome/browser/ui/views/switcher/recent_tabs_switcher_view.cc b/chrome/browser/ui/views/switcher/recent_tabs_switcher_view.cc
+--- a/chrome/browser/ui/views/switcher/recent_tabs_switcher_view.cc
++++ b/chrome/browser/ui/views/switcher/recent_tabs_switcher_view.cc
+@@ -42,6 +42,7 @@
+ #include "ui/views/layout/box_layout.h"
+ #include "ui/views/view_utils.h"
+ #include "ui/views/widget/widget.h"
++#include "ui/views/widget/widget_observer.h"
+ 
+ namespace stedding {
+ namespace {
+@@ -78,9 +79,12 @@
+ 
+ }  // namespace
+ 
+-class RecentTabsSwitcherView::Watcher : public ui::EventObserver {
++class RecentTabsSwitcherView::Watcher : public ui::EventObserver,
++                                        public views::WidgetObserver {
+  public:
+-  explicit Watcher(RecentTabsSwitcherView* strip) : strip_(strip) {}
++  Watcher(RecentTabsSwitcherView* strip, views::Widget* widget) : strip_(strip) {
++    widget_observation_.Observe(widget);
++  }
+   ~Watcher() override = default;
+ 
+   // ui::EventObserver:
+@@ -88,7 +92,21 @@
+     strip_->OnWatchedEvent(event);
+   }
+ 
++  void OnWidgetActivationChanged(views::Widget*, bool active) override {
++    // Windows handles Ctrl+Escape before the browser sees Escape. It opens
++    // Start and deactivates this window with Ctrl still held. Drop the
++    // uncommitted selection just as on a directly delivered Escape.
++    if (!active) {
++      strip_->Cancel();
++    }
++  }
++
++  void OnWidgetDestroyed(views::Widget*) override {
++    widget_observation_.Reset();
++  }
++
+  private:
++  base::ScopedObservation<views::Widget, views::WidgetObserver> widget_observation_{this};
+   const raw_ptr<RecentTabsSwitcherView> strip_;
+ };
+ 
+@@ -287,7 +305,7 @@
+   views::View::AddedToWidget();
+   if (views::Widget* const widget = GetWidget();
+       widget && widget->GetNativeWindow()) {
+-    watcher_ = std::make_unique<Watcher>(this);
++    watcher_ = std::make_unique<Watcher>(this, widget);
+     monitor_ = views::EventMonitor::CreateWindowMonitor(
+         watcher_.get(), widget->GetNativeWindow(),
+         {ui::EventType::kKeyPressed, ui::EventType::kKeyReleased,

@@ -28,13 +28,18 @@ def wait_for(test, seconds=35):
 
 
 @contextmanager
-def launched(exe, root, importing=False):
+def launched(exe, root, importing=False, headless=False, extra_args=()):
     args = [str(exe), "--user-data-dir=" + str(root), "--remote-debugging-port=0",
-            "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
+            "--no-first-run", "--no-default-browser-check", "--disable-background-mode", "--disable-background-networking",
             "--disable-component-update", "--no-proxy-server",
             "--host-resolver-rules=MAP * ~NOTFOUND,EXCLUDE 127.0.0.1"]
+    args.extend(extra_args)
+    if headless:
+        args.append("--headless")
     if importing:
         args.extend(["--browsr-import-workspace", "--browsr-import-launcher", "about:blank"])
+    else:
+        args.append("--restore-last-session")
     si = subprocess.STARTUPINFO()
     si.dwFlags = subprocess.STARTF_USESHOWWINDOW
     si.wShowWindow = 7
@@ -53,7 +58,8 @@ def launched(exe, root, importing=False):
                 "ws.onopen=()=>{sent=true;ws.send(JSON.stringify({id:1,method:'Browser.close'}));}; "
                 "ws.onerror=()=>{if(!sent)process.exitCode=1;};",
                 "ws://127.0.0.1:" + port + endpoint], timeout=12, check=True)
-            process.wait(timeout=20)
+            if process.wait(timeout=65) != 0:
+                raise RuntimeError("The synthetic browser session did not exit cleanly")
         finally:
             if process.poll() is None:
                 process.kill()
@@ -61,10 +67,11 @@ def launched(exe, root, importing=False):
 
 
 def aged_session(data, addresses, ages):
-    """Append only last-active and end-of-visit commands to a fresh synthetic session."""
+    """Age last-active and end-of-visit fields exclusively in a fresh synthetic session."""
     if data[:8] != b"SNSS" + struct.pack("<I", 3):
         raise ValueError("Expected Chromium plain version-3 session from disposable fixture")
     ids = {}
+    commands = []
     offset = 8
     while offset < len(data):
         length, kind = struct.unpack_from("<HB", data, offset)
@@ -72,6 +79,7 @@ def aged_session(data, addresses, ages):
         if not length or stop > len(data):
             raise ValueError("Invalid fixture session length")
         payload = data[offset + 3:stop]
+        commands.append((kind, payload))
         if kind == 6 and len(payload) >= 8:  # CreateUpdateTabNavigationCommand
             for route, address in addresses.items():
                 if address.encode() in payload:
@@ -83,21 +91,42 @@ def aged_session(data, addresses, ages):
         return struct.pack("<HB", 1 + len(payload), kind) + payload
     def string(value):
         return struct.pack("<i", len(value)) + value + bytes(-len(value) % 4)
-    result = bytearray(data)
-    for route, tab_id in ids.items():
-        ms = int((time.time() - ages[route] * 3600) * 1000)
-        result.extend(command(21, struct.pack("<i4xq", tab_id, (ms + 11644473600000) * 1000)))
-        fields = struct.pack("<i", tab_id) + string(b"browsr.archive.last_seen_ms") + string(str(ms).encode())
-        result.extend(command(33, struct.pack("<I", len(fields)) + fields))
+    # Age the original snapshot records themselves. Replaying an appended
+    # update is insufficient for a session recovered at its initial marker.
+    timings = {tab_id: int((time.time() - ages[route] * 3600) * 1000)
+               for route, tab_id in ids.items()}
+    def last_active(tab_id):
+        return struct.pack("<i4xq", tab_id, (timings[tab_id] + 11644473600000) * 1000)
+    def seen(tab_id):
+        fields = struct.pack("<i", tab_id) + string(b"browsr.archive.last_seen_ms") + string(str(timings[tab_id]).encode())
+        return struct.pack("<I", len(fields)) + fields
+    result = bytearray(data[:8])
+    for kind, payload in commands:
+        if kind == 21 and len(payload) == 16:
+            tab_id = struct.unpack_from("<i", payload)[0]
+            if tab_id in timings:
+                payload = last_active(tab_id)
+        if kind == 33 and b"browsr.archive.last_seen_ms" in payload:
+            tab_id = struct.unpack_from("<i", payload, 4)[0]
+            if tab_id in timings:
+                payload = seen(tab_id)
+        if kind == 255:
+            for tab_id in timings:
+                result.extend(command(21, last_active(tab_id)))
+                result.extend(command(33, seen(tab_id)))
+        result.extend(command(kind, payload))
     return bytes(result)
 
 
-def run(exe, scratch, fixture_only):
+def run(exe, scratch, fixture_only, headless=False):
     class Page(BaseHTTPRequestHandler):
         def do_GET(self):
             self.send_response(200)
             self.end_headers()
-            self.wfile.write(b"<title>Timed archive fixture</title>")
+            try:
+                self.wfile.write(b"<title>Timed archive fixture</title>")
+            except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+                pass  # A discarded background page may cancel its initial request.
         def log_message(self, *args):
             pass
     with tempfile.TemporaryDirectory(prefix="browsr-timed-test-", dir=scratch) as tmp:
@@ -117,9 +146,12 @@ def run(exe, scratch, fixture_only):
                 (root / "Browsr import.json").write_text(json.dumps({"version": 1, "active": space,
                     "selected": "selected", "spaces": [{"id": space, "name": "Work", "color": -1, "icon": ""}],
                     "tabs": tabs}))
-                with launched(exe, root, importing=True) as pages:
+                with launched(exe, root, importing=True, headless=headless) as pages:
                     wait_for(lambda: set(addresses.values()) <= set(pages()))
-                    time.sleep(3)
+                    def catalog_saved():
+                        prefs = json.loads((profile / "Preferences").read_bytes())
+                        return "arc:pinned" in prefs.get("browsr", {}).get("pins", {}).get("catalog", {}).get("order", [])
+                    wait_for(catalog_saved, 45)
                 changed = 0
                 for session in (profile / "Sessions").glob("Session_*"):
                     altered = aged_session(session.read_bytes(), addresses,
@@ -131,10 +163,22 @@ def run(exe, scratch, fixture_only):
                 if fixture_only:
                     print("PASS all synthetic timestamps encoded against actual saved Chromium navigation IDs")
                     return
-                with launched(exe, root) as pages:
-                    wait_for(lambda: set(pages()) == set(addresses.values()))
-                    expected = set(addresses.values()) - {addresses["expired"]}
-                    wait_for(lambda: set(pages()) == expected, 105)
+                # The current Chromium rollout can prefer its encrypted copy
+                # over the editable fixture snapshot. Retain the unaged copy
+                # separately so restart actually exercises the injected ages.
+                encrypted = profile / "Sessions_Encrypted"
+                if encrypted.exists():
+                    encrypted.rename(root / "original-encrypted-fixture-session")
+                with launched(exe, root, headless=headless) as pages:
+                    expected = sorted(address for key, address in addresses.items() if key != "expired")
+                    observed = []
+                    def expired_only():
+                        observed[:] = sorted(pages())
+                        return observed == expected
+                    try:
+                        wait_for(expired_only, 105)
+                    except AssertionError as error:
+                        raise AssertionError(f"Expected {expected}, observed {observed}") from error
                     def persisted():
                         data = json.loads((profile / "Bookmarks").read_bytes())
                         stack = list(data["roots"].values())
@@ -143,9 +187,9 @@ def run(exe, scratch, fixture_only):
                             node = stack.pop()
                             stack.extend(node.get("children", []))
                             meta = node.get("meta_info", {})
-                            if node.get("url") == addresses["expired"] and "browsr.arc.archive" in meta:
-                                matches.append(json.loads(meta["browsr.arc.archive"])["reason"])
-                        return matches == ["auto"]
+                            if node.get("url") in addresses.values() and "browsr.arc.archive" in meta:
+                                matches.append((node["url"], json.loads(meta["browsr.arc.archive"])["reason"]))
+                        return matches == [(addresses["expired"], "auto")]
                     wait_for(persisted)
                 print("PASS restart archived exactly one expired Today tab, protected recent/pinned/selected tabs, recorded one timed event")
             finally:
@@ -158,5 +202,6 @@ if __name__ == "__main__":
     parser.add_argument("executable", type=Path)
     parser.add_argument("--scratch", type=Path)
     parser.add_argument("--fixture-only", action="store_true")
+    parser.add_argument("--headless", action="store_true", help="Avoid taking desktop focus")
     args = parser.parse_args()
-    run(args.executable.resolve(), args.scratch, args.fixture_only)
+    run(args.executable.resolve(), args.scratch, args.fixture_only, args.headless)

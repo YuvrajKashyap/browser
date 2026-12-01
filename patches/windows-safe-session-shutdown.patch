@@ -1,0 +1,112 @@
+diff --git a/chrome/browser/ui/spaces/space_model.cc b/chrome/browser/ui/spaces/space_model.cc
+index eb03d3e..3c8a624 100644
+--- a/chrome/browser/ui/spaces/space_model.cc
++++ b/chrome/browser/ui/spaces/space_model.cc
+@@ -122,8 +122,9 @@ SpaceModel::SpaceModel(BrowserWindowInterface& browser) : SpaceModel() {
+   // anything can ask which Space a tab is in.
+   {
+     BrowserWindowInterface* const browser_impl = &browser;
+-    session_service_ =
+-        SessionServiceFactory::GetForProfile(browser_impl->GetProfile());
++    auto* profile = browser_impl->GetProfile();
++    if (SessionServiceFactory::GetForProfile(profile))
++      session_profile_ = profile->GetWeakPtr();
+     session_id_ = browser_impl->GetSessionID();
+     if (const BrowserInitState* const init =
+             BrowserInitState::From(browser_impl)) {
+@@ -869,16 +870,17 @@ void SpaceModel::RememberTabActivity(tabs::TabInterface* tab, base::Time now) {
+   if (!pin_window_ || pin_window_->IsDeleteScheduled() || !tab || !tab->GetContents()) return;
+   auto* data = ArchiveActivity::GetOrCreateForWebContents(tab->GetContents());
+   data->last_seen = now;
+-  if (session_service_ && session_id_.is_valid()) {
++  if (auto* service = SessionForWrite(); service && session_id_.is_valid()) {
+     const auto tab_id = sessions::SessionTabHelper::IdForTab(tab->GetContents());
+     if (tab_id.is_valid())
+-      session_service_->AddTabExtraData(session_id_, tab_id, kSessionArchiveLastSeenKey,
++      service->AddTabExtraData(session_id_, tab_id, kSessionArchiveLastSeenKey,
+           base::NumberToString(now.InMillisecondsSinceUnixEpoch()));
+   }
+ }
+ 
+ void SpaceModel::SaveTabToSession(tabs::TabInterface* tab, const SpaceId& id) {
+-  if (!session_service_ || !session_id_.is_valid()) {
++  auto* service = SessionForWrite();
++  if (!service || !session_id_.is_valid()) {
+     return;
+   }
+   content::WebContents* const contents = tab->GetContents();
+@@ -889,11 +891,11 @@ void SpaceModel::SaveTabToSession(tabs::TabInterface* tab, const SpaceId& id) {
+   if (!tab_id.is_valid()) {
+     return;
+   }
+-  session_service_->AddTabExtraData(session_id_, tab_id, kSessionTabSpaceKey,
++  service->AddTabExtraData(session_id_, tab_id, kSessionTabSpaceKey,
+                                     id.ToString());
+   const auto item = SharedPinIdentity::ArcItem(contents);
+   if (!item.empty())
+-    session_service_->AddTabExtraData(session_id_, tab_id, kSessionArcItemKey, item);
++    service->AddTabExtraData(session_id_, tab_id, kSessionArcItemKey, item);
+ }
+ 
+ void SpaceModel::SetSpaceForTab(tabs::TabInterface* tab, const SpaceId& id) {
+@@ -1077,14 +1079,14 @@ void SpaceModel::SetSpacePinned(tabs::TabInterface* tab, bool pinned) {
+   }
+   PublishPinChange(tab);
+   observers_.Notify(&Observer::OnTabSpaceChanged, tab);
+-  if (session_service_ && session_id_.is_valid()) {
++  if (auto* service = SessionForWrite(); service && session_id_.is_valid()) {
+     if (content::WebContents* const contents = tab->GetContents()) {
+       const SessionID tab_id = sessions::SessionTabHelper::IdForTab(contents);
+       if (tab_id.is_valid()) {
+-        session_service_->AddTabExtraData(session_id_, tab_id,
++        service->AddTabExtraData(session_id_, tab_id,
+                                           kSessionTabSpacePinKey,
+                                           pinned ? "1" : "0");
+-        session_service_->AddTabExtraData(session_id_, tab_id,
++        service->AddTabExtraData(session_id_, tab_id,
+                                           kSessionPinHomeKey, PinHome(tab).spec());
+       }
+     }
+@@ -1094,8 +1096,8 @@ void SpaceModel::SetSpacePinned(tabs::TabInterface* tab, bool pinned) {
+ void SpaceModel::SavePinIdentity(tabs::TabInterface* tab, const std::string& id) {
+   SharedPinIdentity::Write(tab->GetContents(), id);
+   const auto tab_id = sessions::SessionTabHelper::IdForTab(tab->GetContents());
+-  if (session_service_ && session_id_.is_valid() && tab_id.is_valid())
+-    session_service_->AddTabExtraData(session_id_, tab_id, kSessionPinIdKey, id);
++  if (auto* service = SessionForWrite(); service && session_id_.is_valid() && tab_id.is_valid())
++    service->AddTabExtraData(session_id_, tab_id, kSessionPinIdKey, id);
+ }
+ 
+ void SpaceModel::OnPinsRestoreFinished(Profile* profile, int) {
+@@ -1384,9 +1386,14 @@ void SpaceModel::RestoreFrom(const std::string& data) {
+   }
+ }
+ 
++SessionService* SpaceModel::SessionForWrite() const {
++  return session_profile_
++      ? SessionServiceFactory::GetForProfileIfExisting(session_profile_.get()) : nullptr;
++}
++
+ void SpaceModel::SaveToSession() {
+-  if (session_service_ && session_id_.is_valid()) {
+-    session_service_->AddWindowExtraData(session_id_, kSessionSpacesKey,
++  if (auto* service = SessionForWrite(); service && session_id_.is_valid()) {
++    service->AddWindowExtraData(session_id_, kSessionSpacesKey,
+                                          Serialize());
+   }
+ }
+diff --git a/chrome/browser/ui/spaces/space_model.h b/chrome/browser/ui/spaces/space_model.h
+index 58ce1f2..6439ba1 100644
+--- a/chrome/browser/ui/spaces/space_model.h
++++ b/chrome/browser/ui/spaces/space_model.h
+@@ -270,7 +270,9 @@ class SpaceModel : public TabStripModelObserver {
+ 
+   raw_ptr<TabStripModel> tab_strip_model_ = nullptr;
+   bool wrote_window_state_ = false;
+-  raw_ptr<SessionService> session_service_ = nullptr;
++  // SessionService can shut down before the window or its observers.
++  SessionService* SessionForWrite() const;
++  base::WeakPtr<Profile> session_profile_;
+   SessionID session_id_ = SessionID::InvalidValue();
+   std::optional<ui::ScopedUnownedUserData<SpaceModel>> scoped_user_data_;
+   base::WeakPtrFactory<SpaceModel> weak_factory_{this};

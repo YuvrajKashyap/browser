@@ -33,7 +33,7 @@ await writeFile(path.join(profile, 'Browsr import.json'), JSON.stringify({
   active: space, selected: 'today', tabs, sidebar: {},
 }));
 const child = spawn(path.resolve(executable), ['--user-data-dir=' + profile,
-  '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check',
+  '--remote-debugging-port=0', '--no-first-run', '--disable-background-mode', '--no-default-browser-check',
   '--browsr-import-workspace', '--browsr-import-launcher', 'about:blank'], {stdio: 'ignore'});
 const exited = once(child, 'exit');
 let socket;
@@ -126,7 +126,7 @@ try {
   console.log('PASS profile-local pin order, duplicate homes, independent navigation, unloaded mirrors, close/reopen, and private isolation');
 } finally {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({id: ++nextId, method: 'Browser.close'}));
-  const timer = setTimeout(() => child.kill(), 12000);
+  const timer = setTimeout(() => child.kill(), 45000);
   try { await exited; } finally { clearTimeout(timer); socket?.close(); server.close(); }
   console.log('Synthetic test profile:', profile);
 }

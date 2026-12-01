@@ -1,0 +1,25 @@
+diff --git a/chrome/browser/ui/spaces/space_model.cc b/chrome/browser/ui/spaces/space_model.cc
+--- a/chrome/browser/ui/spaces/space_model.cc
++++ b/chrome/browser/ui/spaces/space_model.cc
+@@ -1207,10 +1207,19 @@
+   // identity: two deliberately separate pins may have the same address.
+   for (int i = 0; i < strip->count(); ++i) {
+     auto* tab = strip->GetTabAtIndex(i);
+-    if (!tab->IsPinned() && !IsSpacePinned(tab)) continue;
+-    const auto id = SharedPinIdentity::Read(tab->GetContents());
+     const auto& catalog = shared_prefs_->GetDict(tabs::kBrowsrSharedPins);
+     const auto* records = catalog.FindDict("records");
++    auto id = SharedPinIdentity::Read(tab->GetContents());
++    if (id.empty() && records) {
++      // Older session snapshots can contain the original Arc item alone.
++      // Its catalog key identifies the exact pin even when URLs are equal.
++      const auto item = SharedPinIdentity::ArcItem(tab->GetContents());
++      if (!item.empty() && records->FindDict("arc:" + item)) {
++        id = "arc:" + item;
++        SavePinIdentity(tab, id);
++      }
++    }
++    if (!tab->IsPinned() && !IsSpacePinned(tab)) continue;
+     const auto* removed = catalog.FindDict("removed");
+     if (id.empty() || ((!records || !records->contains(id)) &&
+                        (!removed || !removed->contains(id))))

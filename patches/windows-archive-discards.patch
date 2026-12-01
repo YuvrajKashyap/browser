@@ -1,0 +1,15 @@
+diff --git a/chrome/browser/ui/spaces/space_model.cc b/chrome/browser/ui/spaces/space_model.cc
+--- a/chrome/browser/ui/spaces/space_model.cc
++++ b/chrome/browser/ui/spaces/space_model.cc
+@@ -717,6 +717,11 @@
+       const auto* replace = change.GetReplace();
+       if (auto audio = ExplicitTabAudio::Read(replace->old_contents))
+         ExplicitTabAudio::Restore(replace->new_contents, *audio);
++      if (auto* activity = ArchiveActivity::FromWebContents(replace->old_contents);
++          activity && !activity->last_seen.is_null()) {
++        ArchiveActivity::GetOrCreateForWebContents(replace->new_contents)->last_seen =
++            activity->last_seen;
++      }
+       SharedPinIdentity::SetArcItem(replace->new_contents,
+                                     SharedPinIdentity::ArcItem(replace->old_contents));
+       SharedPinIdentity::Write(replace->new_contents,

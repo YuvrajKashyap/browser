@@ -1,0 +1,39 @@
+diff --git a/chrome/browser/ui/browser_ui_prefs.cc b/chrome/browser/ui/browser_ui_prefs.cc
+--- a/chrome/browser/ui/browser_ui_prefs.cc
++++ b/chrome/browser/ui/browser_ui_prefs.cc
+@@ -138,7 +138,7 @@
+   registry->RegisterIntegerPref(prefs::kBookmarkBarRenderedOnNtpCount, 0);
+   registry->RegisterBooleanPref(prefs::kPinContextualTaskButton, true,
+                                 pref_registration_flags);
+-  registry->RegisterBooleanPref(prefs::kPinSplitTabButton, false,
++  registry->RegisterBooleanPref(prefs::kPinSplitTabButton, true,
+                                 pref_registration_flags);
+ 
+   registry->RegisterBooleanPref(prefs::kWebAppCreateOnDesktop, true);
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -469,11 +469,6 @@
+         browser_, base::BindRepeating(callback, browser_, IDC_HOME)));
+   }
+ 
+-  if (!features::IsWebUISplitTabsButtonEnabled()) {
+-    split_tabs_ =
+-        AddChildView(std::make_unique<SplitTabsToolbarButton>(browser_));
+-  }
+-
+   if (contextual_tasks::IsContextualTasksUIEnabled() &&
+       contextual_tasks::kShowEntryPoint.Get() ==
+           contextual_tasks::EntryPointOption::kToolbarEphemeralBranded) {
+@@ -622,6 +617,11 @@
+     // stays reachable from the app menu.
+     avatar_->SetVisible(show_avatar_toolbar_button &&
+                         !base::FeatureList::IsEnabled(stedding::kArcStyleWindow));
++  }
++
++  if (!features::IsWebUISplitTabsButtonEnabled()) {
++    split_tabs_ =
++        AddChildView(std::make_unique<SplitTabsToolbarButton>(browser_));
+   }
+ 
+   // Only manage the overflow button when there are at least some views

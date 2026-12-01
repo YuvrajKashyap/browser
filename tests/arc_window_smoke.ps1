@@ -2,6 +2,7 @@
 # Exercise the native accelerators only in the dedicated smoke-test window.
 param([Parameter(Mandatory)][int]$BrowserProcessId)
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot "focus_fixture_window.ps1")
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 Add-Type -AssemblyName System.Windows.Forms
@@ -39,7 +40,7 @@ $handle = [IntPtr]$testWindow.Current.NativeWindowHandle
 $original = [BrowsrSmokeWindow]::GetForegroundWindow()
 try {
     if ([BrowsrSmokeWindow]::GetForegroundWindow() -ne $handle) {
-        [void][BrowsrSmokeWindow]::SetForegroundWindow($handle)
+        [void][BrowsrFixtureFocus]::Select($handle, $BrowserProcessId)
         Start-Sleep -Milliseconds 300
     }
     foreach ($step in @(

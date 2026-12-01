@@ -1,0 +1,168 @@
+diff --git a/chrome/browser/ui/spaces/BUILD.gn b/chrome/browser/ui/spaces/BUILD.gn
+--- a/chrome/browser/ui/spaces/BUILD.gn
++++ b/chrome/browser/ui/spaces/BUILD.gn
+@@ -27,6 +27,7 @@
+     "//chrome/browser/profiles:profile",
+     "//components/prefs",
+     "//chrome/browser/ui:browser_tabrestore",
++    "//chrome/browser/ui/tabs:utils",
+     "//chrome/browser/ui:stedding_ui_metrics",
+     "//chrome/browser/sessions",
+     "//chrome/common",
+diff --git a/chrome/browser/ui/spaces/tab_space_restore_data.h b/chrome/browser/ui/spaces/tab_space_restore_data.h
+--- a/chrome/browser/ui/spaces/tab_space_restore_data.h
++++ b/chrome/browser/ui/spaces/tab_space_restore_data.h
+@@ -6,6 +6,7 @@
+ #define CHROME_BROWSER_UI_SPACES_TAB_SPACE_RESTORE_DATA_H_
+ 
+ #include <map>
++#include <optional>
+ #include <string>
+ 
+ #include "base/time/time.h"
+@@ -21,6 +22,23 @@
+ inline constexpr char kSessionTabSpaceKey[] = "stedding.space";
+ 
+ inline constexpr char kSessionArcItemKey[] = "browsr.arc.item";
++inline constexpr char kSessionTabMutedKey[] = "browsr.tab.muted";
++
++// A per-tab choice is independent of a site's sound content setting.
++class ExplicitTabAudio : public content::WebContentsUserData<ExplicitTabAudio> {
++ public:
++  static void Restore(content::WebContents* contents, bool muted);
++  static std::optional<bool> Read(content::WebContents* contents);
++  explicit ExplicitTabAudio(content::WebContents* contents);
++  ~ExplicitTabAudio() override;
++  std::optional<bool> saved;
++
++ private:
++  bool muted_ = false;
++  friend class content::WebContentsUserData<ExplicitTabAudio>;
++  WEB_CONTENTS_USER_DATA_KEY_DECL();
++};
++
+ inline constexpr char kSessionArchiveLastSeenKey[] = "browsr.archive.last_seen_ms";
+ 
+ // Chromium preserves the time a tab became visible. Remember the end of that
+diff --git a/chrome/browser/ui/spaces/tab_space_restore_data.cc b/chrome/browser/ui/spaces/tab_space_restore_data.cc
+--- a/chrome/browser/ui/spaces/tab_space_restore_data.cc
++++ b/chrome/browser/ui/spaces/tab_space_restore_data.cc
+@@ -10,9 +10,29 @@
+ #include "base/strings/string_number_conversions.h"
+ 
+ #include "chrome/browser/ui/spaces/space_model.h"
++#include "chrome/browser/ui/tabs/tab_muted_utils.h"
+ #include "content/public/browser/web_contents.h"
+ 
+ namespace spaces {
++
++ExplicitTabAudio::ExplicitTabAudio(content::WebContents* contents)
++    : content::WebContentsUserData<ExplicitTabAudio>(*contents) {}
++ExplicitTabAudio::~ExplicitTabAudio() = default;
++WEB_CONTENTS_USER_DATA_KEY_IMPL(ExplicitTabAudio);
++
++void ExplicitTabAudio::Restore(content::WebContents* contents, bool muted) {
++  GetOrCreateForWebContents(contents)->muted_ = muted;
++  SetTabAudioMuted(contents, muted, TabMutedReason::kAudioIndicator, {});
++}
++
++std::optional<bool> ExplicitTabAudio::Read(content::WebContents* contents) {
++  if (!contents) return std::nullopt;
++  const auto* reason = LastMuteMetadata::FromWebContents(contents);
++  if (reason && reason->reason == TabMutedReason::kAudioIndicator)
++    GetOrCreateForWebContents(contents)->muted_ = contents->IsAudioMuted();
++  if (auto* choice = FromWebContents(contents)) return choice->muted_;
++  return std::nullopt;
++}
+ 
+ ArchiveActivity::ArchiveActivity(content::WebContents* contents)
+     : content::WebContentsUserData<ArchiveActivity>(*contents) {}
+@@ -60,6 +80,9 @@
+ void RestoreSpaceFromExtraData(
+     content::WebContents* web_contents,
+     const std::map<std::string, std::string>& extra_data) {
++  const auto audio = extra_data.find(kSessionTabMutedKey);
++  if (audio != extra_data.end() && (audio->second == "0" || audio->second == "1"))
++    ExplicitTabAudio::Restore(web_contents, audio->second == "1");
+   const auto item = extra_data.find(kSessionArcItemKey);
+   if (item != extra_data.end() && item->second.size() <= 4096)
+     SharedPinIdentity::SetArcItem(web_contents, item->second);
+diff --git a/chrome/browser/ui/spaces/browsr_import.cc b/chrome/browser/ui/spaces/browsr_import.cc
+--- a/chrome/browser/ui/spaces/browsr_import.cc
++++ b/chrome/browser/ui/spaces/browsr_import.cc
+@@ -242,6 +242,8 @@
+     tab->window_id = window->window_id;
+     tab->tab_visual_index = static_cast<int>(window->tabs.size());
+     tab->pinned = *kind == "favorite";
++    if (auto muted = entry->FindBool("muted"))
++      tab->extra_data[spaces::kSessionTabMutedKey] = *muted ? "1" : "0";
+     tab->extra_data[spaces::kSessionTabSpaceKey] = *space;
+     if (*kind == "pin") {
+       const auto* home = entry->FindString("home");
+diff --git a/chrome/browser/ui/spaces/space_model.cc b/chrome/browser/ui/spaces/space_model.cc
+--- a/chrome/browser/ui/spaces/space_model.cc
++++ b/chrome/browser/ui/spaces/space_model.cc
+@@ -236,6 +236,9 @@
+     }
+     commands->push_back(sessions::CreateAddTabExtraDataCommand(
+         tab_id, kSessionTabSpaceKey, model->SpaceForTab(tab).ToString()));
++    if (auto audio = ExplicitTabAudio::Read(tab->GetContents()))
++      commands->push_back(sessions::CreateAddTabExtraDataCommand(
++          tab_id, kSessionTabMutedKey, *audio ? "1" : "0"));
+     const auto item = SharedPinIdentity::ArcItem(tab->GetContents());
+     if (!item.empty())
+       commands->push_back(sessions::CreateAddTabExtraDataCommand(
+@@ -712,6 +715,8 @@
+   if (pin_window_) {
+     if (change.type() == TabStripModelChange::Type::kReplaced) {
+       const auto* replace = change.GetReplace();
++      if (auto audio = ExplicitTabAudio::Read(replace->old_contents))
++        ExplicitTabAudio::Restore(replace->new_contents, *audio);
+       SharedPinIdentity::SetArcItem(replace->new_contents,
+                                     SharedPinIdentity::ArcItem(replace->old_contents));
+       SharedPinIdentity::Write(replace->new_contents,
+@@ -897,6 +902,10 @@
+   const auto item = SharedPinIdentity::ArcItem(contents);
+   if (!item.empty())
+     service->AddTabExtraData(session_id_, tab_id, kSessionArcItemKey, item);
++  if (auto audio = ExplicitTabAudio::Read(contents)) {
++    service->AddTabExtraData(session_id_, tab_id, kSessionTabMutedKey, *audio ? "1" : "0");
++    ExplicitTabAudio::FromWebContents(contents)->saved = audio;
++  }
+   // Restored tabs are inserted before the next full session rebuild. The
+   // current session must already contain everything needed for another exit.
+   const auto pin = SharedPinIdentity::Read(contents);
+@@ -1133,6 +1142,12 @@
+ }
+ 
+ void SpaceModel::OnTabChangedAt(tabs::TabInterface* tab, TabChangeType) {
++  if (pin_window_) {
++    auto* contents = tab->GetContents();
++    if (auto audio = ExplicitTabAudio::Read(contents);
++        audio && ExplicitTabAudio::FromWebContents(contents)->saved != audio)
++      SaveTabToSession(tab, SpaceForTab(tab));
++  }
+   // A new pin can initially have no committed address.
+   if (pin_window_ && (tab->IsPinned() || IsSpacePinned(tab)) &&
+       SharedPinIdentity::Read(tab->GetContents()).empty())
+diff --git a/chrome/browser/ui/spaces/space_model_window_unittest.cc b/chrome/browser/ui/spaces/space_model_window_unittest.cc
+--- a/chrome/browser/ui/spaces/space_model_window_unittest.cc
++++ b/chrome/browser/ui/spaces/space_model_window_unittest.cc
+@@ -73,6 +73,17 @@
+   }
+ };
+ 
++TEST_F(SpaceWindowTest, RestoredAudioChoiceAppliesOnlyToItsTab) {
++  auto* muted = OpenTab()->GetContents();
++  auto* allowed = OpenTab()->GetContents();
++  RestoreSpaceFromExtraData(muted, {{kSessionTabMutedKey, "1"}});
++  RestoreSpaceFromExtraData(allowed, {{kSessionTabMutedKey, "0"}});
++  EXPECT_TRUE(muted->IsAudioMuted());
++  EXPECT_FALSE(allowed->IsAudioMuted());
++  EXPECT_EQ(true, ExplicitTabAudio::Read(muted));
++  EXPECT_EQ(false, ExplicitTabAudio::Read(allowed));
++}
++
+ // B1
+ TEST_F(SpaceWindowTest, NewTabJoinsTheActiveSpace) {
+   const SpaceId home = model().active_id();

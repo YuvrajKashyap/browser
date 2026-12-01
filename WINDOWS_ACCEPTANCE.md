@@ -1,0 +1,62 @@
+# Windows acceptance checklist
+
+An item is checked only within the scope stated on its line. Recheck affected items on the installed candidate. Record its version or receipt, Windows scale and profile type with each screenshot or interaction result. Keep personal browsing evidence local.
+
+For every frame change capture the entire maximized window with the sidebar anchored, temporarily revealed and closed. Inspect the four page corners and all four outer edges, the complete toolbar from the menu to the window controls, the sidebar and the bottom shelf. Detail crops supplement these captures.
+
+Use the same Windows display scale and window bounds for each reference pair. Record the page's left, top, right and bottom insets and inspect each corner separately. Compare the relative positions of the menu glyph, sidebar toggle, navigation buttons, address controls, extensions, split control and minimize/maximize/close buttons. Repeat the full-window check after reanchoring the sidebar. Keep restored-window and fullscreen comparisons separate from maximized results.
+
+## Window frame at 150% display scale
+
+- [x] Measure Arc with its sidebar open and a Favorite selected, open with an audible Today tab selected, and closed. Use the page boundary as the reference for measuring the browser.
+- [x] Compare the running browser with the open Arc reference. The first measured frame placed content at (344,65). The revised frame placed it at (333,44) against (333,45) in the second reference.
+- [x] Measure the four Favorites row tops at 47, 127, 206 and 286 physical pixels on the revised open frame. Verify the normal green tile and Space background colors.
+- [ ] Compare all four viewport corners, the left and right gutters, the bottom mat and any separator stroke in both sidebar states.
+- [ ] Check the temporary Arc menu glyph against the supplied screenshot. Keep it independently replaceable with the owner's future Browsr artwork.
+- [ ] Measure menu, sidebar toggle, Back, Forward and Reload separately. Check normal, disabled, hovered, pressed and keyboard-focused appearance. Click both top-left controls with the sidebar closed.
+- [ ] Verify address position and typography, copy-link feedback, site settings and permissions. Check editing, warnings, non-web pages and fullscreen. Check extension, split and caption controls on the right.
+- [ ] Check drag and resize hit targets, restore/maximize, snap, mixed DPI, secondary monitor, high contrast and reduced motion.
+
+## Sidebar and navigation
+
+- [x] Compare all twelve real imported Favorite icons and their order in a local browser window. Confirm the selected eighth Favorite uses its source icon.
+- [ ] Compare the favicon mask on a fully opaque square icon separately from the card radius. Compare transparent edges, tile width, column gaps and selected fill. Check live unread badges with available account state.
+- [ ] Compare Space name/icon, pin rows, divider, New Tab plus and label, Today rows, clipping, text ellipsis, selected background, close affordance and audible/muted indicator.
+- [ ] Verify Library, all Space glyphs and Add align on the bottom baseline. Exercise tooltips, overflow, narrow widths and drag resizing through the three/four-column breakpoint.
+- [x] Check that hiding the sidebar expands the viewport, hovering reveals a temporary overlay without reflow, leaving retracts it, and reanchoring restores the prior width. Four trials on the frame candidate.
+- [ ] Match the closed outline to the closed reference. Confirm that only the edge remains beside the page and the top controls remain available. Compare reveal and dismissal timings on the same machine.
+- [x] Exercise direct numbered Space switching, both directions of keyboard wraparound, and independent selected tabs in two windows.
+- [ ] Verify Ctrl+Tab scope, five-card order, reverse traversal, cancellation and activation on modifier release against the recorded sequence.
+- [ ] Exercise Ctrl+T and Ctrl+L, command search, existing-tab suggestions, paste, Escape and focus return from the web page, sidebar and fullscreen.
+- [ ] Verify pin/unpin placement, rename, reset home after navigation, double-click a Favorite, duplicate, drag between sections/windows, close/reopen and undo without merging same-URL entries.
+- [ ] Verify Space creation, renaming, theme, reorder, removal, per-window selection and profiles sharing or isolating cookies as intended.
+- [x] Exercise Peek opening from a pin, Escape dismissal, retention of the original pin and promotion without a second network request.
+- [ ] Verify split creation, promotion from Peek, drag resizing, pane focus, closing a pane and retained navigation after restarting.
+- [x] Verify folder creation, nesting, rename, moving pins and Today tabs, empty folders, accessible expand/collapse and restart. Passed through Windows accessibility controls on the installed controls candidate.
+
+## Migration and recovery
+
+- [x] Compare local source inventory with staged Spaces, stable IDs, order, icons, Favorites, pins, Today tabs, hierarchy, archive and selected tab. Report held entries individually.
+- [x] Exercise two-window import with distinct selections, shared pinned identities and explicit versus inferred Today membership. Preserve intentional duplicates.
+- [x] Open and restart a disposable installed browser with one original pin and one Today tab. Verify both pages appear exactly once and both launches exit normally.
+- [ ] Verify selected tab, mute state, home address, current address when recoverable, and folders for every applicable input variant, including historical records missing newer fields.
+- [ ] Verify native split pairs, orientation, proportions, pane order and focus. Account for every retained member of unsupported layouts.
+- [x] Exercise the native Library with archived pages, nested and empty folders, ordered children and no requests to archived URLs during import.
+- [x] Manually close a Today tab with Ctrl+W, open the native Library, restore it, switch away and back, and check the selected page and original Space.
+- [ ] Exercise timed archiving at each interval and across sleep/restart. Check selected, pinned and playing pages, clean shutdown and exact archive counts.
+- [x] Verify private transfer of supported Chromium history and download records; inventory on-disk extensions. Preserve source backup checksums and report exceptions.
+- [ ] Open the owner's staged workspace on the installed candidate and validate the native result and real rendering. Keep this separate from disposable fixture results.
+- [ ] Round-trip a used Browsr profile including its pin catalog, native sessions, folder state, archive settings and bookmarks. Recheck on the installed final build.
+
+## Extras, distribution and everyday use
+
+- [ ] Verify the Ardia-inspired home background on both new-tab paths, user wallpaper settings, reduced motion and contrast. Verify the difference between an empty Space and explicitly opening home.
+- [ ] Check media controls, picture-in-picture, downloads, extensions and their popups, passwords/autofill, printing/PDF, find, zoom, DevTools, notifications and private browsing through the new frame.
+- [ ] Track privacy and VPN components individually with their upstream license, service dependency and actual tested integration. No VPN is bundled at this checkpoint.
+- [ ] Distinguish applicable Windows behaviors from cloud-backed or other-platform features when reviewing sync, shared items, Live Folders, Max, Easels, Notes, Boosts, Little Arc and link routing.
+- [x] Build against direct Chromium and run a standalone installation from the laptop. Verify the main executable and browser library load from the installation directory. Source and personal data use separate destinations.
+- [ ] Complete final checks on the same installed package, record failures and retests, and verify the daily shortcut uses the intended profile. Check update, external URL handling and crash recovery separately.
+
+## Evidence
+
+The private Arc behavior recordings and frame references are indexed in the local project notes. The synthetic acceptance runner is in [tools/verify_windows.ps1](tools/verify_windows.ps1). The direct Chromium revision and ordered changes are in [CHROMIUM_REVISION](CHROMIUM_REVISION) and [patches/series](patches/series).

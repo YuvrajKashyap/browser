@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Usage: node tests/arc_library_smoke.mjs BROWSER_EXE EXISTING_SCRATCH_DIR
 import assert from 'node:assert/strict';
-import {execFileSync, spawn} from 'node:child_process';
+import {execFile, execFileSync, spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {mkdir, mkdtemp, readFile, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import path from 'node:path';
+import {promisify} from 'node:util';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const [, , exe, scratch] = process.argv;
 const checkClose = process.argv.includes('--live-archive');
+const headless = process.argv.includes('--headless');
+assert.ok(!headless || !checkClose, 'Live keyboard checks require a visible synthetic window');
 assert.ok(exe && scratch, 'Supply the Browsr executable and a scratch directory');
 const root = await mkdtemp(path.join(path.resolve(scratch), 'browsr-library-'));
 const profile = path.join(root, 'profile');
@@ -42,7 +45,15 @@ const archiveUrl = 'http://127.0.0.1:' + server.address().port + '/archived';
 const liveUrl = new URL('/today', archiveUrl).href;
 if (checkClose) {
   section.spaces[3].containerIDs = ['unpinned', 'ordinary'];
-  section.items.push('ordinary', {childrenIds: ['item']}, 'item', {data: {tab: {savedURL: liveUrl}}});
+  section.items.push('ordinary', {childrenIds: ['item']}, 'item', {title:'Archive today', data: {tab: {savedURL: liveUrl}}});
+}
+if (checkClose) {
+  // Arc's inactive Spaces are lazily restored. Start in the Space whose live
+  // Today tab the close-and-restore sequence will exercise.
+  await writeFile(path.join(source, 'StorableWindows.json'), JSON.stringify({windows: [
+    {id:'fixture-window',focusedSpaceID:'b',contents:{splitViewState:{
+      windowContentIDs:['focused'],focusedContentID:'focused'},
+      windowContentSidebarItemMap:{keysToValues:['focused','item']}}}]}));
 }
 await writeFile(path.join(source, 'StorableSidebar.json'), JSON.stringify({sidebar: {containers: [section]}}));
 const archiveItem = (title, space) => ({
@@ -75,7 +86,7 @@ function verify(library) {
                    {archivedAt: 321.125, reason: 'manual', space: 'b'});
 }
 
-const child = spawn(path.resolve(exe), ['--user-data-dir=' + profile, '--remote-debugging-port=0',
+const child = spawn(path.resolve(exe), [...(headless ? ['--headless=new'] : []), '--user-data-dir=' + profile, '--remote-debugging-port=0',
   '--no-first-run', '--no-default-browser-check', '--browsr-import-workspace', '--browsr-import-launcher', 'about:blank'], {stdio: 'ignore'});
 const closed = once(child, 'exit');
 let socket;
@@ -100,14 +111,16 @@ try {
     if (library && socket) break;
     await delay(200);
   }
+  assert.equal(child.exitCode, null,
+    'Browser exited before saving the native Library. Inspect the synthetic profile Crashpad reports.');
   assert.ok(library, 'New profile did not save the native Arc Library in time');
   verify(library);
   if (checkClose) {
     const [port] = (await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')).split(/\r?\n/);
     const targets = async () => (await fetch('http://127.0.0.1:' + port + '/json/list')).json();
-    const keys = (title, action) => execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass',
+    const keys = (title, action) => promisify(execFile)('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass',
       '-File', path.resolve('tests/arc_live_archive_smoke.ps1'), '-BrowserProcessId', String(child.pid),
-      '-ExpectedTitle', title, '-Action', action], {stdio:'inherit', timeout:15000});
+      '-ExpectedTitle', title, '-Action', action], {windowsHide:true, timeout:15000});
     async function until(action) {
       const end = Date.now() + 20000;
       let failure;
@@ -134,7 +147,9 @@ try {
       assert.ok(target); return target;
     });
     await send(socket, 'Target.activateTarget', {targetId:live.id});
-    keys('Archive today', 'Close');
+    await keys('Archive today', 'Close');
+    await until(async () => assert.ok(!(await targets()).some(t => t.id === live.id),
+      'Ctrl+W did not close the foreground synthetic Today target'));
     const liveEntry = await until(async () => {
       const tree = JSON.parse(await readFile(path.join(profile, 'Default', 'Bookmarks'), 'utf8'));
       const root = tree.roots.other.children.find(n => n.meta_info?.['browsr.arc.library'] === '1');
@@ -147,8 +162,8 @@ try {
     const remaining = (await targets()).find(t => t.url === sameTab.data.tab.savedURL);
     assert.ok(remaining);
     await send(socket, 'Target.activateTarget', {targetId:remaining.id});
-    keys('*', 'Home');
-    keys('*', 'Library');
+    await keys('*', 'Home');
+    await keys('*', 'Library');
     const manager = await until(async () => {
       const target = (await targets()).find(t => t.url === 'chrome://bookmarks/?id=' + library.id &&
                                                  t.title && !t.title.startsWith('chrome://'));
@@ -162,9 +177,15 @@ try {
                    ', {active: true, split: false})', awaitPromise:true});
       assert.ok(!evaluation.exceptionDetails);
     } finally { page.close(); }
-    keys('Archive today', 'Home');
-    keys(manager.title, 'Projects');
-    keys('Archive today', 'Observe');
+    // Wait for the restored document before verifying its native window title.
+    await until(async () => assert.ok((await targets()).some(t =>
+      t.id !== live.id && t.url === liveUrl && t.title === 'Archive today'),
+      'The archive item did not reopen and finish loading'));
+    await keys('Archive today', 'Home');
+    // A Space can select a shared Favorite or pinned tab when reentered.
+    // Assert that the restored Today tab is absent from Home independently.
+    await keys('!Archive today', 'Projects');
+    await keys('Archive today', 'Observe');
     console.log('PASS ordinary close persisted; Library shortcut opened the collection; restore selected the original Space');
   }
 } finally {

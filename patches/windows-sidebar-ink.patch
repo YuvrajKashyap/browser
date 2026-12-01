@@ -1,0 +1,51 @@
+diff --git a/chrome/browser/ui/stedding_ui_metrics.cc b/chrome/browser/ui/stedding_ui_metrics.cc
+--- a/chrome/browser/ui/stedding_ui_metrics.cc
++++ b/chrome/browser/ui/stedding_ui_metrics.cc
+@@ -40,7 +40,7 @@
+                    "open_command_bar", false);
+ 
+ BASE_FEATURE_PARAM(int, kTabFaviconSize, &kArcStyleWindow, "tab_favicon_size",
+-                   18);
++                   16);
+ 
+ BASE_FEATURE_PARAM(int, kToolbarButtonIconSize, &kArcStyleWindow,
+                    "toolbar_button_icon_size", 16);
+diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
+--- a/chrome/browser/ui/views/tabs/common/tab_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
+@@ -1367,6 +1367,14 @@
+         ThemeProperties::SHOULD_FILL_BACKGROUND_TAB_COLOR);
+   }
+   TabStyle::TabColors colors = tab_styling()->CalculateTargetColors();
++  if (orientation_ == TabStripOrientation::kVertical && !collapsed_ &&
++      base::FeatureList::IsEnabled(stedding::kArcStyleWindow) &&
++      GetNativeTheme()->forced_colors() == ui::ColorProviderKey::ForcedColors::kNone) {
++    const SkColor surface = GetColorProvider()->GetColor(kColorTabBackgroundInactiveFrameActive);
++    const SkColor ink = color_utils::GetColorWithMaxContrast(surface);
++    const SkColor row = active_ ? color_utils::AlphaBlend(ink, surface, 0.2f) : surface;
++    colors.foreground_color = color_utils::AlphaBlend(ink, row, 0.84f);
++  }
+   title_->SetEnabledColor(colors.foreground_color);
+   close_button_->SetColors(colors);
+   alert_indicator_->OnParentTabButtonColorChanged();
+diff --git a/chrome/browser/ui/views/spaces/space_switcher_view.cc b/chrome/browser/ui/views/spaces/space_switcher_view.cc
+--- a/chrome/browser/ui/views/spaces/space_switcher_view.cc
++++ b/chrome/browser/ui/views/spaces/space_switcher_view.cc
+@@ -334,6 +334,17 @@
+ 
+ void SpaceSwitcherView::Layout(PassKey) {
+   LayoutSuperclass<views::View>(this);
++  // ScrollView can reserve room for the hidden horizontal bar. Align the
++  // actual Space buttons with the Library and Add hit targets at every DPI.
++  if (!chips_.empty() && icon_row_->children().size() == 3) {
++    auto* scroll = icon_row_->children()[1].get();
++    auto* chip = chips_.front().first;
++    gfx::Point center = chip->GetLocalBounds().CenterPoint();
++    views::View::ConvertPointToTarget(chip, icon_row_, &center);
++    gfx::Rect bounds = scroll->bounds();
++    bounds.Offset(0, icon_row_->children().front()->bounds().CenterPoint().y() - center.y());
++    scroll->SetBoundsRect(bounds);
++  }
+   if (reveal_active_chip_) {
+     reveal_active_chip_ = false;
+     for (const auto& [view, id] : chips_) {

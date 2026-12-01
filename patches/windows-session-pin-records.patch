@@ -1,0 +1,26 @@
+diff --git a/chrome/browser/ui/spaces/space_model.cc b/chrome/browser/ui/spaces/space_model.cc
+index 1190822..92dd36e 100644
+--- a/chrome/browser/ui/spaces/space_model.cc
++++ b/chrome/browser/ui/spaces/space_model.cc
+@@ -897,6 +897,21 @@ void SpaceModel::SaveTabToSession(tabs::TabInterface* tab, const SpaceId& id) {
+   const auto item = SharedPinIdentity::ArcItem(contents);
+   if (!item.empty())
+     service->AddTabExtraData(session_id_, tab_id, kSessionArcItemKey, item);
++  // Restored tabs are inserted before the next full session rebuild. The
++  // current session must already contain everything needed for another exit.
++  const auto pin = SharedPinIdentity::Read(contents);
++  if (!pin.empty())
++    service->AddTabExtraData(session_id_, tab_id, kSessionPinIdKey, pin);
++  if (IsSpacePinned(tab)) {
++    service->AddTabExtraData(session_id_, tab_id, kSessionTabSpacePinKey, "1");
++    const GURL home = PinHome(tab);
++    if (home.is_valid())
++      service->AddTabExtraData(session_id_, tab_id, kSessionPinHomeKey, home.spec());
++  }
++  if (const auto* activity = ArchiveActivity::FromWebContents(contents);
++      activity && !activity->last_seen.is_null())
++    service->AddTabExtraData(session_id_, tab_id, kSessionArchiveLastSeenKey,
++        base::NumberToString(activity->last_seen.InMillisecondsSinceUnixEpoch()));
+ }
+ 
+ void SpaceModel::SetSpaceForTab(tabs::TabInterface* tab, const SpaceId& id) {

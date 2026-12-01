@@ -1,0 +1,62 @@
+"""Exercise the Windows tab switcher and pinned-home action against loopback pages."""
+import argparse
+from contextlib import ExitStack
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import threading
+
+
+class Page(BaseHTTPRequestHandler):
+    def do_GET(self):
+        name = self.path.strip("/")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=UTF-8")
+        self.end_headers()
+        html = "<title>" + name + "</title>"
+        if name == "AnchorHome":
+            html += '<a href="/AnchorAway">Navigate inside this pin</a>'
+        self.wfile.write(html.encode())
+
+    def log_message(self, *args):
+        pass
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("executable", type=Path)
+    parser.add_argument("scratch", type=Path)
+    args = parser.parse_args()
+    with ThreadingHTTPServer(("127.0.0.1", 0), Page) as server, ExitStack() as cleanup:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        cleanup.callback(server.shutdown)
+        root = Path(tempfile.mkdtemp(prefix="browsr-tab-switcher-", dir=args.scratch))
+        (root / "Default").mkdir()
+        base = f"http://127.0.0.1:{server.server_port}/"
+        space = "01234567012345670123456701234567"
+        names = ["AnchorHome"] + [f"Recent{i}" for i in range(1, 9)]
+        tabs = [dict(source=name, kind="pin" if i == 0 else "today", space=space, title=name,
+                     url=base+name, home=base+name if i == 0 else "") for i, name in enumerate(names)]
+        transfer = dict(version=1, spaces=[dict(id=space, name="QA", icon="", color=-1)],
+                        active=space, selected=names[0], tabs=tabs, sidebar={})
+        (root / "Browsr import.json").write_text(json.dumps(transfer), encoding="utf-8")
+        proc = subprocess.Popen([str(args.executable), "--user-data-dir="+str(root),
+                                 "--force-renderer-accessibility", "--no-first-run", "--no-default-browser-check",
+                                 "--browsr-import-workspace", "--browsr-import-launcher", "about:blank"])
+        try:
+            result = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                            str(Path(__file__).with_suffix(".ps1")), "-BrowserProcessId", str(proc.pid)],
+                           timeout=120, creationflags=subprocess.CREATE_NO_WINDOW, text=True,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            print(result.stdout, flush=True)
+            result.check_returncode()
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                proc.wait(timeout=10)
+
+
+if __name__ == "__main__":
+    main()

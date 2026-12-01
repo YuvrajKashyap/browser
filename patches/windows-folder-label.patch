@@ -1,0 +1,12 @@
+diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+index 144ec72..2a87e8b 100644
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+@@ -307,6 +307,7 @@ void UnpinnedTabContainerView::SetFolderSpace(PrefService* prefs,
+             base::BindRepeating(&UnpinnedTabContainerView::ToggleFolder,
+                                 base::Unretained(this), folder_rows_.size())));
+         button->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++        button->SetTextSubpixelRenderingEnabled(false);
+         button->SetEnabledTextColors(kColorTabForegroundInactiveFrameActive);
+         button->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 8)));
+         button->SetFocusBehavior(FocusBehavior::ALWAYS);

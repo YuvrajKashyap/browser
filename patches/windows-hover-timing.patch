@@ -1,0 +1,72 @@
+diff --git a/chrome/browser/ui/views/animations/tab_strip_animations.cc b/chrome/browser/ui/views/animations/tab_strip_animations.cc
+index b2ad73a..0831d9c 100644
+--- a/chrome/browser/ui/views/animations/tab_strip_animations.cc
++++ b/chrome/browser/ui/views/animations/tab_strip_animations.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/views/animations/tab_strip_animations.h"
+ 
++#include "build/build_config.h"
+ #include "chrome/browser/ui/animation/browser_animation_types.h"
+ #include "chrome/browser/ui/views/animations/common_animation_values.h"
+ #include "ui/base/interaction/safe_castable.h"
+@@ -59,6 +60,17 @@ TabStripAnimations::GroupInfos TabStripAnimations::GenerateAnimations() const {
+   const gfx::Tween::Type expand_collapse_tween =
+       browser_animations::GetLongExpandTweenType();
+ 
++  // This overlay must reach a reading position shortly after the pointer
++  // crosses the folded Windows rail. The anchored resize still uses its
++  // normal duration and all motions honor the native reduced-motion setting.
++#if BUILDFLAG(IS_WIN)
++  constexpr int kHoverShowMs = 125;
++  constexpr int kHoverHideMs = 130;
++#else
++  constexpr int kHoverShowMs = browser_animations::kShortExpandShowMs;
++  constexpr int kHoverHideMs = browser_animations::kShortExpandHideMs;
++#endif
++
+   // The sequence goes: one corner disappears, the top animates, and then the
+   // other corner appears. These are the percentages of the animation at which
+   // these changes happen.
+@@ -104,7 +116,7 @@ TabStripAnimations::GroupInfos TabStripAnimations::GenerateAnimations() const {
+       // the animation and so shares the same animation parameters across all
+       // the supported platforms.
+       Motion(kExpandOnHover,
+-             TotalDurationMs(browser_animations::kShortExpandShowMs),
++             TotalDurationMs(kHoverShowMs),
+              browser_animations::kShortExpandTween,
+              Animate(kTabStripHoverWidth, FromValue(0.0), ToValue(1.0)),
+              Animate(kTopCorner, FromValue(DefaultValue()), ToValue(-1.0)),
+@@ -116,16 +128,16 @@ TabStripAnimations::GroupInfos TabStripAnimations::GenerateAnimations() const {
+                               ToValue(1.0),
+                               browser_animations::kShortExpandFadeInTween))),
+       Motion(kCollapseOnHover,
+-             TotalDurationMs(browser_animations::kShortExpandHideMs),
++             TotalDurationMs(kHoverHideMs),
+              browser_animations::kShortExpandTween,
+              Animate(kTabStripHoverWidth, FromValue(1.0), ToValue(0.0)),
+              Animate(kTopCorner, FromValue(-1.0), ToValue(DefaultValue())),
+              Animate(kBottomCorner, FromValue(-1.0), ToValue(1.0)),
+              Sequence(kTabStripHoverOpacity, StartingValue(1.0),
+                       Transition::kStartAtOldValue,
+-                      Segment(StartMs(browser_animations::kShortExpandHideMs -
++                      Segment(StartMs(kHoverHideMs -
+                                       browser_animations::kShortExpandFadeMs),
+-                              EndMs(browser_animations::kShortExpandHideMs),
++                              EndMs(kHoverHideMs),
+                               ToValue(0.0),
+                               browser_animations::kShortExpandFadeOutTween)))));
+ }
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+index 25ea33e..0effb75 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -1193,7 +1193,7 @@ void VerticalTabStripRegionView::UpdateExpandOnHoverState(
+   if (CollapsedRailWidth() < tabs::kVerticalTabStripCollapsedWidth) {
+     // An edge target is already a deliberate gesture. Recheck the pointer,
+     // focus, window activation and locks when its dwell expires.
+-    constexpr auto kEdgeDwell = base::Milliseconds(35);
++    constexpr auto kEdgeDwell = base::Milliseconds(20);
+     if (GetFocusManager() && Contains(GetFocusManager()->GetFocusedView())) {
+       AnimateExpandOnHover(true);
+     } else if (!time_at_expand_on_hover_timer_start_) {

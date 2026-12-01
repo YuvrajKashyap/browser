@@ -110,7 +110,7 @@ def shortcut_path():
     return Path(result.value) / "Browsr.lnk"
 
 
-def make_shortcut(link, exe, profile, destination):
+def make_shortcut(link, exe, profile, destination, import_pending):
     temp_link = link.with_name(".browsr-" + uuid.uuid4().hex + ".lnk")
     try:
         shell("""
@@ -125,6 +125,7 @@ def make_shortcut(link, exe, profile, destination):
         $link = $shell.CreateShortcut($env:BROWSR_LNK)
         $link.TargetPath = $env:BROWSR_BIN
         $link.Arguments = '--user-data-dir="' + $env:BROWSR_PROFILE + '" --no-default-browser-check'
+        if ($env:BROWSR_PENDING -eq "1") { $link.Arguments += " --browsr-import-workspace --browsr-import-launcher" }
         $link.WorkingDirectory = [IO.Path]::GetDirectoryName($env:BROWSR_BIN)
         $link.IconLocation = $env:BROWSR_BIN + ',0'
         $link.Description = 'Browsr web browser'
@@ -134,7 +135,7 @@ def make_shortcut(link, exe, profile, destination):
             throw 'Shortcut verification failed'
         }
     """, BROWSR_EXISTING=link, BROWSR_DEST=destination, BROWSR_LNK=temp_link,
-          BROWSR_BIN=exe, BROWSR_PROFILE=profile)
+          BROWSR_BIN=exe, BROWSR_PROFILE=profile, BROWSR_PENDING="1" if import_pending else "0")
         os.replace(temp_link, link)
     finally:
         temp_link.unlink(missing_ok=True)
@@ -239,9 +240,10 @@ def install(args):
                 os.rename(stage, release)
         exe = release / "chrome.exe"
         shortcut.parent.mkdir(parents=True, exist_ok=True)
-        make_shortcut(shortcut, exe, profile, dest)
+        pending = (profile / "Browsr import.json").is_file()
+        make_shortcut(shortcut, exe, profile, dest, pending)
         receipt = dict(executable=str(exe), profile=str(profile), shortcut=str(shortcut),
-                       version=version, sha256=identity, files=len(inventory),
+                       version=version, sha256=identity, files=len(inventory), import_pending=pending,
                        bytes=sum(i["bytes"] for i in inventory.values()))
         if evidence:
             with evidence.open("x", encoding="utf-8") as out:

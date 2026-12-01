@@ -1,0 +1,30 @@
+diff --git a/chrome/browser/ui/views/tabs/vertical/top_container_button.cc b/chrome/browser/ui/views/tabs/vertical/top_container_button.cc
+--- a/chrome/browser/ui/views/tabs/vertical/top_container_button.cc
++++ b/chrome/browser/ui/views/tabs/vertical/top_container_button.cc
+@@ -16,11 +16,16 @@
+ namespace {
+ // Compact, single-stroke Browsr mark and the matching sidebar outline.
+ constexpr gfx::PathElement kMenuPath[] = {
++#if __has_include("browsr_local_menu_glyph.inc")
++#include "browsr_local_menu_glyph.inc"
++#else
+     gfx::CANVAS_DIMENSIONS, 24, gfx::STROKE, 1.35f, gfx::MOVE_TO, 3, 15,
+     gfx::CUBIC_TO, 0, 6, 8, 7, 12, 13, gfx::CUBIC_TO, 16, 20, 21, 21, 21, 15,
+     gfx::LINE_TO, 19, 5, gfx::CUBIC_TO, 18, 1, 16, 2, 14, 6, gfx::LINE_TO, 7, 20,
+     gfx::CUBIC_TO, 5, 23, 2, 21, 4, 17, gfx::LINE_TO, 10, 4,
+-    gfx::CUBIC_TO, 12, 0, 14, 3, 16, 7, gfx::LINE_TO, 21, 14};
++    gfx::CUBIC_TO, 12, 0, 14, 3, 16, 7, gfx::LINE_TO, 21, 14,
++#endif
++};
+ constexpr gfx::PathElement kSidebarPath[] = {
+     gfx::CANVAS_DIMENSIONS, 24, gfx::STROKE, 1.4f, gfx::ROUND_RECT, 2, 5, 20, 14, 3,
+     gfx::MOVE_TO, 8, 5, gfx::LINE_TO, 8, 19};
+@@ -81,7 +86,7 @@
+ 
+   const ui::ImageModel image_model = ui::ImageModel::FromVectorIcon(
+       browsr_menu_glyph_ ? (*browsr_menu_glyph_ ? kMenuGlyph : kSidebarGlyph) : *icon_image.GetVectorIcon().vector_icon(), GetForegroundColor(),
+-      browsr_menu_glyph_ ? 16 : GetLayoutConstant(LayoutConstant::kVerticalTabStripButtonIconSize));
++      browsr_menu_glyph_ ? (*browsr_menu_glyph_ ? 17 : 16) : GetLayoutConstant(LayoutConstant::kVerticalTabStripButtonIconSize));
+ 
+   SetImageModel(views::Button::STATE_NORMAL, image_model);
+   SetImageModel(views::Button::STATE_HOVERED, image_model);

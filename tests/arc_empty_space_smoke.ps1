@@ -2,6 +2,7 @@
 # Run on an unlocked desktop with Node 22+ and a built Browsr executable.
 param([Parameter(Mandatory)][string]$Executable, [string]$Scratch = $env:TEMP)
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot "focus_fixture_window.ps1")
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms
 Add-Type @"
 using System;
@@ -70,7 +71,7 @@ try {
     Wait-For { $process.Refresh(); $process.MainWindowHandle -and $process.MainWindowTitle.StartsWith('Empty Space fixture home') } 'test window'
     $handle = $process.MainWindowHandle
     $port = [int](Get-Content -LiteralPath (Join-Path $profile 'DevToolsActivePort'))[0]
-    [void][EmptySpaceWindow]::SetForegroundWindow($handle)
+    [void][BrowsrFixtureFocus]::Select($handle, $process.Id)
     Wait-Home
     Send-FixtureKeys '%2'
     Wait-Empty

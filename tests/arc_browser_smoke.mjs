@@ -86,9 +86,18 @@ async function launch(importing) {
     await delay(3500);
     console.log(importing ? 'PASS imported both source tabs' : 'PASS both tabs survived restart');
   } finally {
+    const shutdownStarted = Date.now();
     if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({id: 1, method: 'Browser.close'}));
-    const timer = setTimeout(() => child.kill(), 10000);
-    try { await closed; } finally { clearTimeout(timer); ws?.close(); }
+    const timer = setTimeout(() => child.kill(), 45000);
+    try {
+      const [exitCode, signal] = await closed;
+      assert.equal(signal, null, 'Chromium must finish shutdown itself');
+      assert.equal(exitCode, 0, 'Chromium must close cleanly before testing restoration');
+      console.log('PASS clean shutdown in ' + (Date.now() - shutdownStarted) + ' ms');
+    } finally {
+      clearTimeout(timer);
+      ws?.close();
+    }
   }
 }
 

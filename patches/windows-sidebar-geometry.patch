@@ -1,0 +1,376 @@
+diff --git a/chrome/browser/ui/stedding_ui_metrics.cc b/chrome/browser/ui/stedding_ui_metrics.cc
+index 12f9d69..cb4b751 100644
+--- a/chrome/browser/ui/stedding_ui_metrics.cc
++++ b/chrome/browser/ui/stedding_ui_metrics.cc
+@@ -13,10 +13,10 @@ BASE_FEATURE_PARAM(int, kContentsCornerRadius, &kArcStyleWindow,
+                    "contents_corner_radius", 5);
+ 
+ BASE_FEATURE_PARAM(int, kVerticalTabHeight, &kArcStyleWindow,
+-                   "vertical_tab_height", 44);
++                   "vertical_tab_height", 42);
+ 
+ BASE_FEATURE_PARAM(int, kVerticalTabCornerRadius, &kArcStyleWindow,
+-                   "vertical_tab_corner_radius", 10);
++                   "vertical_tab_corner_radius", 6);
+ 
+ BASE_FEATURE_PARAM(int, kVerticalTabPinnedHeight, &kArcStyleWindow,
+                    "vertical_tab_pinned_height", 44);
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+index e741fc1..25ea33e 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -509,7 +509,7 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
+   gfx::Rect available(layout.host_size);
+ 
+   // There's a bit of padding at the bottom of the tabstrip.
+-  available.Inset(gfx::Insets::TLBR(0, 0, vertical_padding, 0));
++  available.Inset(gfx::Insets::TLBR(0, 0, space_switcher_ ? 3 : vertical_padding, 0));
+ 
+   // Lay out the top button container.
+   layout.child_layouts.push_back(
+@@ -927,10 +927,9 @@ void VerticalTabStripRegionView::AddTabStripView(
+                                views::MaximumFlexSizeRule::kPreferred));
+   view->SetProperty(
+       views::kMarginsKey,
+-      gfx::Insets::VH(
+-          GetLayoutConstant(
++      gfx::Insets::TLBR(space_switcher_ ? 3 : GetLayoutConstant(
+               LayoutConstant::kVerticalTabStripCollapsedVerticalPadding),
+-          0));
++          0, GetLayoutConstant(LayoutConstant::kVerticalTabStripCollapsedVerticalPadding), 0));
+ 
+   views::View* const content_parent =
+       content_area_view_ ? content_area_view_.get() : this;
+diff --git a/chrome/browser/ui/views/spaces/space_switcher_view.cc b/chrome/browser/ui/views/spaces/space_switcher_view.cc
+index 987c8a6..afe785a 100644
+--- a/chrome/browser/ui/views/spaces/space_switcher_view.cc
++++ b/chrome/browser/ui/views/spaces/space_switcher_view.cc
+@@ -53,7 +53,7 @@ namespace {
+ // A 222 DIP sidebar fits the two edge actions and seven Space glyphs.
+ constexpr int kIconSize = 20;
+ constexpr int kActionSize = 28;
+-constexpr int kRowInset = 8;
++constexpr int kRowInset = 11;
+ constexpr int kRowHeight = 44;
+ 
+ class ShelfActionIcon : public gfx::CanvasImageSource {
+@@ -277,6 +277,8 @@ void SpaceSwitcherView::Rebuild() {
+       ->SetOrientation(views::LayoutOrientation::kHorizontal)
+       .SetCrossAxisAlignment(views::LayoutAlignment::kCenter)
+       .SetMainAxisAlignment(views::LayoutAlignment::kCenter);
++  strip->SetPreferredSize(gfx::Size(static_cast<int>(model_->size()) * kIconSize,
++                                    kActionSize));
+   auto* const glyphs = scroll->SetContents(std::move(strip));
+   icon_row_->AddChildView(std::move(scroll));
+ 
+@@ -316,7 +318,7 @@ void SpaceSwitcherView::Rebuild() {
+             },
+             base::Unretained(this), i, name));
+     button->SetHorizontalAlignment(gfx::ALIGN_CENTER);
+-    button->SetPreferredSize(gfx::Size(kIconSize, kIconSize));
++    button->SetPreferredSize(gfx::Size(kIconSize, kActionSize));
+     button->SetTooltipText(name);
+     button->set_context_menu_controller(this);
+     button->SetBorder(views::CreateEmptyBorder(0));
+diff --git a/chrome/browser/ui/views/tabs/common/clear_tabs_separator.cc b/chrome/browser/ui/views/tabs/common/clear_tabs_separator.cc
+index 478b234..6913c31 100644
+--- a/chrome/browser/ui/views/tabs/common/clear_tabs_separator.cc
++++ b/chrome/browser/ui/views/tabs/common/clear_tabs_separator.cc
+@@ -11,12 +11,14 @@
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/gfx/canvas.h"
+ #include "ui/gfx/font_list.h"
++#include "ui/events/keycodes/keyboard_codes.h"
++#include "ui/views/accessibility/view_accessibility.h"
+ #include "ui/views/controls/separator.h"
+ 
+ namespace {
+ 
+ constexpr int kRowHeight = 22;
+-constexpr int kSideInset = 12;
++constexpr int kSideInset = 0;
+ constexpr int kLabelGap = 8;
+ constexpr SkColor kHairline = SkColorSetA(SK_ColorWHITE, 0x2B);
+ constexpr SkColor kLabel = SkColorSetA(SK_ColorWHITE, 0x8C);
+@@ -35,6 +37,11 @@ ClearTabsSeparator::~ClearTabsSeparator() = default;
+ 
+ void ClearTabsSeparator::SetClearCallback(base::RepeatingClosure callback) {
+   clear_callback_ = std::move(callback);
++  SetFocusBehavior(clear_callback_ ? FocusBehavior::ALWAYS : FocusBehavior::NEVER);
++  if (clear_callback_) {
++    GetViewAccessibility().SetRole(ax::mojom::Role::kButton);
++    GetViewAccessibility().SetName(u"Clear tabs in this Space");
++  }
+   PreferredSizeChanged();
+   SchedulePaint();
+ }
+@@ -54,6 +61,7 @@ void ClearTabsSeparator::OnPaint(gfx::Canvas* canvas) {
+   }
+ 
+   const std::u16string label = u"Clear";
++  const bool show_label = IsMouseHovered() || HasFocus();
+   const int label_width =
+       gfx::Canvas::GetStringWidth(label, LabelFont()) + 2 * kLabelGap;
+   const gfx::Rect bounds = GetContentsBounds();
+@@ -63,17 +71,30 @@ void ClearTabsSeparator::OnPaint(gfx::Canvas* canvas) {
+   flags.setColor(kHairline);
+   flags.setStrokeWidth(1);
+   canvas->DrawLine(gfx::PointF(bounds.x() + kSideInset, line_y),
+-                   gfx::PointF(bounds.right() - kSideInset - label_width,
++                   gfx::PointF(bounds.right() - kSideInset - (show_label ? label_width : 0),
+                                line_y),
+                    flags);
+ 
+   clear_rect_ =
+       gfx::Rect(bounds.right() - kSideInset - label_width, bounds.y(),
+                 label_width, bounds.height());
+-  canvas->DrawStringRectWithFlags(label, LabelFont(), kLabel, clear_rect_,
++  if (show_label) canvas->DrawStringRectWithFlags(label, LabelFont(), kLabel, clear_rect_,
+                                   gfx::Canvas::TEXT_ALIGN_CENTER);
+ }
+ 
++void ClearTabsSeparator::OnMouseEntered(const ui::MouseEvent&) { SchedulePaint(); }
++void ClearTabsSeparator::OnMouseExited(const ui::MouseEvent&) { SchedulePaint(); }
++void ClearTabsSeparator::OnFocus() { FrameSeparator::OnFocus(); SchedulePaint(); }
++void ClearTabsSeparator::OnBlur() { FrameSeparator::OnBlur(); SchedulePaint(); }
++
++bool ClearTabsSeparator::OnKeyPressed(const ui::KeyEvent& event) {
++  if (clear_callback_ && (event.key_code() == ui::VKEY_SPACE || event.key_code() == ui::VKEY_RETURN)) {
++    clear_callback_.Run();
++    return true;
++  }
++  return FrameSeparator::OnKeyPressed(event);
++}
++
+ bool ClearTabsSeparator::OnMousePressed(const ui::MouseEvent& event) {
+   pressed_in_clear_ =
+       clear_callback_ && clear_rect_.Contains(event.location());
+diff --git a/chrome/browser/ui/views/tabs/common/clear_tabs_separator.h b/chrome/browser/ui/views/tabs/common/clear_tabs_separator.h
+index b096be5..e5a7bf2 100644
+--- a/chrome/browser/ui/views/tabs/common/clear_tabs_separator.h
++++ b/chrome/browser/ui/views/tabs/common/clear_tabs_separator.h
+@@ -30,6 +30,11 @@ class ClearTabsSeparator : public FrameSeparator {
+   gfx::Size CalculatePreferredSize(
+       const views::SizeBounds& available_size) const override;
+   void OnPaint(gfx::Canvas* canvas) override;
++  void OnMouseEntered(const ui::MouseEvent&) override;
++  void OnMouseExited(const ui::MouseEvent&) override;
++  void OnFocus() override;
++  void OnBlur() override;
++  bool OnKeyPressed(const ui::KeyEvent& event) override;
+   bool OnMousePressed(const ui::MouseEvent& event) override;
+   void OnMouseReleased(const ui::MouseEvent& event) override;
+   std::u16string GetRenderedTooltipText(const gfx::Point& p) const override;
+diff --git a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc
+index 8819807..4cb29cc 100644
+--- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc
+@@ -63,6 +63,7 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
+   int y = 0;
+   int children_on_row = children.size();
+   int gap = PinnedTabContainerView::kTabPadding;
++  int row_gap = gap;
+ 
+   if (children_on_row == 0) {
+     layouts.host_size = gfx::Size(0, 0);
+@@ -107,7 +108,11 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
+     if (base::FeatureList::IsEnabled(stedding::kArcStyleWindow) &&
+         collapse_state == tabs::VerticalTabStripCollapseState::kExpanded &&
+         !contains_split) {
+-      gap = 8;
++      // At 150% Windows scale a 222-DIP sidebar has three 92-pixel
++      // tiles, separated by 14-15 pixels horizontally and 13-14 vertically.
++      available_width += GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding) - 9;
++      gap = 10;
++      row_gap = 9;
+       constexpr int kMinCardWidth = 60;
+       children_on_row = std::max(1, (available_width + gap) / (kMinCardWidth + gap));
+       child_width = std::max(1, (available_width - gap * (children_on_row - 1)) /
+@@ -153,7 +158,7 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
+ 
+       row_index++;
+       if (row_index >= children_on_row) {
+-        y = total_height + gap;
++        y = total_height + row_gap;
+         row_index = 0;
+         x = 0;
+       }
+diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc b/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc
+index 7bd5193..daa431c 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc
+@@ -248,7 +248,7 @@ views::ProposedLayout TabStripViewLayout::CalculateVerticalLayout(
+     return layouts;
+   }
+ 
+-  const int region_horizontal_padding =
++  const int region_horizontal_padding = tab_strip_view->HasSpaceRows() ? 9 :
+       GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
+ 
+   const int region_vertical_padding = GetLayoutConstant(
+@@ -314,7 +314,7 @@ views::ProposedLayout TabStripViewLayout::CalculateVerticalLayout(
+     y += pinned_container_bounds.height();
+     // Add padding only if there are pinned and unpinned tabs.
+     if (unpinned_preferred_height != 0) {
+-      y += region_vertical_padding;
++      y += tab_strip_view->HasSpaceRows() ? 10 : region_vertical_padding;
+     }
+   }
+ 
+diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
+index 8935837..ae777c9 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
+@@ -377,6 +377,11 @@ TabView::TabView(TabCollectionNode* collection_node)
+     }
+   }
+ 
++  if (orientation_ == TabStripOrientation::kVertical &&
++      base::FeatureList::IsEnabled(stedding::kArcStyleWindow)) {
++    title_->SetFontList(gfx::FontList({"Segoe UI"}, gfx::Font::NORMAL, 14, gfx::Font::Weight::NORMAL));
++    title_->SetElideBehavior(gfx::ELIDE_TAIL);
++  }
+   title_->SetProperty(views::kElementIdentifierKey, kVerticalTabTitleElementId);
+   SetProperty(views::kElementIdentifierKey, kTabElementId);
+   // Layout manager must be set after child views are created because the
+@@ -913,16 +918,19 @@ void TabView::OnPaint(gfx::Canvas* canvas) {
+     return;
+   }
+ 
+-  if (orientation_ == TabStripOrientation::kVertical && pinned_ && !collapsed_ &&
++  if (orientation_ == TabStripOrientation::kVertical && !collapsed_ &&
+       base::FeatureList::IsEnabled(stedding::kArcStyleWindow) &&
+       GetNativeTheme()->forced_colors() == ui::ColorProviderKey::ForcedColors::kNone) {
+-    const int opacity = active_ ? 77 : selected_ ? 56
+-        : 18 + static_cast<int>(GetHoverAnimationValue() * 24);
++    const int hover = static_cast<int>(GetHoverAnimationValue() * 24);
++    const int opacity = pinned_ ? (active_ ? 77 : selected_ ? 56 : 17 + hover)
++                                : (active_ ? 51 : selected_ ? 32 : hover);
+     const SkColor surface = GetColorProvider()->GetColor(kColorTabBackgroundInactiveFrameActive);
+     cc::PaintFlags flags;
+     flags.setAntiAlias(true);
+     flags.setColor(SkColorSetA(color_utils::GetColorWithMaxContrast(surface), opacity));
+-    canvas->DrawRoundRect(GetLocalBounds(), 6, flags);
++    gfx::Rect bounds = GetLocalBounds();
++    if (!pinned_) bounds.Inset(gfx::Insets::VH(3, 0));
++    canvas->DrawRoundRect(bounds, 6, flags);
+   } else {
+     tab_styling()->PaintTab(canvas);
+   }
+diff --git a/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc b/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc
+index d2b935e..332e977 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc
+@@ -19,7 +19,7 @@
+ namespace {
+ constexpr int kIconDesignWidth = 16;
+ constexpr int kTitleMinWidth = 10;
+-constexpr int kHorizontalInset = 8;
++constexpr int kHorizontalInset = 11;
+ constexpr int kDefaultPadding = 4;
+ }  // namespace
+ 
+@@ -64,7 +64,15 @@ views::ProposedLayout TabViewVerticalLayout::CalculateProposedLayout(
+                            !TabView().IsInExpandOnHover(width);
+ 
+   int placed_children = 0;
+-  for (const auto& child : tab_children_configs_) {
++  auto configs = tab_children_configs_;
++  if (!is_centered && !TabView().pinned_) {
++    // Keep an audible page's favicon and native mute control together. The
++    // close control still uses the trailing edge on hover or keyboard focus.
++    std::swap(configs[1], configs[2]);
++    configs[2].align_leading = true;
++    configs[2].padding = 4;
++  }
++  for (const auto& child : configs) {
+     const bool can_render_child =
+         is_centered
+             ? (placed_children == 0)
+@@ -186,7 +194,7 @@ bool TabViewVerticalLayout::IsChildVisible(const views::View* child_view,
+       return TabView().active_ && hovered_or_focused;
+     }
+ 
+-    return TabView().active_ || hovered_or_focused;
++    return hovered_or_focused;
+   }
+ 
+   NOTREACHED() << "Unknown tab child view";
+diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+index 2a87e8b..e2ad600 100644
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+@@ -128,6 +128,17 @@ int HorizontalOverlapAdjustment() {
+   return TabStyle::Get()->GetTabOverlap() / 2;
+ }
+ 
++class SidebarNewTabButton : public views::LabelButton {
++  METADATA_HEADER(SidebarNewTabButton, views::LabelButton)
++ public:
++  SidebarNewTabButton() : views::LabelButton(PressedCallback(), u"\uff0b   New Tab") {
++    label()->SetFontList(gfx::FontList({"Segoe UI"}, gfx::Font::NORMAL, 14,
++                                      gfx::Font::Weight::NORMAL));
++  }
++};
++BEGIN_METADATA(SidebarNewTabButton)
++END_METADATA
++
+ class UnpinnedTabContainerViewTargeter : public views::ViewTargeterDelegate {
+  public:
+   explicit UnpinnedTabContainerViewTargeter(views::View* view) : view_(view) {}
+@@ -236,19 +247,29 @@ void UnpinnedTabContainerView::ConfigureSpaceRows(
+     space_heading_ = AddChildView(std::make_unique<views::Label>());
+     space_heading_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+     space_heading_->SetSubpixelRenderingEnabled(false);
++    space_heading_->SetFontList(gfx::FontList({"Segoe UI"}, gfx::Font::NORMAL, 12,
++                                              gfx::Font::Weight::SEMIBOLD));
++    space_heading_->SetPaintToLayer();
++    space_heading_->layer()->SetFillsBoundsOpaquely(false);
++    space_heading_->layer()->SetOpacity(0.52f);
+     space_heading_->SetEnabledColor(kColorTabForegroundInactiveFrameActive);
+     space_heading_->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 8)));
+     space_heading_->GetViewAccessibility().SetRole(ax::mojom::Role::kHeading);
+     clear_line_ = AddChildView(std::make_unique<ClearTabsSeparator>());
+     auto* line = AddChildView(std::make_unique<views::Separator>());
+-    line->SetColorId(kColorTabDividerFrameActive);
++    line->SetColorId(kColorTabForegroundInactiveFrameActive);
++    line->SetPaintToLayer();
++    line->layer()->SetFillsBoundsOpaquely(false);
++    line->layer()->SetOpacity(0.18f);
+     plain_line_ = line;
+-    auto* button = AddChildView(std::make_unique<views::LabelButton>(
+-        views::Button::PressedCallback(), u"+   New Tab"));
++    auto* button = AddChildView(std::make_unique<SidebarNewTabButton>());
+     button->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+     button->SetTextSubpixelRenderingEnabled(false);
+     button->SetEnabledTextColors(kColorTabForegroundInactiveFrameActive);
+     button->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 8)));
++    button->SetPaintToLayer();
++    button->layer()->SetFillsBoundsOpaquely(false);
++    button->layer()->SetOpacity(0.50f);
+     button->SetTooltipText(u"New Tab (Ctrl+T)");
+     button->SetAccessibleName(u"New Tab");
+     new_tab_ = button;
+diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.cc b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.cc
+index 5afbbb3..df5f16f 100644
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.cc
+@@ -31,7 +31,7 @@
+ #include "ui/views/view_utils.h"
+ 
+ namespace {
+-constexpr int kTabVerticalPadding = 2;
++constexpr int kTabVerticalPadding = 1;
+ }  // namespace
+ 
+ UnpinnedTabContainerViewVerticalLayout::
+@@ -88,7 +88,8 @@ UnpinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
+   int dragged_view_bottom = 0;
+   auto collapse_state = UnpinnedTabContainerView().GetTabStripCollapseState();
+ 
+-  const int horizontal_padding =
++  const int horizontal_padding = UnpinnedTabContainerView().new_tab_ &&
++      collapse_state == tabs::VerticalTabStripCollapseState::kExpanded ? 9 :
+       GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
+ 
+   const auto& container = UnpinnedTabContainerView();

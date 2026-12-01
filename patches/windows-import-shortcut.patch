@@ -1,0 +1,23 @@
+diff --git a/chrome/browser/ui/spaces/browsr_import.cc b/chrome/browser/ui/spaces/browsr_import.cc
+--- a/chrome/browser/ui/spaces/browsr_import.cc
++++ b/chrome/browser/ui/spaces/browsr_import.cc
+@@ -381,7 +381,9 @@
+   auto* strip = launcher->GetTabStripModel();
+   if (strip->count() != 1 || strip->closing_all()) return;
+   auto* contents = strip->GetActiveWebContents();
+-  if (!contents || contents->GetVisibleURL() != GURL("about:blank") ||
++  if (!contents) return;
++  const GURL startup_url = contents->GetVisibleURL();
++  if ((startup_url != GURL("about:blank") && startup_url != GURL("chrome://newtab/")) ||
+       !contents->GetLastInteractionTimeTicks().is_null() ||
+       contents->GetController().GetEntryCount() > 1) return;
+   // Preserve text typed into the address bar before the import finished.
+@@ -390,7 +392,7 @@
+   auto* omnibox = window->GetLocationBar()->GetOmniboxView();
+   if (!omnibox) return;
+   const auto text = omnibox->GetText();
+-  if (!text.empty() && text != u"about:blank") return;
++  if (!text.empty() && text != u"about:blank" && text != u"chrome://newtab/") return;
+   window->Close();
+ }
+ 

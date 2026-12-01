@@ -1,0 +1,31 @@
+diff --git a/chrome/browser/ui/spaces/browsr_live_archive.cc b/chrome/browser/ui/spaces/browsr_live_archive.cc
+index 824f60b..2c2a8dc 100644
+--- a/chrome/browser/ui/spaces/browsr_live_archive.cc
++++ b/chrome/browser/ui/spaces/browsr_live_archive.cc
+@@ -149,8 +149,10 @@ void ArchiveExpiredTabs(BrowserWindowInterface* browser, base::Time now) {
+         spaces->RememberTabActivity(tab, now);
+       continue;
+     }
+-    auto seen = tab->GetLastActiveTime();
+-    if (activity) seen = std::max(seen, activity->last_seen);
++    // Session restore may temporarily show a background tab while constructing
++    // its window. Prefer the persisted end of a real visit over that timestamp.
++    const auto seen = activity && !activity->last_seen.is_null()
++        ? activity->last_seen : tab->GetLastActiveTime();
+     if (seen.is_null() || now < seen || now - seen < base::Hours(hours) ||
+         contents->NeedToFireBeforeUnload()) continue;
+     // CreateHistoricalTab already writes the bookmark during an actual close.
+diff --git a/chrome/browser/ui/spaces/space_model.cc b/chrome/browser/ui/spaces/space_model.cc
+index 3c8a624..1190822 100644
+--- a/chrome/browser/ui/spaces/space_model.cc
++++ b/chrome/browser/ui/spaces/space_model.cc
+@@ -867,7 +867,8 @@ SpaceId SpaceModel::SpaceIdForNewTab(tabs::TabInterface* tab) {
+ }
+ 
+ void SpaceModel::RememberTabActivity(tabs::TabInterface* tab, base::Time now) {
+-  if (!pin_window_ || pin_window_->IsDeleteScheduled() || !tab || !tab->GetContents()) return;
++  if (!pin_window_ || pin_window_->IsDeleteScheduled() || !tab || !tab->GetContents() ||
++      SessionRestore::IsRestoring(pin_window_->GetProfile())) return;
+   auto* data = ArchiveActivity::GetOrCreateForWebContents(tab->GetContents());
+   data->last_seen = now;
+   if (auto* service = SessionForWrite(); service && session_id_.is_valid()) {

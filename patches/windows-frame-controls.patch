@@ -1,0 +1,226 @@
+diff --git a/chrome/browser/ui/views/tabs/vertical/top_container_button.h b/chrome/browser/ui/views/tabs/vertical/top_container_button.h
+--- a/chrome/browser/ui/views/tabs/vertical/top_container_button.h
++++ b/chrome/browser/ui/views/tabs/vertical/top_container_button.h
+@@ -18,6 +18,7 @@
+ 
+   void UpdateIcon(const ui::ImageModel& icon_image);
+ 
++  void UseBrowsrGlyph(bool menu);
+   void SetDelayIconUpdates(bool delay);
+   void ApplyPendingIcon();
+ 
+@@ -33,6 +34,7 @@
+ 
+   ui::ColorId GetForegroundColor() const;
+ 
++  std::optional<bool> browsr_menu_glyph_;
+   bool delay_icon_updates_ = false;
+   std::optional<ui::ImageModel> pending_icon_image_;
+ 
+diff --git a/chrome/browser/ui/views/tabs/vertical/top_container_button.cc b/chrome/browser/ui/views/tabs/vertical/top_container_button.cc
+--- a/chrome/browser/ui/views/tabs/vertical/top_container_button.cc
++++ b/chrome/browser/ui/views/tabs/vertical/top_container_button.cc
+@@ -10,9 +10,25 @@
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/compositor/layer.h"
+ #include "ui/views/actions/action_view_interface.h"
++#include "ui/gfx/vector_icon_types.h"
+ #include "ui/views/widget/widget.h"
+ 
+ namespace {
++// Compact, single-stroke Browsr mark and the matching sidebar outline.
++constexpr gfx::PathElement kMenuPath[] = {
++    gfx::CANVAS_DIMENSIONS, 24, gfx::STROKE, 1.35f, gfx::MOVE_TO, 3, 15,
++    gfx::CUBIC_TO, 0, 6, 8, 7, 12, 13, gfx::CUBIC_TO, 16, 20, 21, 21, 21, 15,
++    gfx::LINE_TO, 19, 5, gfx::CUBIC_TO, 18, 1, 16, 2, 14, 6, gfx::LINE_TO, 7, 20,
++    gfx::CUBIC_TO, 5, 23, 2, 21, 4, 17, gfx::LINE_TO, 10, 4,
++    gfx::CUBIC_TO, 12, 0, 14, 3, 16, 7, gfx::LINE_TO, 21, 14};
++constexpr gfx::PathElement kSidebarPath[] = {
++    gfx::CANVAS_DIMENSIONS, 24, gfx::STROKE, 1.4f, gfx::ROUND_RECT, 2, 5, 20, 14, 3,
++    gfx::MOVE_TO, 8, 5, gfx::LINE_TO, 8, 19};
++constexpr gfx::VectorIconRep kMenuReps[] = {{kMenuPath}};
++constexpr gfx::VectorIconRep kSidebarReps[] = {{kSidebarPath}};
++constexpr gfx::VectorIcon kMenuGlyph(kMenuReps, 1, "BrowsrMenu");
++constexpr gfx::VectorIcon kSidebarGlyph(kSidebarReps, 1, "BrowsrSidebar");
++
+ class TopContainerButtonActionViewInterface
+     : public views::LabelButtonActionViewInterface {
+  public:
+@@ -49,6 +65,12 @@
+ 
+ TopContainerButton::~TopContainerButton() = default;
+ 
++void TopContainerButton::UseBrowsrGlyph(bool menu) {
++  browsr_menu_glyph_ = menu;
++  SetTextSubpixelRenderingEnabled(false);
++  UpdateIcon(ui::ImageModel::FromVectorIcon(menu ? kMenuGlyph : kSidebarGlyph, GetForegroundColor()));
++}
++
+ void TopContainerButton::UpdateIcon(const ui::ImageModel& icon_image) {
+   CHECK(icon_image.IsVectorIcon());
+ 
+@@ -58,7 +80,7 @@
+   }
+ 
+   const ui::ImageModel image_model = ui::ImageModel::FromVectorIcon(
+-      *icon_image.GetVectorIcon().vector_icon(), GetForegroundColor(),
++      browsr_menu_glyph_ ? (*browsr_menu_glyph_ ? kMenuGlyph : kSidebarGlyph) : *icon_image.GetVectorIcon().vector_icon(), GetForegroundColor(),
+       GetLayoutConstant(LayoutConstant::kVerticalTabStripButtonIconSize));
+ 
+   SetImageModel(views::Button::STATE_NORMAL, image_model);
+diff --git a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.h b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.h
+--- a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.h
++++ b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.h
+@@ -90,6 +90,7 @@
+ 
+  private:
+   void OnCollapseButtonContextMenuClosed();
++  void ShowBrowsrMenu();
+ 
+   // Returns the preferred size of `combo_button_` when laid out horizontally.
+   gfx::Size GetComboButtonPreferredSize() const;
+@@ -106,6 +107,7 @@
+   raw_ptr<actions::ActionItem> root_action_item_ = nullptr;
+   raw_ptr<BrowserWindowInterface> browser_ = nullptr;
+   raw_ptr<TabStripComboButton> combo_button_ = nullptr;
++  raw_ptr<views::LabelButton> menu_button_ = nullptr;
+   raw_ptr<views::LabelButton> collapse_button_ = nullptr;
+ 
+   base::CallbackListSubscription expand_on_hover_subscription_;
+diff --git a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
+--- a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
++++ b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
+@@ -27,6 +27,9 @@
+ #include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/compositor/layer.h"
++#include "ui/base/mojom/menu_source_type.mojom-shared.h"
++#include "components/strings/grit/components_strings.h"
++#include "ui/views/accessibility/view_accessibility.h"
+ #include "ui/views/actions/action_view_controller.h"
+ #include "ui/views/controls/button/label_button.h"
+ #include "ui/views/controls/menu/menu_runner.h"
+@@ -52,6 +53,16 @@
+   SetLayoutManager(std::make_unique<views::DelegatingLayoutManager>(this));
+ 
+   collapse_button_ = AddChildButtonFor(kActionToggleCollapseVertical);
++  if (base::FeatureList::IsEnabled(stedding::kArcStyleWindow)) {
++    auto button = std::make_unique<TopContainerButton>();
++    button->SetCallback(base::BindRepeating(&VerticalTabStripTopContainer::ShowBrowsrMenu,
++                                            base::Unretained(this)));
++    button->UseBrowsrGlyph(true);
++    button->SetTooltipText(u"Browsr menu");
++    button->GetViewAccessibility().SetName(u"Browsr menu");
++    menu_button_ = AddChildView(std::move(button));
++    static_cast<TopContainerButton*>(collapse_button_.get())->UseBrowsrGlyph(false);
++  }
+   collapse_button_->set_context_menu_controller(this);
+   collapse_button_->SetProperty(views::kElementIdentifierKey,
+                                 kVerticalTabStripCollapseButtonElementId);
+@@ -137,6 +148,17 @@
+   const bool keep_horizontal_layout =
+       (is_collapsed || is_collapsing) && is_expand_on_hover &&
+       organizer_panel::IsOrganizerPanelFeatureEnabled();
++  if (menu_button_) {
++    const bool expanded = available_width >= 82;
++    const int side = 28;
++    const int y = std::max(0, (toolbar_height_ - side) / 2);
++    layout.child_layouts.emplace_back(menu_button_.get(), expanded, gfx::Rect(4, y, side, side));
++    layout.child_layouts.emplace_back(collapse_button_.get(), true,
++                                      gfx::Rect(expanded ? 40 : 4, y, side, side));
++    layout.child_layouts.emplace_back(combo_button_.get(), false);
++    layout.host_size = gfx::Size(host_size.width(), std::max(side, toolbar_height_));
++    return layout;
++  }
+   const int combo_button_width = GetComboButtonPreferredSize().width();
+ 
+   // Once the available width is below the collapse snap width, we update the
+@@ -343,6 +365,8 @@
+ 
+ bool VerticalTabStripTopContainer::IsPositionInWindowCaption(
+     const gfx::Point& point) {
++  if (menu_button_ && menu_button_->GetVisible() && IsHitInView(menu_button_, point))
++    return false;
+   if (combo_button_ && combo_button_->GetVisible() &&
+       IsHitInView(combo_button_, point)) {
+     return false;
+@@ -354,6 +378,22 @@
+   }
+ 
+   return true;
++}
++
++void VerticalTabStripTopContainer::ShowBrowsrMenu() {
++  context_menu_runner_.reset();
++  context_menu_model_ = std::make_unique<ui::SimpleMenuModel>(this);
++  for (auto [command, label] :
++       {std::pair{IDC_NEW_TAB, IDS_NEW_TAB}, {IDC_NEW_WINDOW, IDS_NEW_WINDOW},
++        {IDC_NEW_INCOGNITO_WINDOW, IDS_NEW_INCOGNITO_WINDOW},
++        {IDC_SHOW_HISTORY, IDS_HISTORY_MENU}, {IDC_PRINT, IDS_PRINT}, {IDC_OPTIONS, IDS_SETTINGS}}) {
++    context_menu_model_->AddItemWithStringId(command, label);
++  }
++  context_menu_runner_ = std::make_unique<views::MenuRunner>(
++      context_menu_model_.get(), views::MenuRunner::HAS_MNEMONICS);
++  context_menu_runner_->RunMenuAt(GetWidget(), nullptr, menu_button_->GetBoundsInScreen(),
++                                  views::MenuAnchorPosition::kTopLeft,
++                                  ui::mojom::MenuSourceType::kNone);
+ }
+ 
+ void VerticalTabStripTopContainer::ShowContextMenuForViewImpl(
+@@ -416,14 +456,12 @@
+   if (command_id == IDC_TOGGLE_VERTICAL_TABS_EXPAND_ON_HOVER) {
+     return true;
+   }
+-  return false;
++  return chrome::IsCommandEnabled(browser_, command_id);
+ }
+ 
+ void VerticalTabStripTopContainer::ExecuteCommand(int command_id,
+                                                   int event_flags) {
+-  if (command_id == IDC_TOGGLE_VERTICAL_TABS_EXPAND_ON_HOVER) {
+-    chrome::ExecuteCommand(browser_, command_id);
+-  }
++  chrome::ExecuteCommand(browser_, command_id);
+ }
+ 
+ void VerticalTabStripTopContainer::SetToolbarHeightForLayout(
+diff --git a/chrome/browser/ui/views/frame/multi_contents_view.cc b/chrome/browser/ui/views/frame/multi_contents_view.cc
+--- a/chrome/browser/ui/views/frame/multi_contents_view.cc
++++ b/chrome/browser/ui/views/frame/multi_contents_view.cc
+@@ -533,7 +533,7 @@
+     // bottom window edges. Going through this layout rather than moving the
+     // view's bounds keeps the web contents' native layer in step -- moving the
+     // bounds after layout left the page painting into the mat.
+-    available_space.Inset(gfx::Insets::TLBR(6, 8, 8, 8));
++    available_space.Inset(gfx::Insets::TLBR(0, 0, 6, 4));
+   }
+   ViewSizes sizes = GetViewSizes(available_space);
+ 
+diff --git a/chrome/browser/ui/stedding_ui_metrics.cc b/chrome/browser/ui/stedding_ui_metrics.cc
+--- a/chrome/browser/ui/stedding_ui_metrics.cc
++++ b/chrome/browser/ui/stedding_ui_metrics.cc
+@@ -25,13 +25,13 @@
+                    "location_bar_height", 25);
+ 
+ BASE_FEATURE_PARAM(int, kToolbarVerticalMargin, &kArcStyleWindow,
+-                   "toolbar_vertical_margin", 3);
++                   "toolbar_vertical_margin", 0);
+ 
+ BASE_FEATURE_PARAM(int, kToolbarButtonInset, &kArcStyleWindow,
+                    "toolbar_button_inset", 4);
+ 
+ BASE_FEATURE_PARAM(int, kToolbarButtonHeight, &kArcStyleWindow,
+-                   "toolbar_button_height", 28);
++                   "toolbar_button_height", 26);
+ 
+ BASE_FEATURE_PARAM(int, kLocationBarWidth, &kArcStyleWindow,
+                    "location_bar_width", 380);
+@@ -43,7 +43,7 @@
+                    18);
+ 
+ BASE_FEATURE_PARAM(int, kToolbarButtonIconSize, &kArcStyleWindow,
+-                   "toolbar_button_icon_size", 18);
++                   "toolbar_button_icon_size", 16);
+ 
+ BASE_FEATURE_PARAM(bool, kDragTabsToSpaces, &kArcStyleWindow,
+                    "drag_tabs_to_spaces", true);

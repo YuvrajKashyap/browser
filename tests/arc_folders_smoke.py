@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Exercise imported, live Windows sidebar folders in a throwaway Browsr."""
 import argparse
+from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -50,8 +51,9 @@ def main():
     parser.add_argument("executable", type=Path)
     parser.add_argument("scratch", type=Path)
     args = parser.parse_args()
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server, ExitStack() as cleanup:
         threading.Thread(target=server.serve_forever, daemon=True).start()
+        cleanup.callback(server.shutdown)
         root = Path(tempfile.mkdtemp(prefix="browsr-folders-", dir=args.scratch))
         source, profile = root / "source", root / "profile"
         source.mkdir()
@@ -73,7 +75,6 @@ def main():
                 if process.poll() is None:
                     process.terminate()
                     process.wait(timeout=10)
-        server.shutdown()
     print("PASS nested pin and Today rows, empty folder, sibling order, collapse across restart")
 
 

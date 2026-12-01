@@ -2,6 +2,8 @@
 
 A Windows-first browser in development on a direct Chromium desktop base. Browsr adds a Space-colored frame, sidebar Favorites, per-Space pins and Today tabs, a keyboard tab switcher, and migration from Arc for Windows. Local builds can be installed per user. Updates currently require building and installing a new version.
 
+The [Windows acceptance checklist](WINDOWS_ACCEPTANCE.md) records Arc comparisons, tested interactions, migration coverage and outstanding verification.
+
 ## Chromium development checkout
 
 Use a dedicated checkout following the [Chromium Windows build instructions](https://chromium.googlesource.com/chromium/src/+/main/docs/windows_build_instructions.md). From its src directory, with depot_tools configured, run the following in PowerShell. Set $browsr to this repository's absolute path.
@@ -48,16 +50,7 @@ After compilation finishes, install a local copy and create a Browsr shortcut in
 
 The installer copies Chromium's Windows runtime to a versioned directory under `%LOCALAPPDATA%\Browsr\Application`. Browsr uses `%LOCALAPPDATA%\Browsr\User Data` by default and runs with the build drive disconnected. Use `--profile` to select an existing Browsr user-data directory, including a workspace opened through the Arc importer. Use `--destination` to choose a different application directory. Running the installer after a rebuild verifies the files and switches the shortcut to the new version. Earlier installed versions stay available.
 
-**First launch with a staged Arc workspace.** Pass the staged user-data directory as `--profile` when installing. Before using the Start menu shortcut, open that same directory once through the importer. In PowerShell, use the install receipt from the command above.
-
-    $install = Get-Content C:/path/to/new-install-receipt.json -Raw | ConvertFrom-Json
-    python -m tools.arc_migrate open --browser $install.executable --profile $install.profile
-
-The importer consumes its staged transfer once and closes its unused blank launcher after the imported window opens. Subsequent launches use the ordinary Start menu shortcut. A fresh Browsr profile can use the shortcut immediately.
-
-To verify the installation, run the following check with its receipt. It opens a local test page in a fresh temporary profile, checks which browser files Windows loaded, and closes the test browser.
-
-    python -m tests.installed_browser_smoke C:/path/to/new-install-receipt.json
+**First launch with a staged Arc workspace.** Install with `--profile "C:/path/to/new-workspace/Profile 1"`, then open Browsr from Start. A pending transfer is claimed once. Later launches reopen the same profile. You can also open a staged profile explicitly through the graphical importer.
 
 ## Import an Arc workspace on Windows
 
@@ -81,6 +74,12 @@ Close Browsr, then choose a private ZIP outside its user-data folder. Each expor
     & E:/chromium/src/out/Browsr/chrome.exe "--user-data-dir=C:/Browsr/Restored"
 
 Restore creates a fresh user-data directory with the selected profile as Default, sets it to reopen its previous session, and verifies the files before publishing the directory. It preserves native session records, shared Space and pin catalogs, sidebar settings, and bookmarks including the Browsr Library and archive. The ZIP is unencrypted and can contain private page addresses and serialized navigation state. Password databases, cookies, sign-in tokens, encryption keys, site storage, extension files and downloaded files are excluded. Windows-encrypted native sessions are unsupported.
+
+## Change the menu mark
+
+The leftmost header control opens the Browsr menu. To use your own mark, supply a square transparent PNG between 8 and 64 pixels before compiling. Browsr uses the image's alpha channel so the mark follows the current Space's text color. The generated override lives in your local Chromium checkout. The repository includes a default vector mark.
+
+    python -m tools.prepare_menu_glyph C:/path/to/menu-mark.png E:/chromium/src
 
 ## Test a populated Windows workspace
 

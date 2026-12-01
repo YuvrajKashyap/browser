@@ -39,7 +39,7 @@ await writeFile(path.join(source, 'StorableSidebar.json'), JSON.stringify({sideb
 }]}}));
 execFileSync('python', ['-m', 'tools.arc_transfer', source, profile]);
 const child = spawn(path.resolve(exe), ['--user-data-dir=' + profile, '--remote-debugging-port=0',
-  '--no-first-run', '--no-default-browser-check', '--force-renderer-accessibility', '--browsr-import-workspace', '--browsr-import-launcher', 'about:blank'],
+  '--no-first-run', '--disable-background-mode', '--no-default-browser-check', '--force-renderer-accessibility', '--browsr-import-workspace', '--browsr-import-launcher', 'about:blank'],
   {stdio: 'ignore'});
 const closed = once(child, 'exit');
 const sockets = [];
@@ -86,11 +86,23 @@ try {
   const page = await connect(pin.webSocketDebuggerUrl);
   await browser('Target.activateTarget', {targetId: pin.id});
   async function click(id) {
-    const {result} = await page('Runtime.evaluate', {expression:
-      '(()=>{const r=document.getElementById(' + JSON.stringify(id) + ').getBoundingClientRect();' +
-      'return {x:r.x+r.width/2,y:r.y+r.height/2}})()', returnByValue:true});
+    // A restored target reports its saved URL before its renderer leaves
+    // about:blank. Wait for a visible, hit-testable link at its final position.
+    const position = await until(async () => {
+      const {result} = await page('Runtime.evaluate', {expression:
+        '(async () => { await new Promise(requestAnimationFrame);' +
+        'const a=document.getElementById(' + JSON.stringify(id) + ');' +
+        'if(!a || document.readyState!=="complete") return null;' +
+        'const r=a.getBoundingClientRect(), x=r.x+r.width/2, y=r.y+r.height/2;' +
+        'return r.width && r.height && document.elementFromPoint(x,y)===a ? {x,y} : null; })()',
+        awaitPromise:true, returnByValue:true});
+      assert.ok(result.value, 'Restored link is not ready for pointer input');
+      return result.value;
+    });
+    await page('Input.dispatchMouseEvent', {type:'mouseMoved', ...position});
     for (const type of ['mousePressed','mouseReleased'])
-      await page('Input.dispatchMouseEvent', {type, ...result.value, button:'left', clickCount:1});
+      await page('Input.dispatchMouseEvent', {type, ...position, button:'left',
+        buttons:type === 'mousePressed' ? 1 : 0, clickCount:1});
   }
   async function pinStayed() {
     assert.equal((await page('Runtime.evaluate', {expression:'location.href'})).result.value, base + '/same');
@@ -116,7 +128,7 @@ try {
   console.log('PASS same-site navigation, cross-host Peek, Escape, preserved pin and promotion without reloading');
 } finally {
   if (browser) await browser('Browser.close').catch(() => {});
-  const timer = setTimeout(() => child.kill(), 5000);
+  const timer = setTimeout(() => child.kill(), 45000);
   try { await closed; } finally { clearTimeout(timer); for (const socket of sockets) socket.close(); }
   home.close(); away.close();
   console.log('Synthetic profile:', profile);
