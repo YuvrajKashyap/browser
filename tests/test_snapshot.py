@@ -29,3 +29,20 @@ class RestoreTest(unittest.TestCase):
             self.assertEqual(source.read_bytes(), (target / source.name).read_bytes())
             with self.assertRaises(FileExistsError):
                 restore(archive, target)
+
+    def test_partial_item_section_round_trips_unknown_records(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from tools.arc_snapshot import snapshot, restore
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "StorableSidebar.json"
+            section = {"items": ["future", {"unrecognized": True}]}
+            source.write_text(json.dumps({"sidebar": {"containers": [section]}}))
+            archive = root / "workspace.zip"
+            report = snapshot(root, archive)
+            self.assertEqual(report["containers"], [{"spaces": 0, "items": 1, "tabs": 0}])
+            restore(archive, root / "recovered")
+            self.assertEqual(source.read_bytes(), (root / "recovered" / source.name).read_bytes())

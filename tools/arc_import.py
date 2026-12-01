@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from tools.arc_snapshot import pairs
+from tools.arc_profiles import inspect_profiles
 
 
 def roots(entries):
@@ -17,14 +18,23 @@ def roots(entries):
     return result
 
 
-def read_item(record):
+def read_item(record, identity, issues):
     data = record.get("data", {})
-    kind = next(iter(data)) if len(data) == 1 else "unknown"
-    result = {"kind": kind, "children": record.get("childrenIds", []),
+    kind = next(iter(data)) if isinstance(data, dict) and len(data) == 1 else "unknown"
+    children = record.get("childrenIds", [])
+    if not isinstance(children, list):
+        issues.append({"reason": "invalid child list", "owner": identity})
+        children = []
+    elif any(not isinstance(child, str) for child in children):
+        issues.append({"reason": "invalid child identity", "owner": identity})
+        children = [child for child in children if isinstance(child, str)]
+    result = {**record, "kind": kind, "children": children,
               "parent": record.get("parentID"), "title": record.get("title")}
-    if kind == "tab":
+    if kind == "tab" and isinstance(data["tab"], dict):
         tab = data["tab"]
         result.update(home=tab.get("savedURL"), savedTitle=tab.get("savedTitle"))
+    elif kind == "tab":
+        issues.append({"reason": "invalid tab payload", "owner": identity})
     return result
 
 
@@ -74,7 +84,7 @@ def inspect_windows(document, space_ids, issues):
         focused = panes.get("focusedContentID")
         if focused is not None and focused not in order:
             issues.append({"reason": "focus outside pane order", "owner": identity, "target": focused})
-        windows.append({"id": identity, "space": space, "panes": order, "focusedPane": focused,
+        windows.append({**record, "id": identity, "space": space, "panes": order, "focusedPane": focused,
                         "contents": pairs(contents.get("windowContents", [])),
                         "sidebarItemMap": contents.get("windowContentSidebarItemMap"),
                         "expandedItems": record.get("expandedItems", []),
@@ -87,19 +97,17 @@ def inspect_workspace(sidebar, archive, window_document=None):
     spaces, items, favorites, issues = [], {}, [], []
     space_ids = set()
     for section in sidebar["sidebar"]["containers"]:
-        if "spaces" not in section and "items" not in section:
-            continue
-        for identity, value in pairs(section["spaces"]).items():
+        for identity, value in pairs(section.get("spaces", [])).items():
             if identity in space_ids:
                 raise ValueError("Space identity collision")
             space_ids.add(identity)
-            spaces.append({"id": identity, "title": value.get("title"),
+            spaces.append({**value, "id": identity, "title": value.get("title"),
                            "profile": value.get("profile"), "appearance": value.get("customInfo"),
                            "roots": roots(value.get("newContainerIDs") or value.get("containerIDs", []))})
-        for identity, value in pairs(section["items"]).items():
+        for identity, value in pairs(section.get("items", [])).items():
             if identity in items:
                 raise ValueError("Item identity collision")
-            items[identity] = read_item(value)
+            items[identity] = read_item(value, identity, issues)
         favorites.extend(roots(section.get("topAppsContainerIDs", [])))
 
     def validate_reference(owner, target):
@@ -115,9 +123,9 @@ def inspect_workspace(sidebar, archive, window_document=None):
     archived = []
     if archive is not None:
         for identity, record in pairs(archive["items"]).items():
-            archived.append({"id": identity, "source": record.get("source"),
+            archived.append({**record, "id": identity, "source": record.get("source"),
                              "archivedAt": record.get("archivedAt"), "reason": record.get("reason"),
-                             "item": read_item(record["sidebarItem"])})
+                             "item": read_item(record["sidebarItem"], identity, issues)})
     windows = inspect_windows(window_document, space_ids, issues)
     return {"spaces": spaces, "items": items, "favorites": favorites, "archive": archived, "windows": windows,
             "issues": issues}
@@ -126,6 +134,7 @@ def inspect_workspace(sidebar, archive, window_document=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
+    parser.add_argument("--user-data", type=Path, help="Offline Chromium profile root to inventory")
     args = parser.parse_args()
     def optional_document(name):
         path = args.folder / name
@@ -134,4 +143,7 @@ if __name__ == "__main__":
     workspace = inspect_workspace(json.loads((args.folder / "StorableSidebar.json").read_bytes()),
                                   optional_document("StorableArchiveItems.json"),
                                   optional_document("StorableWindows.json"))
-    print(json.dumps({name: len(records) for name, records in workspace.items()}, indent=2))
+    report = {name: len(records) for name, records in workspace.items()}
+    if args.user_data:
+        report["profiles"] = inspect_profiles(args.user_data)
+    print(json.dumps(report, indent=2))

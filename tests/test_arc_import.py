@@ -4,6 +4,23 @@ from tools.arc_import import inspect_workspace
 
 
 class ArcImportTest(unittest.TestCase):
+    def test_keeps_split_and_unknown_item_payloads_for_recovery(self):
+        split = {"paneIDs": ["left", "right"], "orientation": "horizontal"}
+        widget = {"url": "https://example.org", "options": {"color": "blue"}}
+        source = {"items": ["split", {"data": {"splitView": split}},
+                            "future", {"data": {"newWidget": widget}, "isUnread": True}]}
+        state = inspect_workspace({"sidebar": {"containers": [source]}}, None)
+        self.assertEqual(state["items"]["split"]["data"], {"splitView": split})
+        self.assertEqual(state["items"]["future"]["data"], {"newWidget": widget})
+        self.assertTrue(state["items"]["future"]["isUnread"])
+        self.assertEqual(state["spaces"], [])
+
+    def test_malformed_child_list_is_reported_without_losing_other_items(self):
+        source = {"items": ["bad", {"childrenIds": "ab"}, "ok", {"childrenIds": []}], "spaces": []}
+        state = inspect_workspace({"sidebar": {"containers": [source]}}, None)
+        self.assertIn("ok", state["items"])
+        self.assertEqual(state["issues"], [{"reason": "invalid child list", "owner": "bad"}])
+
     def test_windows_keep_independent_space_focus_and_pane_order(self):
         source = {"spaces": ["s", {}], "items": []}
         windows = {"windows": [
@@ -28,6 +45,21 @@ class ArcImportTest(unittest.TestCase):
         self.assertEqual(state["spaces"][0]["roots"], [{"kind": "pinned", "item": "r"}])
         self.assertEqual(state["issues"][0]["target"], "gone")
         self.assertEqual(state["items"]["a"]["home"], state["items"]["b"]["home"])
+
+    def test_favorites_mapping_can_live_in_its_own_section(self):
+        sections = [{"items": ["r", {}]}, {"topAppsContainerIDs": [{"default": {}}, "r"]}]
+        state = inspect_workspace({"sidebar": {"containers": sections}}, None)
+        self.assertEqual(state["favorites"], [{"kind": {"default": {}}, "item": "r"}])
+        self.assertEqual(state["issues"], [])
+
+    def test_unknown_window_space_and_archive_fields_survive_preview(self):
+        source = {"spaces": ["s", {"futureSpace": 12}], "items": []}
+        archive = {"items": ["a", {"futureArchive": 42, "sidebarItem": {}}]}
+        windows = {"windows": [{"id": "w", "futureWindow": 17}]}
+        state = inspect_workspace({"sidebar": {"containers": [source]}}, archive, windows)
+        self.assertEqual(state["spaces"][0]["futureSpace"], 12)
+        self.assertEqual(state["archive"][0]["futureArchive"], 42)
+        self.assertEqual(state["windows"][0]["futureWindow"], 17)
 
     def test_duplicate_identity_stops_import(self):
         source = {"items": ["a", {}, "a", {}], "spaces": []}

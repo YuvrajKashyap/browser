@@ -30,10 +30,11 @@ def snapshot(source, destination):
     summaries = []
     for container in sidebar["containers"]:
         if "items" in container or "spaces" in container:
-            items = pairs(container["items"])
-            spaces = pairs(container["spaces"])
+            items = pairs(container.get("items", []))
+            spaces = pairs(container.get("spaces", []))
             summaries.append({"spaces": len(spaces), "items": len(items),
-                              "tabs": sum("tab" in item["data"] for item in items.values())})
+                              "tabs": sum(isinstance(item.get("data"), dict) and "tab" in item["data"]
+                                          for item in items.values())})
     if not summaries:
         raise ValueError("Unrecognized sidebar structure")
     manifest = {"format": 1, "containers": summaries,
