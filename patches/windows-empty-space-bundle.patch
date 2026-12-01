@@ -1,0 +1,89 @@
+diff --git a/chrome/browser/resources/new_tab_page/BUILD.gn b/chrome/browser/resources/new_tab_page/BUILD.gn
+index ad11795..84905de 100644
+--- a/chrome/browser/resources/new_tab_page/BUILD.gn
++++ b/chrome/browser/resources/new_tab_page/BUILD.gn
+@@ -35,7 +35,7 @@ build_webui("build") {
+   ]
+ 
+   web_component_files = all_web_component_files
+-  ts_files = all_ts_files + [ "browsr-empty.ts" ]
++  ts_files = all_ts_files
+   css_files = all_css_files
+ 
+   mojo_files_deps = ntp_mojo_files_deps
+@@ -59,7 +59,6 @@ build_webui("build") {
+     extra_grdp_files += [ "$target_gen_dir/eager_resources.grdp" ]
+     optimize_webui_host = "new-tab-page"
+     optimize_webui_in_files = [
+-      "browsr-empty.js",
+       "new_tab_page.js",
+       "lazy_load.js",
+     ]
+diff --git a/chrome/browser/resources/new_tab_page/browsr-empty.html b/chrome/browser/resources/new_tab_page/browsr-empty.html
+index 869ba9b..ba1e860 100644
+--- a/chrome/browser/resources/new_tab_page/browsr-empty.html
++++ b/chrome/browser/resources/new_tab_page/browsr-empty.html
+@@ -10,6 +10,6 @@
+   }
+ </style>
+ <body>
+-<script type="module" src="browsr-empty.js"></script>
++<script type="module" src="shared/browsr-empty.js"></script>
+ </body>
+ </html>
+diff --git a/chrome/browser/resources/new_tab_page/browsr-empty.ts b/chrome/browser/resources/new_tab_page/browsr-empty.ts
+deleted file mode 100644
+index e831687..0000000
+--- a/chrome/browser/resources/new_tab_page/browsr-empty.ts
++++ /dev/null
+@@ -1,5 +0,0 @@
+-// Copyright 2026 The Browsr Authors
+-// SPDX-License-Identifier: GPL-3.0-only
+-import {ColorChangeUpdater} from 'chrome://resources/cr_components/color_change_listener/colors_css_updater.js';
+-
+-ColorChangeUpdater.forDocument().start();
+diff --git a/chrome/browser/resources/new_tab_shared/BUILD.gn b/chrome/browser/resources/new_tab_shared/BUILD.gn
+index d76c486..2734297 100644
+--- a/chrome/browser/resources/new_tab_shared/BUILD.gn
++++ b/chrome/browser/resources/new_tab_shared/BUILD.gn
+@@ -12,6 +12,7 @@ build_webui("build") {
+   grd_resource_path_prefix = "shared"
+ 
+   ts_files = [
++    "browsr-empty.ts",
+     "customize_buttons/customize_buttons.html.ts",
+     "customize_buttons/customize_buttons.ts",
+     "customize_buttons/icons.html.ts",
+@@ -21,6 +22,7 @@ build_webui("build") {
+   ts_composite = true
+   ts_deps = [
+     "//third_party/lit/v3_0:build_ts",
++    "//ui/webui/resources/cr_components/color_change_listener:build_ts",
+     "//ui/webui/resources/cr_elements:build_ts",
+     "//ui/webui/resources/js:build_ts",
+   ]
+diff --git a/chrome/browser/resources/new_tab_shared/browsr-empty.ts b/chrome/browser/resources/new_tab_shared/browsr-empty.ts
+new file mode 100644
+index 0000000..e831687
+--- /dev/null
++++ b/chrome/browser/resources/new_tab_shared/browsr-empty.ts
+@@ -0,0 +1,5 @@
++// Copyright 2026 The Browsr Authors
++// SPDX-License-Identifier: GPL-3.0-only
++import {ColorChangeUpdater} from 'chrome://resources/cr_components/color_change_listener/colors_css_updater.js';
++
++ColorChangeUpdater.forDocument().start();
+diff --git a/chrome/browser/ui/views/commandbar/command_bar_view.cc b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+index a0d5442..3e7b7ba 100644
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.cc
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+@@ -244,6 +244,9 @@ void CommandBarView::UpdateResults(const std::u16string& query) {
+ 
+   for (int i = 0; i < tabs->count() && results_.size() < kMaxResults; ++i) {
+     tabs::TabInterface* const tab = tabs->GetTabAtIndex(i);
++    if (spaces::SpaceModel::IsEmptySpaceSurface(tab)) {
++      continue;
++    }
+     const std::u16string title(tab->GetTitle());
+     if (!Matches(title, query)) {
+       continue;

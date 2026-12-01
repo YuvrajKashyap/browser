@@ -1,0 +1,111 @@
+diff --git a/chrome/browser/ui/browser_command_controller_browsertest.cc b/chrome/browser/ui/browser_command_controller_browsertest.cc
+index c6e87c3..5e71ed3 100644
+--- a/chrome/browser/ui/browser_command_controller_browsertest.cc
++++ b/chrome/browser/ui/browser_command_controller_browsertest.cc
+@@ -1993,6 +1993,7 @@ IN_PROC_BROWSER_TEST_F(BrowserCommandControllerBrowserTest, SharedPinsKeepHomeAf
+   auto* mirror = other_strip->GetTabAtIndex(1);
+   EXPECT_TRUE(other_model->IsSpacePinned(mirror));
+   EXPECT_EQ(home, mirror->GetContents()->GetVisibleURL());
++  EXPECT_TRUE(mirror->GetContents()->GetController().NeedsReload());
+   EXPECT_EQ(away, original->GetContents()->GetLastCommittedURL());
+   chrome::NewTab(browser(), NewTabTypes::kNoUserAction);
+   strip->CloseWebContentsAt(strip->GetIndexOfTab(original), TabCloseTypes::CLOSE_USER_GESTURE);
+@@ -2001,6 +2002,7 @@ IN_PROC_BROWSER_TEST_F(BrowserCommandControllerBrowserTest, SharedPinsKeepHomeAf
+   auto* reopened = strip->GetTabAtIndex(1);
+   EXPECT_TRUE(model->IsSpacePinned(reopened));
+   EXPECT_EQ(home, reopened->GetContents()->GetVisibleURL());
++  EXPECT_TRUE(reopened->GetContents()->GetController().NeedsReload());
+   other_model->SetSpacePinned(mirror, false);
+   base::RunLoop().RunUntilIdle();
+   EXPECT_FALSE(model->IsSpacePinned(reopened));
+diff --git a/chrome/browser/ui/spaces/browsr_import.cc b/chrome/browser/ui/spaces/browsr_import.cc
+index 93372e6..38f9bd9 100644
+--- a/chrome/browser/ui/spaces/browsr_import.cc
++++ b/chrome/browser/ui/spaces/browsr_import.cc
+@@ -23,6 +23,11 @@
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/sessions/session_restore.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window.h"
++#include "chrome/browser/ui/location_bar/location_bar.h"
++#include "chrome/browser/ui/omnibox/omnibox_view.h"
++#include "content/public/browser/navigation_controller.h"
++#include "content/public/browser/web_contents.h"
+ #include "chrome/browser/ui/spaces/space_model.h"
+ #include "chrome/browser/ui/spaces/tab_space_restore_data.h"
+ #include "chrome/common/chrome_switches.h"
+@@ -178,7 +183,30 @@ void ImportSidebarIcons(Profile* profile, const base::ListValue& tabs) {
+   }
+ }
+ 
+-void Apply(base::WeakPtr<Profile> profile, base::FilePath root,
++// Only our importer launcher opens this explicit blank tab in a fresh profile.
++// A manual import or a launcher that has acquired browsing state stays open.
++void CloseImportLauncher(base::WeakPtr<BrowserWindowInterface> launcher,
++                         BrowserWindowInterface* restored) {
++  if (!launcher || launcher.get() == restored || launcher->IsDeleteScheduled())
++    return;
++  auto* strip = launcher->GetTabStripModel();
++  if (strip->count() != 1 || strip->closing_all()) return;
++  auto* contents = strip->GetActiveWebContents();
++  if (!contents || contents->GetVisibleURL() != GURL("about:blank") ||
++      !contents->GetLastInteractionTimeTicks().is_null() ||
++      contents->GetController().GetEntryCount() > 1) return;
++  // Preserve text typed into the address bar before the import finished.
++  auto* window = BrowserWindow::FromBrowser(launcher.get());
++  if (!window || !window->GetLocationBar()) return;
++  auto* omnibox = window->GetLocationBar()->GetOmniboxView();
++  if (!omnibox) return;
++  const auto text = omnibox->GetText();
++  if (!text.empty() && text != u"about:blank") return;
++  window->Close();
++}
++
++void Apply(base::WeakPtr<BrowserWindowInterface> launcher,
++           base::WeakPtr<Profile> profile, base::FilePath root,
+            std::optional<base::Value> data) {
+   if (!data || !profile) return;
+   auto window = Decode(data->GetDict());
+@@ -191,13 +219,15 @@ void Apply(base::WeakPtr<Profile> profile, base::FilePath root,
+   std::vector<const sessions::SessionWindow*> windows{window.get()};
+   SessionRestore::RestoreForeignSessionWindows(
+       profile.get(), windows.begin(), windows.end(),
+-      base::BindOnce([](base::FilePath root, size_t expected,
++      base::BindOnce([](base::WeakPtr<BrowserWindowInterface> launcher,
++                        base::FilePath root, size_t expected,
+                         std::vector<BrowserWindowInterface*> restored) {
+         const bool complete = restored.size() == 1 &&
+             static_cast<size_t>(restored[0]->GetTabStripModel()->count()) == expected;
++        if (complete) CloseImportLauncher(launcher, restored[0]);
+         Report(root, complete ? "Opened the expected number of live tabs."
+                               : "Window or tab count differs. Keep the source backup.");
+-      }, root, window->tabs.size()));
++      }, launcher, root, window->tabs.size()));
+ }
+ 
+ }  // namespace
+@@ -218,7 +248,10 @@ void MaybeImportArcWorkspace(BrowserWindowInterface* browser) {
+   started = true;
+   base::ThreadPool::PostTaskAndReplyWithResult(
+       FROM_HERE, {base::MayBlock()}, base::BindOnce(&ClaimTransfer, root),
+-      base::BindOnce(&Apply, profile->GetWeakPtr(), root));
++      base::BindOnce(&Apply,
++                     args->HasSwitch("browsr-import-launcher") ? browser->GetWeakPtr()
++                         : base::WeakPtr<BrowserWindowInterface>(),
++                     profile->GetWeakPtr(), root));
+ }
+ 
+ }  // namespace browsr
+diff --git a/chrome/browser/ui/spaces/space_model.cc b/chrome/browser/ui/spaces/space_model.cc
+index b120051..e7556d2 100644
+--- a/chrome/browser/ui/spaces/space_model.cc
++++ b/chrome/browser/ui/spaces/space_model.cc
+@@ -979,7 +979,7 @@ void SpaceModel::PublishPinChange(tabs::TabInterface* tab) {
+ void SpaceModel::ReconcilePins() {
+   pin_reconcile_queued_ = false;
+   auto* strip = tab_strip_model_.get();
+-  if (!pin_window_ || !strip || strip->empty() || strip->closing_all() ||
++  if (!pin_window_ || pin_window_->IsDeleteScheduled() || !strip || strip->empty() || strip->closing_all() ||
+       SessionRestore::IsRestoring(pin_window_->GetProfile())) return;
+   // First adopt pre-catalog sessions and newly created pins. A URL is not an
+   // identity: two deliberately separate pins may have the same address.

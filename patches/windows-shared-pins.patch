@@ -1,0 +1,514 @@
+diff --git a/chrome/browser/ui/browser_command_controller_browsertest.cc b/chrome/browser/ui/browser_command_controller_browsertest.cc
+index 3719074..c6e87c3 100644
+--- a/chrome/browser/ui/browser_command_controller_browsertest.cc
++++ b/chrome/browser/ui/browser_command_controller_browsertest.cc
+@@ -1972,6 +1972,47 @@ IN_PROC_BROWSER_TEST_F(BrowserCommandControllerBrowserTestChromeOSGuest,
+ #endif  // BUILDFLAG(IS_CHROMEOS)
+ 
+ #if BUILDFLAG(IS_WIN)
++IN_PROC_BROWSER_TEST_F(BrowserCommandControllerBrowserTest, SharedPinsKeepHomeAfterClose) {
++  ASSERT_TRUE(embedded_test_server()->Start());
++  const auto home = embedded_test_server()->GetURL("/title1.html");
++  const auto away = embedded_test_server()->GetURL("/title2.html");
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), home));
++  auto* strip = browser()->GetTabStripModel();
++  auto* model = spaces::SpaceModel::From(browser());
++  auto* original = strip->GetActiveTab();
++  ASSERT_TRUE(model);
++  model->SetSpacePinned(original, true);
++  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), away));
++  auto* other = CreateBrowser(browser()->GetProfile());
++  auto* other_strip = other->GetTabStripModel();
++  auto* other_model = spaces::SpaceModel::From(other);
++  auto* foreground = other_strip->GetActiveTab();
++  base::RunLoop().RunUntilIdle();
++  ASSERT_EQ(2, other_strip->count());
++  EXPECT_EQ(foreground, other_strip->GetActiveTab());
++  auto* mirror = other_strip->GetTabAtIndex(1);
++  EXPECT_TRUE(other_model->IsSpacePinned(mirror));
++  EXPECT_EQ(home, mirror->GetContents()->GetVisibleURL());
++  EXPECT_EQ(away, original->GetContents()->GetLastCommittedURL());
++  chrome::NewTab(browser(), NewTabTypes::kNoUserAction);
++  strip->CloseWebContentsAt(strip->GetIndexOfTab(original), TabCloseTypes::CLOSE_USER_GESTURE);
++  base::RunLoop().RunUntilIdle();
++  ASSERT_EQ(2, strip->count());
++  auto* reopened = strip->GetTabAtIndex(1);
++  EXPECT_TRUE(model->IsSpacePinned(reopened));
++  EXPECT_EQ(home, reopened->GetContents()->GetVisibleURL());
++  other_model->SetSpacePinned(mirror, false);
++  base::RunLoop().RunUntilIdle();
++  EXPECT_FALSE(model->IsSpacePinned(reopened));
++  other_strip->SetTabPinned(other_strip->GetIndexOfTab(mirror), true);
++  base::RunLoop().RunUntilIdle();
++  EXPECT_TRUE(strip->GetTabAtIndex(0)->IsPinned());
++  auto* private_window = CreateIncognitoBrowser();
++  base::RunLoop().RunUntilIdle();
++  EXPECT_EQ(1, private_window->GetTabStripModel()->count());
++  EXPECT_FALSE(private_window->GetTabStripModel()->GetActiveTab()->IsPinned());
++}
++
+ IN_PROC_BROWSER_TEST_F(BrowserCommandControllerBrowserTest, SharedSpaceOrderAndWindowSelection) {
+   auto* first = spaces::SpaceModel::From(browser());
+   ASSERT_TRUE(first);
+diff --git a/chrome/browser/ui/spaces/BUILD.gn b/chrome/browser/ui/spaces/BUILD.gn
+index f54ef95..bb88df2 100644
+--- a/chrome/browser/ui/spaces/BUILD.gn
++++ b/chrome/browser/ui/spaces/BUILD.gn
+@@ -26,6 +26,7 @@ source_set("spaces") {
+   deps = [
+     "//chrome/browser/profiles:profile",
+     "//components/prefs",
++    "//chrome/browser/ui:browser_tabrestore",
+     "//chrome/browser/ui:stedding_ui_metrics",
+     "//chrome/browser/sessions",
+     "//chrome/common",
+diff --git a/chrome/browser/ui/spaces/browsr_import.cc b/chrome/browser/ui/spaces/browsr_import.cc
+index ace3e9b..93372e6 100644
+--- a/chrome/browser/ui/spaces/browsr_import.cc
++++ b/chrome/browser/ui/spaces/browsr_import.cc
+@@ -116,6 +116,13 @@ std::unique_ptr<sessions::SessionWindow> Decode(const base::DictValue& data) {
+     tab->navigations.push_back(std::move(nav));
+     tab->current_navigation_index = 0;
+     const auto* source = entry->FindString("source");
++    if (*kind != "today" && source && !source->empty() && source->size() < 4090)
++      tab->extra_data[spaces::kSessionPinIdKey] = "arc:" + *source;
++    if (*kind == "favorite") {
++      const auto* home = entry->FindString("home");
++      if (home && GURL(*home).SchemeIsHTTPOrHTTPS())
++        tab->extra_data[spaces::kSessionPinHomeKey] = *home;
++    }
+     const bool focused = selected && source && *selected == *source &&
+                          (tab->pinned || *space == *active);
+     if (focused || (window->selected_tab_index < 0 && *space == *active && !tab->pinned))
+diff --git a/chrome/browser/ui/spaces/space_model.cc b/chrome/browser/ui/spaces/space_model.cc
+index 8f6b3b5..b120051 100644
+--- a/chrome/browser/ui/spaces/space_model.cc
++++ b/chrome/browser/ui/spaces/space_model.cc
+@@ -10,6 +10,7 @@
+ #include <utility>
+ #include <vector>
+ 
++#include "base/auto_reset.h"
+ #include "base/check.h"
+ #include "base/functional/bind.h"
+ #include "base/json/json_reader.h"
+@@ -23,7 +24,10 @@
+ #include "chrome/browser/ui/tabs/tab_strip_prefs.h"
+ #include "components/prefs/pref_change_registrar.h"
+ #include "components/prefs/pref_service.h"
++#include "chrome/browser/sessions/session_restore.h"
+ #include "chrome/browser/sessions/session_service.h"
++#include "chrome/browser/ui/browser_tabrestore.h"
++#include "components/sessions/core/serialized_navigation_entry.h"
+ #include "chrome/browser/sessions/session_service_factory.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/browser_init_state.h"
+@@ -158,6 +162,14 @@ SpaceModel::SpaceModel(BrowserWindowInterface& browser) : SpaceModel() {
+   for (int i = 0; i < tab_strip_model_->count(); ++i) {
+     SpaceForTab(tab_strip_model_->GetTabAtIndex(i));
+   }
++  if (shared_observer_ && shared_prefs_->FindPreference(tabs::kBrowsrSharedPins)) {
++    pin_window_ = &browser;
++    shared_observer_->Add(tabs::kBrowsrSharedPins,
++        base::BindRepeating(&SpaceModel::QueuePinReconcile, base::Unretained(this)));
++    pin_restore_subscription_ = SessionRestore::RegisterOnSessionRestoredCallback(
++        base::BindRepeating(&SpaceModel::OnPinsRestoreFinished, weak_factory_.GetWeakPtr()));
++    QueuePinReconcile();
++  }
+ }
+ 
+ SpaceModel::~SpaceModel() {
+@@ -222,6 +234,10 @@ void SpaceModel::AppendRebuildCommands(
+     }
+     commands->push_back(sessions::CreateAddTabExtraDataCommand(
+         tab_id, kSessionTabSpaceKey, model->SpaceForTab(tab).ToString()));
++    const auto pin_id = SharedPinIdentity::Read(tab->GetContents());
++    if (!pin_id.empty())
++      commands->push_back(sessions::CreateAddTabExtraDataCommand(
++          tab_id, kSessionPinIdKey, pin_id));
+     if (model->IsSpacePinned(tab)) {
+       commands->push_back(sessions::CreateAddTabExtraDataCommand(
+           tab_id, kSessionTabSpacePinKey, "1"));
+@@ -635,6 +651,20 @@ void SpaceModel::OnTabStripModelChanged(
+     TabStripModel* tab_strip_model,
+     const TabStripModelChange& change,
+     const TabStripSelectionChange& selection) {
++  if (pin_window_) {
++    if (change.type() == TabStripModelChange::Type::kReplaced) {
++      const auto* replace = change.GetReplace();
++      SharedPinIdentity::Write(replace->new_contents,
++                               SharedPinIdentity::Read(replace->old_contents));
++    }
++    if (change.type() == TabStripModelChange::Type::kMoved && !applying_pins_) {
++      const auto* moved = change.GetMove()->tab.get();
++      if (moved && (moved->IsPinned() || IsSpacePinned(moved)))
++        publish_pin_order_ = true;
++    }
++    if (change.type() != TabStripModelChange::Type::kSelectionOnly)
++      QueuePinReconcile();
++  }
+   // Remember where the user is in the active Space, but only a tab that is
+   // really in it: an essentials tab is in every Space and remembering it would
+   // make every Space reopen on the same tab.
+@@ -799,6 +829,7 @@ void SpaceModel::SetSpaceForTab(tabs::TabInterface* tab, const SpaceId& id) {
+   }
+   tab_spaces_.insert_or_assign(tab->GetHandle(), id);
+   SaveTabToSession(tab, id);
++  PublishPinChange(tab);
+   observers_.Notify(&Observer::OnTabSpaceChanged, tab);
+ }
+ 
+@@ -847,6 +878,7 @@ void SpaceModel::SetSpacePinned(tabs::TabInterface* tab, bool pinned) {
+     space_pinned_.erase(tab->GetHandle());
+     pin_homes_.erase(tab->GetHandle());
+   }
++  PublishPinChange(tab);
+   observers_.Notify(&Observer::OnTabSpaceChanged, tab);
+   if (session_service_ && session_id_.is_valid()) {
+     if (content::WebContents* const contents = tab->GetContents()) {
+@@ -862,6 +894,220 @@ void SpaceModel::SetSpacePinned(tabs::TabInterface* tab, bool pinned) {
+   }
+ }
+ 
++void SpaceModel::SavePinIdentity(tabs::TabInterface* tab, const std::string& id) {
++  SharedPinIdentity::Write(tab->GetContents(), id);
++  const auto tab_id = sessions::SessionTabHelper::IdForTab(tab->GetContents());
++  if (session_service_ && session_id_.is_valid() && tab_id.is_valid())
++    session_service_->AddTabExtraData(session_id_, tab_id, kSessionPinIdKey, id);
++}
++
++void SpaceModel::OnPinsRestoreFinished(Profile* profile, int) {
++  if (pin_window_ && pin_window_->GetProfile() == profile)
++    QueuePinReconcile();
++}
++
++void SpaceModel::QueuePinReconcile() {
++  if (!pin_window_ || applying_pins_ || pin_reconcile_queued_) return;
++  pin_reconcile_queued_ = true;
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(&SpaceModel::ReconcilePins, weak_factory_.GetWeakPtr()));
++}
++
++void SpaceModel::OnTabChangedAt(tabs::TabInterface* tab, TabChangeType) {
++  // A new pin can initially have no committed address.
++  if (pin_window_ && (tab->IsPinned() || IsSpacePinned(tab)) &&
++      SharedPinIdentity::Read(tab->GetContents()).empty())
++    QueuePinReconcile();
++}
++
++void SpaceModel::OnTabPinnedStateChanged(tabs::TabInterface* tab, int) {
++  PublishPinChange(tab);
++}
++
++void SpaceModel::PublishPinChange(tabs::TabInterface* tab) {
++  if (!pin_window_ || applying_pins_ || !tab_strip_model_ ||
++      tab_strip_model_->closing_all() || !tab->GetContents() ||
++      SessionRestore::IsRestoring(pin_window_->GetProfile())) return;
++  auto* contents = tab->GetContents();
++  auto id = SharedPinIdentity::Read(contents);
++  const bool favorite = tab->IsPinned();
++  if (id.empty() && !favorite && !IsSpacePinned(tab)) return;
++  const auto& saved = shared_prefs_->GetDict(tabs::kBrowsrSharedPins);
++  auto next = saved.Clone();
++  auto* records = next.EnsureDict("records");
++  auto* order = next.EnsureList("order");
++  auto* removed = next.EnsureDict("removed");
++  if (!favorite && !IsSpacePinned(tab)) {
++    records->Remove(id);
++    order->EraseValue(base::Value(id));
++    removed->Set(id, true);
++    SavePinIdentity(tab, {});
++  } else {
++    if (!id.empty() && removed->contains(id)) {
++      // An old session is still carrying a pin deleted in a different window.
++      QueuePinReconcile();
++      return;
++    }
++    if (id.empty()) id = base::Token::CreateRandom().ToString();
++    const auto* prior = records->FindDict(id);
++    GURL home = PinHome(tab);
++    if (!home.is_valid() && prior && prior->FindString("home"))
++      home = GURL(*prior->FindString("home"));
++    if (!home.is_valid()) {
++      if (const auto* data = TabSpaceRestoreData::FromWebContents(contents))
++        home = GURL(data->pin_home());
++    }
++    if (!home.is_valid()) home = contents->GetVisibleURL();
++    if (!home.is_valid() || home.SchemeIs("javascript") ||
++        home.SchemeIs("data") || home.SchemeIs("blob")) return;
++    auto entry = prior ? prior->Clone() : base::DictValue();
++    entry.Set("favorite", favorite);
++    entry.Set("space", SpaceForTab(tab).ToString());
++    entry.Set("home", home.spec());
++    if (!prior) {
++      entry.Set("title", base::UTF16ToUTF8(contents->GetTitle()));
++      order->Append(id);
++    }
++    records->Set(id, std::move(entry));
++    if (SharedPinIdentity::Read(contents) != id)
++      SavePinIdentity(tab, id);
++  }
++  if (next != saved)
++    shared_prefs_->SetDict(tabs::kBrowsrSharedPins, std::move(next));
++}
++
++void SpaceModel::ReconcilePins() {
++  pin_reconcile_queued_ = false;
++  auto* strip = tab_strip_model_.get();
++  if (!pin_window_ || !strip || strip->empty() || strip->closing_all() ||
++      SessionRestore::IsRestoring(pin_window_->GetProfile())) return;
++  // First adopt pre-catalog sessions and newly created pins. A URL is not an
++  // identity: two deliberately separate pins may have the same address.
++  for (int i = 0; i < strip->count(); ++i) {
++    auto* tab = strip->GetTabAtIndex(i);
++    if (!tab->IsPinned() && !IsSpacePinned(tab)) continue;
++    const auto id = SharedPinIdentity::Read(tab->GetContents());
++    const auto& catalog = shared_prefs_->GetDict(tabs::kBrowsrSharedPins);
++    const auto* records = catalog.FindDict("records");
++    const auto* removed = catalog.FindDict("removed");
++    if (id.empty() || ((!records || !records->contains(id)) &&
++                       (!removed || !removed->contains(id))))
++      PublishPinChange(tab);
++  }
++  auto catalog = shared_prefs_->GetDict(tabs::kBrowsrSharedPins).Clone();
++  const auto* records = catalog.FindDict("records");
++  auto* order = catalog.FindList("order");
++  if (!records || !order) return;
++  base::AutoReset<bool> guard(&applying_pins_, true);
++  const auto* removed = catalog.FindDict("removed");
++  std::map<std::string, tabs::TabHandle> existing;
++  std::vector<tabs::TabHandle> snapshot;
++  for (int i = 0; i < strip->count(); ++i)
++    snapshot.push_back(strip->GetTabAtIndex(i)->GetHandle());
++  for (auto handle : snapshot) {
++    auto* tab = handle.Get();
++    if (!tab) continue;
++    const auto id = SharedPinIdentity::Read(tab->GetContents());
++    if (id.empty()) continue;
++    const auto* entry = records->FindDict(id);
++    if (!entry) {
++      if (removed && removed->contains(id)) {
++        if (tab->IsPinned())
++          strip->SetTabPinned(strip->GetIndexOfTab(tab), false);
++        SetSpacePinned(tab, false);
++        SavePinIdentity(tab, {});
++      }
++      continue;
++    }
++    existing.emplace(id, handle);
++    const bool favorite = entry->FindBool("favorite").value_or(false);
++    if (auto* space = entry->FindString("space")) {
++      if (auto token = base::Token::FromString(*space))
++        SetSpaceForTab(tab, SpaceId::FromRawToken(*token));
++    }
++    if (tab->IsPinned() != favorite)
++      strip->SetTabPinned(strip->GetIndexOfTab(tab), favorite);
++    SetSpacePinned(tab, !favorite);
++    if (!favorite) {
++      if (auto* home = entry->FindString("home"))
++        pin_homes_.insert_or_assign(handle, GURL(*home));
++    }
++  }
++  bool added = false;
++  for (const auto& value : *order) {
++    if (!value.is_string() || existing.contains(value.GetString())) continue;
++    const std::string& id = value.GetString();
++    const auto* entry = records->FindDict(id);
++    if (!entry) continue;
++    const auto* address = entry->FindString("home");
++    const auto* space = entry->FindString("space");
++    if (!address || !space) continue;
++    GURL home(*address);
++    if (!home.is_valid() || home.SchemeIs("javascript") ||
++        home.SchemeIs("data") || home.SchemeIs("blob")) continue;
++    auto token = base::Token::FromString(*space);
++    if (!token || !GetSpace(SpaceId::FromRawToken(*token))) continue;
++    const bool favorite = entry->FindBool("favorite").value_or(false);
++    sessions::SerializedNavigationEntry nav;
++    nav.set_index(0);
++    nav.set_virtual_url(home);
++    if (auto* title = entry->FindString("title"))
++      nav.set_title(base::UTF8ToUTF16(*title));
++    std::map<std::string, std::string> extra = {
++        {kSessionPinIdKey, id}, {kSessionPinHomeKey, *address},
++        {kSessionTabSpaceKey, *space}, {kSessionTabSpacePinKey, favorite ? "0" : "1"}};
++    auto* contents = chrome::AddRestoredTab(
++        pin_window_, base::span_from_ref(nav),
++        favorite ? strip->IndexOfFirstNonPinnedTab() : strip->count(), 0, {},
++        std::nullopt, false, favorite, {}, {}, nullptr, {}, extra, true, std::nullopt);
++    if (auto* tab = contents ? tabs::TabInterface::GetFromContents(contents) : nullptr) {
++      existing.emplace(id, tab->GetHandle());
++      added = true;
++    }
++  }
++  // Publish a user's reorder only when every item is represented locally.
++  // Otherwise the incoming catalog may contain a concurrent addition.
++  if (std::exchange(publish_pin_order_, false) && !added &&
++      existing.size() == order->size()) {
++    base::ListValue new_order;
++    for (int i = 0; i < strip->count(); ++i) {
++      auto id = SharedPinIdentity::Read(strip->GetWebContentsAt(i));
++      if (existing.contains(id)) new_order.Append(id);
++    }
++    if (new_order.size() == order->size() && new_order != *order) {
++      catalog.Set("order", std::move(new_order));
++      shared_prefs_->SetDict(tabs::kBrowsrSharedPins, std::move(catalog));
++      return;
++    }
++  }
++  // Restore ordering inside each native tier while leaving grouped and split
++  // tabs intact. Their positions belong to Chromium's group/split models.
++  for (bool favorite : {true, false}) {
++    std::vector<int> positions;
++    std::vector<tabs::TabHandle> desired;
++    for (int i = 0; i < strip->count(); ++i) {
++      auto* tab = strip->GetTabAtIndex(i);
++      if (tab->IsPinned() == favorite && !tab->GetGroup() && !tab->GetSplit() &&
++          existing.contains(SharedPinIdentity::Read(tab->GetContents())))
++        positions.push_back(i);
++    }
++    for (const auto& v : *order) {
++      if (!v.is_string()) continue;
++      auto found = existing.find(v.GetString());
++      if (found == existing.end()) continue;
++      auto* tab = found->second.Get();
++      if (tab && tab->IsPinned() == favorite && !tab->GetGroup() && !tab->GetSplit())
++        desired.push_back(found->second);
++    }
++    if (positions.size() != desired.size()) continue;
++    for (size_t n = 0; n < desired.size(); ++n) {
++      int from = strip->GetIndexOfTab(desired[n].Get());
++      if (from >= 0 && from != positions[n])
++        strip->MoveWebContentsAt(from, positions[n], false);
++    }
++  }
++}
++
+ base::ListValue SpaceModel::EncodeDefinitions() const {
+   base::ListValue list;
+   for (const auto& space : spaces_) {
+diff --git a/chrome/browser/ui/spaces/space_model.h b/chrome/browser/ui/spaces/space_model.h
+index 5e89892..7fcbdd8 100644
+--- a/chrome/browser/ui/spaces/space_model.h
++++ b/chrome/browser/ui/spaces/space_model.h
+@@ -12,6 +12,7 @@
+ #include <string>
+ #include <vector>
+ 
++#include "base/callback_list.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/weak_ptr.h"
+ #include "base/observer_list.h"
+@@ -28,6 +29,7 @@
+ class BrowserWindowInterface;
+ class PrefChangeRegistrar;
+ class PrefService;
++class Profile;
+ class SessionService;
+ 
+ namespace base {
+@@ -194,6 +196,19 @@ class SpaceModel : public TabStripModelObserver {
+   void OnTabStripModelDestroyed(TabStripModel* tab_strip_model) override;
+ 
+  private:
++  void OnTabPinnedStateChanged(tabs::TabInterface* tab, int index) override;
++  void OnTabChangedAt(tabs::TabInterface* tab, TabChangeType change) override;
++  void QueuePinReconcile();
++  void ReconcilePins();
++  void OnPinsRestoreFinished(Profile* profile, int count);
++  void SavePinIdentity(tabs::TabInterface* tab, const std::string& id);
++  void PublishPinChange(tabs::TabInterface* tab);
++  raw_ptr<BrowserWindowInterface> pin_window_ = nullptr;
++  bool pin_reconcile_queued_ = false;
++  bool applying_pins_ = false;
++  bool publish_pin_order_ = false;
++  base::CallbackListSubscription pin_restore_subscription_;
++
+   base::ListValue EncodeDefinitions() const;
+   void InitializeSharedSpaces(PrefService* prefs);
+   void PublishDefinitions(bool provisional = false);
+diff --git a/chrome/browser/ui/spaces/tab_space_restore_data.cc b/chrome/browser/ui/spaces/tab_space_restore_data.cc
+index 20b9d91..45a7048 100644
+--- a/chrome/browser/ui/spaces/tab_space_restore_data.cc
++++ b/chrome/browser/ui/spaces/tab_space_restore_data.cc
+@@ -11,6 +11,21 @@
+ 
+ namespace spaces {
+ 
++SharedPinIdentity::SharedPinIdentity(content::WebContents* contents)
++    : content::WebContentsUserData<SharedPinIdentity>(*contents) {}
++SharedPinIdentity::~SharedPinIdentity() = default;
++WEB_CONTENTS_USER_DATA_KEY_IMPL(SharedPinIdentity);
++
++std::string SharedPinIdentity::Read(content::WebContents* contents) {
++  auto* data = contents ? FromWebContents(contents) : nullptr;
++  return data ? data->id_ : std::string();
++}
++
++void SharedPinIdentity::Write(content::WebContents* contents, std::string id) {
++  if (contents)
++    GetOrCreateForWebContents(contents)->id_ = std::move(id);
++}
++
+ TabSpaceRestoreData::TabSpaceRestoreData(content::WebContents* contents,
+                                          std::string space_id,
+                                          bool space_pinned, std::string pin_home)
+@@ -23,6 +38,9 @@ TabSpaceRestoreData::~TabSpaceRestoreData() = default;
+ void RestoreSpaceFromExtraData(
+     content::WebContents* web_contents,
+     const std::map<std::string, std::string>& extra_data) {
++  const auto id = extra_data.find(kSessionPinIdKey);
++  if (id != extra_data.end() && id->second.size() <= 4096)
++    SharedPinIdentity::Write(web_contents, id->second);
+   const auto it = extra_data.find(kSessionTabSpaceKey);
+   if (it == extra_data.end() || it->second.empty()) {
+     return;
+diff --git a/chrome/browser/ui/spaces/tab_space_restore_data.h b/chrome/browser/ui/spaces/tab_space_restore_data.h
+index d13a16c..89d90d7 100644
+--- a/chrome/browser/ui/spaces/tab_space_restore_data.h
++++ b/chrome/browser/ui/spaces/tab_space_restore_data.h
+@@ -19,6 +19,20 @@ namespace spaces {
+ // The key a tab's Space is written under in the session's per-tab extra data.
+ inline constexpr char kSessionTabSpaceKey[] = "stedding.space";
+ 
++inline constexpr char kSessionPinIdKey[] = "browsr.pin.id";
++
++class SharedPinIdentity : public content::WebContentsUserData<SharedPinIdentity> {
++ public:
++  static std::string Read(content::WebContents* contents);
++  static void Write(content::WebContents* contents, std::string id);
++  ~SharedPinIdentity() override;
++ private:
++  friend class content::WebContentsUserData<SharedPinIdentity>;
++  explicit SharedPinIdentity(content::WebContents* contents);
++  std::string id_;
++  WEB_CONTENTS_USER_DATA_KEY_DECL();
++};
++
+ inline constexpr char kSessionPinHomeKey[] = "browsr.pin.home";
+ 
+ // Carries a restored tab's Space from session restore to the SpaceModel.
+diff --git a/chrome/browser/ui/tabs/tab_strip_prefs.cc b/chrome/browser/ui/tabs/tab_strip_prefs.cc
+index 1f868ca..fa6a329 100644
+--- a/chrome/browser/ui/tabs/tab_strip_prefs.cc
++++ b/chrome/browser/ui/tabs/tab_strip_prefs.cc
+@@ -26,6 +26,7 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
+   registry->RegisterBooleanPref(prefs::kEverythingMenuPinnedToTabstrip, true);
+   registry->RegisterBooleanPref(prefs::kTabScrollButtonsPinnedToTabstrip, true);
+   registry->RegisterDictionaryPref(kBrowsrSharedSpaces);
++  registry->RegisterDictionaryPref(kBrowsrSharedPins);
+   registry->RegisterBooleanPref(prefs::kVerticalTabsEnabled, true);
+   registry->RegisterBooleanPref(prefs::kVerticalTabsExpandOnHoverEnabled, true);
+   registry->RegisterBooleanPref(prefs::kVerticalTabsEnabledFirstTime, false);
+diff --git a/chrome/browser/ui/tabs/tab_strip_prefs.h b/chrome/browser/ui/tabs/tab_strip_prefs.h
+index 3f0081d..44b2cad 100644
+--- a/chrome/browser/ui/tabs/tab_strip_prefs.h
++++ b/chrome/browser/ui/tabs/tab_strip_prefs.h
+@@ -14,6 +14,7 @@ class BrowserWindowInterface;
+ 
+ namespace tabs {
+ 
++inline constexpr char kBrowsrSharedPins[] = "browsr.pins.catalog";
+ inline constexpr char kBrowsrSharedSpaces[] = "browsr.spaces.catalog";
+ 
+ enum class TabSearchPosition {

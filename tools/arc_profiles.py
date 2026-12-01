@@ -8,6 +8,54 @@ import sqlite3
 import tempfile
 
 
+def extension_inventory(profile):
+    """Identify unpacked, versioned extension manifests without loading their code."""
+    root = profile / "Extensions"
+    if not root.is_dir() or root.resolve() != root.absolute():
+        return []
+    records = []
+    for directory in sorted(root.iterdir()):
+        if (not re.fullmatch("[a-p]{32}", directory.name) or not directory.is_dir()
+                or directory.resolve() != directory.absolute()):
+            continue
+        available = []
+        for version in directory.iterdir():
+            manifest_path = version / "manifest.json"
+            if not re.fullmatch(r"\d+(?:\.\d+){0,3}(?:_\d+)?", version.name):
+                continue
+            if not manifest_path.is_file() or manifest_path.resolve() != manifest_path.absolute():
+                continue
+            try:
+                manifest = json.loads(manifest_path.read_bytes())
+                number = manifest["version"]
+                if not re.fullmatch(r"\d+(?:\.\d+){0,3}", number):
+                    continue
+                available.append((tuple(map(int, number.split("."))), version, manifest))
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+        if not available:
+            records.append({"id": directory.name, "status": "No readable versioned manifest"})
+            continue
+        available.sort(key=lambda item: (item[0], item[1].name), reverse=True)
+        _, version, manifest = available[0]
+        name = manifest.get("name", "")
+        locale = manifest.get("default_locale", "")
+        message = re.fullmatch(r"__MSG_(\w+)__", name) if isinstance(name, str) else None
+        if message and isinstance(locale, str) and re.fullmatch(r"[\w-]+", locale):
+            strings = version / "_locales" / locale / "messages.json"
+            if strings.resolve() == strings.absolute():
+                try:
+                    localized = {k.lower(): v for k, v in json.loads(strings.read_bytes()).items()}
+                    name = localized[message.group(1).lower()]["message"]
+                except (OSError, KeyError, ValueError, AttributeError, TypeError):
+                    pass
+        store = manifest.get("update_url") == "https://clients2.google.com/service/update2/crx"
+        records.append({"id": directory.name, "name": name, "version": manifest["version"],
+                        "versions_on_disk": list(dict.fromkeys(item[2]["version"] for item in available)),
+                        "store": "Chrome Web Store" if store else "Unverified source"})
+    return records
+
+
 def count_bookmarks(path):
     roots = json.loads(path.read_bytes())["roots"]
     stack = list(roots.values())

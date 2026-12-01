@@ -3,10 +3,20 @@ from pathlib import Path
 import unittest
 
 from tools.arc_import import inspect_workspace
-from tools.arc_transfer import build_transfer, write_transfer
+from tools.arc_transfer import archive_transfer, build_transfer, write_transfer
 
 
 class TransferTest(unittest.TestCase):
+    def test_archive_maps_known_internal_pages_and_holds_other_local_schemes(self):
+        addresses = ["about:blank", "arc://history/", "arc://extensions/?id=" + "a" * 32,
+                     "arc://quit/", "arc://history.example/", "file:///private.txt", "javascript:void(0)"]
+        rows = [{"id": str(i), "item": {"home": address}} for i, address in enumerate(addresses)]
+        records, status = archive_transfer(rows, {}, None)
+        self.assertEqual([entry["url"] for entry in records], [
+            "about:blank", "chrome://history/", "chrome://extensions/?id=" + "a" * 32])
+        self.assertEqual(records[1]["source_url"], "arc://history/")
+        self.assertEqual(list(status.values()).count("held"), 4)
+
     def test_keeps_order_distinct_pins_and_inert_archive(self):
         row = {"data": {"tab": {"savedURL": "https://example.org/"}}}
         source = {"spaces": ["s", {"profile": {"default": {}}, "title": "Work",
@@ -45,6 +55,20 @@ class TransferTest(unittest.TestCase):
                               None, {"windows": [{"id": "w", "focusedSpaceID": "s",
                                                    "sidebarWidth": 221.98, "sidebarMode": "anchored"}]})
         self.assertEqual(build_transfer(w, "s")["sidebar"], {"width": 222, "collapsed": False})
+
+    def test_import_preserves_space_emoji_and_focused_favorite(self):
+        row = {"data": {"tab": {"savedURL": "https://example.org/"}}}
+        source = {"spaces": ["a", {"customInfo": {"iconType": {"emoji_v2": "👩‍💻", "emoji": 128105}}},
+                             "b", {"customInfo": {"iconType": {"emoji": 127891}}}],
+                  "topAppsContainerIDs": [None, "tiles"],
+                  "items": ["tiles", {"childrenIds": ["first", "second"]}, "first", row, "second", row]}
+        window = {"id": "w", "focusedSpaceID": "b", "contents": {
+            "splitViewState": {"focusedContentID": "pane", "windowContentIDs": ["pane"]},
+            "windowContentSidebarItemMap": {"keysToValues": ["pane", "second"]}}}
+        workspace = inspect_workspace({"sidebar": {"containers": [source]}}, None, {"windows": [window]})
+        result = build_transfer(workspace)
+        self.assertEqual([s["icon"] for s in result["spaces"]], ["👩‍💻", "🎓"])
+        self.assertEqual(result["selected"], "second")
 
     def test_without_space_selects_only_an_unambiguous_profile(self):
         rows = ["first", {"profile": {"default": {}}}, "other", {"profile": {"default": {}}}]

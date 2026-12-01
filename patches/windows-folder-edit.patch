@@ -1,0 +1,435 @@
+diff --git a/chrome/browser/ui/spaces/space_model.cc b/chrome/browser/ui/spaces/space_model.cc
+index 6e9602a..b5555b9 100644
+--- a/chrome/browser/ui/spaces/space_model.cc
++++ b/chrome/browser/ui/spaces/space_model.cc
+@@ -901,6 +901,118 @@ bool SpaceModel::IsSpacePinned(const tabs::TabInterface* tab) const {
+   return tab && space_pinned_.contains(tab->GetHandle());
+ }
+ 
++namespace {
++size_t FindRow(const base::ListValue& rows, const std::string& id) {
++  for (size_t i = 0; i < rows.size(); ++i) {
++    const auto* row = rows[i].GetIfDict();
++    const auto* identity = row ? row->FindString("id") : nullptr;
++    if (identity && *identity == id) return i;
++  }
++  return rows.size();
++}
++
++size_t AfterFolder(const base::ListValue& rows, size_t index) {
++  const int depth = rows[index].GetDict().FindInt("depth").value_or(0);
++  ++index;
++  for (; index < rows.size(); ++index) {
++    const auto* row = rows[index].GetIfDict();
++    if (!row || row->FindInt("depth").value_or(0) <= depth) break;
++  }
++  return index;
++}
++}  // namespace
++
++const base::ListValue* SpaceModel::FolderRows() const {
++  return shared_prefs_ ? shared_prefs_->GetDict(tabs::kBrowsrFolderRows)
++                             .FindList(active_id_.ToString()) : nullptr;
++}
++
++void SpaceModel::NameFolder(const std::string& id, const std::string& parent,
++                            const std::string& name) {
++  if (!shared_prefs_ || name.empty()) return;
++  auto next = shared_prefs_->GetDict(tabs::kBrowsrFolderRows).Clone();
++  auto* rows = next.EnsureList(active_id_.ToString());
++  if (!id.empty()) {
++    const auto pos = FindRow(*rows, id);
++    if (pos == rows->size() || !(*rows)[pos].GetDict().FindString("folder")) return;
++    (*rows)[pos].GetDict().Set("folder", name);
++  } else {
++    auto* tab = tab_strip_model_ ? tab_strip_model_->GetActiveTab() : nullptr;
++    bool pin = !tab || tab->IsPinned() || IsSpacePinned(tab);
++    size_t pos = rows->size();
++    int depth = 0;
++    if (!parent.empty()) {
++      const auto index = FindRow(*rows, parent);
++      if (index == rows->size()) return;
++      const auto& row = (*rows)[index].GetDict();
++      if (!row.FindString("folder")) return;
++      depth = row.FindInt("depth").value_or(0) + 1;
++      pin = row.FindBool("pin").value_or(false);
++      pos = AfterFolder(*rows, index);
++    }
++    base::DictValue row;
++    row.Set("folder", name);
++    row.Set("id", "folder:" + base::Token::CreateRandom().ToString());
++    row.Set("depth", depth);
++    row.Set("pin", pin);
++    rows->Insert(rows->begin() + pos, base::Value(std::move(row)));
++  }
++  shared_prefs_->SetDict(tabs::kBrowsrFolderRows, std::move(next));
++}
++
++bool SpaceModel::ActiveTabInFolder() const {
++  auto* tab = tab_strip_model_ ? tab_strip_model_->GetActiveTab() : nullptr;
++  const auto* rows = FolderRows();
++  if (!tab || tab->IsPinned() || !rows) return false;
++  const auto pos = FindRow(*rows, SharedPinIdentity::ArcItem(tab->GetContents()));
++  return pos < rows->size() && (*rows)[pos].GetDict().FindInt("depth").value_or(0) > 0;
++}
++
++void SpaceModel::MoveActiveTabToFolder(const std::string& folder) {
++  auto* tab = tab_strip_model_ ? tab_strip_model_->GetActiveTab() : nullptr;
++  if (!shared_prefs_ || !tab || tab->IsPinned() || !tab->GetContents() ||
++      SpaceForTab(tab) != active_id_) return;
++  auto next = shared_prefs_->GetDict(tabs::kBrowsrFolderRows).Clone();
++  auto* rows = next.EnsureList(active_id_.ToString());
++  auto id = SharedPinIdentity::ArcItem(tab->GetContents());
++  if (folder.empty() && !ActiveTabInFolder()) return;
++  if (!folder.empty()) {
++    auto destination = FindRow(*rows, folder);
++    if (destination == rows->size() ||
++        !(*rows)[destination].GetDict().FindString("folder")) return;
++  }
++  if (id.empty()) id = "tab:" + base::Token::CreateRandom().ToString();
++  for (auto [space, value] : next) {
++    if (auto* list = value.GetIfList()) {
++      list->EraseIf([&](const base::Value& entry) {
++        const auto* row = entry.GetIfDict();
++        return row && !row->FindString("folder") && row->FindString("id") &&
++               *row->FindString("id") == id;
++      });
++    }
++  }
++  bool pin = IsSpacePinned(tab);
++  size_t pos = rows->size();
++  int depth = 0;
++  if (!folder.empty()) {
++    const auto index = FindRow(*rows, folder);
++    const auto& destination = (*rows)[index].GetDict();
++    depth = destination.FindInt("depth").value_or(0) + 1;
++    pin = destination.FindBool("pin").value_or(false);
++    pos = AfterFolder(*rows, index);
++  }
++  base::DictValue item;
++  item.Set("id", id);
++  item.Set("depth", depth);
++  item.Set("pin", pin);
++  rows->Insert(rows->begin() + pos, base::Value(std::move(item)));
++  SharedPinIdentity::SetArcItem(tab->GetContents(), id);
++  SaveTabToSession(tab, active_id_);
++  SetSpacePinned(tab, pin);
++  if (pin) PublishPinChange(tab);
++  shared_prefs_->SetDict(tabs::kBrowsrFolderRows, std::move(next));
++}
++
+ void SpaceModel::SetSpacePinned(tabs::TabInterface* tab, bool pinned) {
+   if (!tab) {
+     return;
+@@ -1003,6 +1115,8 @@ void SpaceModel::PublishPinChange(tabs::TabInterface* tab) {
+     if (!home.is_valid() || home.SchemeIs("javascript") ||
+         home.SchemeIs("data") || home.SchemeIs("blob")) return;
+     auto entry = prior ? prior->Clone() : base::DictValue();
++    const auto item = SharedPinIdentity::ArcItem(contents);
++    if (!item.empty()) entry.Set("folder_item", item);
+     entry.Set("favorite", favorite);
+     entry.Set("space", SpaceForTab(tab).ToString());
+     entry.Set("home", home.spec());
+@@ -1062,6 +1176,11 @@ void SpaceModel::ReconcilePins() {
+       continue;
+     }
+     existing.emplace(id, handle);
++    if (const auto* item = entry->FindString("folder_item");
++        item && SharedPinIdentity::ArcItem(tab->GetContents()) != *item) {
++      SharedPinIdentity::SetArcItem(tab->GetContents(), *item);
++      SaveTabToSession(tab, SpaceForTab(tab));
++    }
+     const bool favorite = entry->FindBool("favorite").value_or(false);
+     if (auto* space = entry->FindString("space")) {
+       if (auto token = base::Token::FromString(*space))
+@@ -1098,6 +1217,8 @@ void SpaceModel::ReconcilePins() {
+     std::map<std::string, std::string> extra = {
+         {kSessionPinIdKey, id}, {kSessionPinHomeKey, *address},
+         {kSessionTabSpaceKey, *space}, {kSessionTabSpacePinKey, favorite ? "0" : "1"}};
++    if (const auto* item = entry->FindString("folder_item"))
++      extra.emplace(kSessionArcItemKey, *item);
+     auto* contents = chrome::AddRestoredTab(
+         pin_window_, base::span_from_ref(nav),
+         favorite ? strip->IndexOfFirstNonPinnedTab() : strip->count(), 0, {},
+diff --git a/chrome/browser/ui/spaces/space_model.h b/chrome/browser/ui/spaces/space_model.h
+index 1183f82..8244620 100644
+--- a/chrome/browser/ui/spaces/space_model.h
++++ b/chrome/browser/ui/spaces/space_model.h
+@@ -180,6 +180,10 @@ class SpaceModel : public TabStripModelObserver {
+   // the essentials row and sit above every Space.
+   GURL PinHome(const tabs::TabInterface* tab) const;
+   bool IsSpacePinned(const tabs::TabInterface* tab) const;
++  const base::ListValue* FolderRows() const;
++  void NameFolder(const std::string& id, const std::string& parent, const std::string& name);
++  void MoveActiveTabToFolder(const std::string& folder);
++  bool ActiveTabInFolder() const;
+   void SetSpacePinned(tabs::TabInterface* tab, bool pinned);
+ 
+   // True if `tab` is in the active Space, and so should be visible. Essentials
+diff --git a/chrome/browser/ui/views/spaces/space_switcher_view.cc b/chrome/browser/ui/views/spaces/space_switcher_view.cc
+index 61dd454..1cff7d4 100644
+--- a/chrome/browser/ui/views/spaces/space_switcher_view.cc
++++ b/chrome/browser/ui/views/spaces/space_switcher_view.cc
+@@ -5,18 +5,22 @@
+ #include "chrome/browser/ui/views/spaces/space_switcher_view.h"
+ 
+ #include <array>
++#include "base/strings/string_util.h"
++#include "base/values.h"
+ #include <memory>
+ #include <string>
+ #include <utility>
+ 
+ #include "base/functional/bind.h"
+ #include "chrome/app/chrome_command_ids.h"
++#include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/browser_commands.h"
+ #include "ui/base/mojom/menu_source_type.mojom.h"
+ #include "ui/color/color_id.h"
+ #include "ui/color/color_provider.h"
+ #include "ui/compositor/layer.h"
+ #include "ui/views/border.h"
++#include "ui/views/accessibility/view_accessibility.h"
+ #include "ui/views/controls/scroll_view.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/utf_string_conversions.h"
+@@ -136,6 +140,14 @@ class SwatchSource : public gfx::CanvasImageSource {
+ // Command ids: the icon choices occupy a block, then the rest.
+ constexpr int kFirstIconCommand = 100;
+ constexpr int kNewSpaceCommand = 148;
++constexpr int kNewFolder = 210;
++constexpr int kUnfileTab = 211;
++constexpr int kMoveFolderMenu = 212;
++constexpr int kRenameFolderMenu = 213;
++constexpr int kChildFolderMenu = 214;
++// Leaves room for Chromium command IDs in the same shelf menu.
++constexpr int kFolderActionBase = 100000;
++enum FolderAction { kMoveTo, kRename, kNewChild, kActionCount };
+ constexpr int kMoveTabHereCommand = 149;
+ constexpr int kFirstColorCommand = 150;
+ constexpr int kRenameSpaceCommand = 199;
+@@ -334,6 +346,7 @@ void SpaceSwitcherView::ShowActionMenu(bool library) {
+   } else {
+     menu_model_->AddItem(IDC_NEW_TAB, u"New Tab");
+     menu_model_->AddItem(kNewSpaceCommand, u"New Space");
++    if (!browser_->GetProfile()->IsOffTheRecord()) AddFolderActions();
+     menu_model_->AddItem(IDC_NEW_WINDOW, u"New Window");
+   }
+   const auto* anchor = library ? icon_row_->children().front().get()
+@@ -345,6 +358,56 @@ void SpaceSwitcherView::ShowActionMenu(bool library) {
+ }
+ 
+ 
++void SpaceSwitcherView::AddFolderActions() {
++  folder_menus_.clear();
++  menu_folders_.clear();
++  menu_model_->AddItem(kNewFolder, u"New Folder");
++  const auto* rows = model_->FolderRows();
++  if (!rows) return;
++  for (int i = 0; i < kActionCount; ++i)
++    folder_menus_.push_back(std::make_unique<ui::SimpleMenuModel>(this));
++  // Both sections have their own roots even when newly edited rows follow rows
++  // from the other section. Display paths disambiguate nested names.
++  std::vector<std::u16string> pinned_ancestors, today_ancestors;
++  for (const auto& value : *rows) {
++    const auto* row = value.GetIfDict();
++    if (!row) continue;
++    const auto* name = row->FindString("folder");
++    const auto* id = row->FindString("id");
++    if (!id || !name) continue;
++    auto& path = row->FindBool("pin").value_or(false) ? pinned_ancestors : today_ancestors;
++    const size_t depth = std::max(0, row->FindInt("depth").value_or(0));
++    if (path.size() > depth) path.resize(depth);
++    auto label = path.empty() ? std::u16string() : path.back() + u" / ";
++    label += base::UTF8ToUTF16(*name);
++    path.push_back(label);
++    const int base = kFolderActionBase + static_cast<int>(menu_folders_.size()) * kActionCount;
++    menu_folders_.push_back(*id);
++    for (int i = 0; i < kActionCount; ++i)
++      folder_menus_[i]->AddItem(base + i, label);
++  }
++  if (menu_folders_.empty()) return;
++  menu_model_->AddSubMenu(kMoveFolderMenu, u"Move Current Tab to Folder",
++                          folder_menus_[kMoveTo].get());
++  if (model_->ActiveTabInFolder())
++    menu_model_->AddItem(kUnfileTab, u"Remove Current Tab from Folder");
++  menu_model_->AddSubMenu(kRenameFolderMenu, u"Rename Folder", folder_menus_[kRename].get());
++  menu_model_->AddSubMenu(kChildFolderMenu, u"New Subfolder", folder_menus_[kNewChild].get());
++}
++
++void SpaceSwitcherView::BeginFolderName(std::string id, std::string parent,
++                                        std::u16string name) {
++  naming_folder_space_ = model_->active_id();
++  naming_folder_ = std::move(id);
++  naming_parent_ = std::move(parent);
++  rename_field_->GetViewAccessibility().SetName(u"Folder name");
++  rename_field_->SetText(name);
++  icon_row_->SetVisible(false);
++  rename_field_->SetVisible(true);
++  rename_field_->RequestFocus();
++  rename_field_->SelectAll(false);
++}
++
+ void SpaceSwitcherView::ShowContextMenuForViewImpl(
+     views::View* source,
+     const gfx::Point& point,
+@@ -399,6 +462,35 @@ void SpaceSwitcherView::ShowContextMenuForViewImpl(
+ 
+ void SpaceSwitcherView::ExecuteCommand(int command_id, int event_flags) {
+   if (!menu_space_) {
++    if (command_id == kNewFolder) {
++      BeginFolderName({}, {}, u"New Folder");
++      return;
++    }
++    if (command_id == kUnfileTab) {
++      model_->MoveActiveTabToFolder({});
++      return;
++    }
++    if (command_id >= kFolderActionBase) {
++      const size_t index = (command_id - kFolderActionBase) / kActionCount;
++      if (index >= menu_folders_.size()) return;
++      const auto& id = menu_folders_[index];
++      const auto action = (command_id - kFolderActionBase) % kActionCount;
++      if (action == kMoveTo) {
++        model_->MoveActiveTabToFolder(id);
++      } else if (action == kNewChild) {
++        BeginFolderName({}, id, u"New Folder");
++      } else if (const auto* rows = model_->FolderRows()) {
++        for (const auto& entry : *rows) {
++          const auto* row = entry.GetIfDict();
++          if (row && row->FindString("id") && *row->FindString("id") == id &&
++              row->FindString("folder")) {
++            BeginFolderName(id, {}, base::UTF8ToUTF16(*row->FindString("folder")));
++            break;
++          }
++        }
++      }
++      return;
++    }
+     if (command_id == kNewSpaceCommand) {
+       OnNewSpacePressed();
+     } else {
+@@ -441,6 +533,14 @@ void SpaceSwitcherView::ExecuteCommand(int command_id, int event_flags) {
+ 
+ bool SpaceSwitcherView::IsCommandIdEnabled(int command_id) const {
+   if (!menu_space_) {
++    if (command_id == kMoveFolderMenu || command_id == kUnfileTab ||
++        (command_id >= kFolderActionBase &&
++         (command_id - kFolderActionBase) % kActionCount == kMoveTo)) {
++      const auto* tab = browser_->GetTabStripModel()->GetActiveTab();
++      return tab && !tab->IsPinned();
++    }
++    if ((command_id >= kNewFolder && command_id <= kChildFolderMenu) ||
++        command_id >= kFolderActionBase) return true;
+     return command_id == kNewSpaceCommand ||
+            chrome::IsCommandEnabled(&*browser_, command_id);
+   }
+@@ -482,6 +582,7 @@ void SpaceSwitcherView::BeginRename(const SpaceId& id) {
+     return;
+   }
+   renaming_ = id;
++  rename_field_->GetViewAccessibility().SetName(u"Space name");
+   rename_field_->SetText(base::UTF8ToUTF16(space->name()));
+   icon_row_->SetVisible(false);
+   rename_field_->SetVisible(true);
+@@ -490,6 +591,17 @@ void SpaceSwitcherView::BeginRename(const SpaceId& id) {
+ }
+ 
+ void SpaceSwitcherView::EndRename(bool commit) {
++  if (naming_folder_space_) {
++    if (commit && *naming_folder_space_ == model_->active_id()) {
++      auto name = base::TrimWhitespace(rename_field_->GetText(), base::TRIM_ALL);
++      if (name.empty()) return;
++      model_->NameFolder(naming_folder_, naming_parent_, base::UTF16ToUTF8(name));
++    }
++    naming_folder_space_.reset();
++    rename_field_->SetVisible(false);
++    icon_row_->SetVisible(true);
++    return;
++  }
+   if (!renaming_ || !rename_field_) {
+     return;
+   }
+@@ -541,6 +653,7 @@ void SpaceSwitcherView::OnSpaceRemoved(const SpaceId& id) {
+ 
+ void SpaceSwitcherView::OnActiveSpaceChanged(const SpaceId& from,
+                                              const SpaceId& to) {
++  if (naming_folder_space_) EndRename(false);
+   Rebuild();
+ }
+ 
+diff --git a/chrome/browser/ui/views/spaces/space_switcher_view.h b/chrome/browser/ui/views/spaces/space_switcher_view.h
+index 4d0ae68..a104b60 100644
+--- a/chrome/browser/ui/views/spaces/space_switcher_view.h
++++ b/chrome/browser/ui/views/spaces/space_switcher_view.h
+@@ -98,6 +98,12 @@ class SpaceSwitcherView : public views::View,
+   void Rebuild();
+   void Layout(PassKey) override;
+   void ShowActionMenu(bool library);
++  void AddFolderActions();
++  void BeginFolderName(std::string id, std::string parent, std::u16string name);
++  std::vector<std::unique_ptr<ui::SimpleMenuModel>> folder_menus_;
++  std::vector<std::string> menu_folders_;
++  std::string naming_folder_, naming_parent_;
++  std::optional<SpaceId> naming_folder_space_;
+   bool reveal_active_chip_ = false;
+ 
+   void OnSpacePressed(const SpaceId& id);
+diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+index dff631a..144ec72 100644
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+@@ -16,6 +16,7 @@
+ #include "base/strings/utf_string_conversions.h"
+ #include "chrome/browser/ui/tabs/tab_strip_prefs.h"
+ #include "components/prefs/pref_service.h"
++#include "components/prefs/pref_change_registrar.h"
+ #include "components/prefs/scoped_user_pref_update.h"
+ #include <vector>
+ 
+@@ -260,6 +261,25 @@ void UnpinnedTabContainerView::ConfigureSpaceRows(
+ void UnpinnedTabContainerView::SetFolderSpace(PrefService* prefs,
+                                                const std::string& space) {
+   if (folder_space_ == space && folder_prefs_ == prefs) return;
++  if (folder_prefs_ != prefs) {
++    folder_observer_ = std::make_unique<PrefChangeRegistrar>();
++    folder_observer_->Init(prefs);
++    folder_observer_->Add(tabs::kBrowsrFolderRows, base::BindRepeating(
++        [](UnpinnedTabContainerView* self) {
++          const auto space = std::exchange(self->folder_space_, {});
++          self->SetFolderSpace(self->folder_prefs_, space);
++        }, base::Unretained(this)));
++    folder_observer_->Add(tabs::kBrowsrFolderExpanded, base::BindRepeating(
++        [](UnpinnedTabContainerView* self) {
++          const auto& expanded = self->folder_prefs_->GetDict(tabs::kBrowsrFolderExpanded);
++          for (auto& row : self->folder_rows_) {
++            if (!row.header) continue;
++            row.expanded = expanded.FindBool(row.id).value_or(true);
++            self->UpdateFolderButton(row);
++          }
++          self->InvalidateLayout();
++        }, base::Unretained(this)));
++  }
+   for (auto& row : folder_rows_) {
+     if (row.header) {
+       auto* old = row.header.get();
+diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
+index f26a053..54a7e79 100644
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
+@@ -27,6 +27,7 @@ namespace views {
+ class Label;
+ }  // namespace views
+ 
++class PrefChangeRegistrar;
+ class PrefService;
+ class ClearTabsSeparator;
+ class BrowserAnimationController;
+@@ -147,6 +148,7 @@ class UnpinnedTabContainerView
+   void UpdateFolderButton(FolderRow& row);
+   std::vector<FolderRow> folder_rows_;
+   std::string folder_space_;
++  std::unique_ptr<PrefChangeRegistrar> folder_observer_;
+   raw_ptr<PrefService> folder_prefs_ = nullptr;
+   const TabStripOrientation orientation_;
+   raw_ptr<TabCollectionNode> collection_node_ = nullptr;

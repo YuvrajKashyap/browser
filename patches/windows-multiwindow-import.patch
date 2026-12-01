@@ -1,0 +1,196 @@
+diff --git a/chrome/browser/ui/spaces/browsr_import.cc b/chrome/browser/ui/spaces/browsr_import.cc
+index 2e89a85..97f2785 100644
+--- a/chrome/browser/ui/spaces/browsr_import.cc
++++ b/chrome/browser/ui/spaces/browsr_import.cc
+@@ -57,10 +57,66 @@ std::optional<base::Value> ClaimTransfer(const base::FilePath& root) {
+   return parsed;
+ }
+ 
+-std::unique_ptr<sessions::SessionWindow> Decode(const base::DictValue& data) {
++struct WindowPlan {
++  // Null is the original, whole-workspace single-window format.
++  std::optional<std::set<std::string>> today;
++  size_t tab_count = 0;
++};
++
++bool IncludesTab(const WindowPlan& plan, const base::DictValue& tab) {
++  const auto* kind = tab.FindString("kind");
++  const auto* item = tab.FindString("source");
++  return !plan.today || !kind || *kind != "today" || (item && plan.today->contains(*item));
++}
++
++std::vector<WindowPlan> ReadWindowPlans(const base::DictValue& data) {
++  const auto* source = data.FindList("windows");
++  if (!source || source->empty()) return std::vector<WindowPlan>(1);
++  const auto* tabs = data.FindList("tabs");
++  if (source->size() > 128 || !tabs || tabs->size() > 20000) return {};
++  std::set<std::string> ordinary, seen, window_ids, item_ids;
++  size_t shared = 0;
++  for (const auto& value : *tabs) {
++    const auto* tab = value.GetIfDict();
++    if (!tab) return {};
++    const auto* item = tab->FindString("source");
++    const auto* kind = tab->FindString("kind");
++    if (!item || !kind || !item_ids.insert(*item).second) return {};
++    if (*kind == "today") ordinary.insert(*item);
++    else ++shared;
++  }
++  // Bound the number of actual tabs, including each explicit shared-pin view.
++  size_t total = shared * source->size();
++  std::vector<WindowPlan> plans;
++  for (const auto& value : *source) {
++    const auto* state = value.GetIfDict();
++    if (!state) return {};
++    const auto* id = state->FindString("source");
++    const auto* items = state->FindList("today");
++    if (!id || !window_ids.insert(*id).second || !items || (total += items->size()) > 50000)
++      return {};
++    auto& plan = plans.emplace_back();
++    plan.today.emplace();
++    for (const auto& item : *items) {
++      if (!item.is_string() || !ordinary.contains(item.GetString()) ||
++          !plan.today->insert(item.GetString()).second) return {};
++      seen.insert(item.GetString());
++    }
++  }
++  return seen == ordinary ? std::move(plans) : std::vector<WindowPlan>();
++}
++
++const base::DictValue& WindowState(const base::DictValue& data, size_t index) {
++  const auto* windows = data.FindList("windows");
++  return windows && !windows->empty() ? (*windows)[index].GetDict() : data;
++}
++
++std::unique_ptr<sessions::SessionWindow> Decode(const base::DictValue& data,
++                                               const base::DictValue& state,
++                                               const WindowPlan& plan) {
+   const auto* list = data.FindList("spaces");
+   const auto* tabs = data.FindList("tabs");
+-  const auto* active = data.FindString("active");
++  const auto* active = state.FindString("active");
+   if (data.FindInt("version") != 1 || !list || list->empty() || !tabs ||
+       !active || tabs->size() > 20000 || list->size() > 1000)
+     return nullptr;
+@@ -75,7 +131,7 @@ std::unique_ptr<sessions::SessionWindow> Decode(const base::DictValue& data) {
+   if (!ids.contains(*active)) return nullptr;
+ 
+   auto window = std::make_unique<sessions::SessionWindow>();
+-  if (const auto* sidebar = data.FindDict("sidebar")) {
++  if (const auto* sidebar = state.FindDict("sidebar")) {
+     if (auto width = sidebar->FindInt("width")) {
+       window->extra_data[tabs::VerticalTabStripStateController::kUncollapsedWidthKey] =
+           std::to_string(std::clamp(*width, tabs::kVerticalTabStripUncollapsedMinWidth,
+@@ -92,7 +148,7 @@ std::unique_ptr<sessions::SessionWindow> Decode(const base::DictValue& data) {
+   std::string encoded;
+   if (!base::JSONWriter::Write(metadata, &encoded)) return nullptr;
+   window->extra_data[spaces::kSessionSpacesKey] = encoded;
+-  const auto* selected = data.FindString("selected");
++  const auto* selected = state.FindString("selected");
+   for (const auto& value : *tabs) {
+     const auto* entry = value.GetIfDict();
+     if (!entry) return nullptr;
+@@ -105,6 +161,7 @@ std::unique_ptr<sessions::SessionWindow> Decode(const base::DictValue& data) {
+       return nullptr;
+     GURL address(*url);
+     if (!address.is_valid() || !address.SchemeIsHTTPOrHTTPS()) return nullptr;
++    if (!IncludesTab(plan, *entry)) continue;
+     auto tab = std::make_unique<sessions::SessionTab>();
+     tab->window_id = window->window_id;
+     tab->tab_visual_index = static_cast<int>(window->tabs.size());
+@@ -259,11 +316,13 @@ void CloseImportLauncher(base::WeakPtr<BrowserWindowInterface> launcher,
+ }
+ 
+ std::string VerifyImportedWindow(BrowserWindowInterface* browser,
+-                                 const base::DictValue& transfer) {
++                                 const base::DictValue& transfer,
++                                 const base::DictValue& state,
++                                 const WindowPlan& plan) {
+   auto* model = spaces::SpaceModel::From(browser);
+   const auto& expected_spaces = *transfer.FindList("spaces");
+   if (!model || model->spaces().size() != expected_spaces.size() ||
+-      model->active_id().ToString() != *transfer.FindString("active"))
++      model->active_id().ToString() != *state.FindString("active"))
+     return "Space count or active Space differs.";
+   for (size_t i = 0; i < expected_spaces.size(); ++i) {
+     const auto& source = expected_spaces[i].GetDict();
+@@ -275,9 +334,11 @@ std::string VerifyImportedWindow(BrowserWindowInterface* browser,
+   }
+   auto* strip = browser->GetTabStripModel();
+   const auto& expected_tabs = *transfer.FindList("tabs");
+-  for (size_t i = 0; i < expected_tabs.size(); ++i) {
+-    const auto& expected = expected_tabs[i].GetDict();
+-    auto* tab = strip->GetTabAtIndex(static_cast<int>(i));
++  int index = 0;
++  for (const auto& value : expected_tabs) {
++    const auto& expected = value.GetDict();
++    if (!IncludesTab(plan, expected)) continue;
++    auto* tab = strip->GetTabAtIndex(index++);
+     const auto* source = expected.FindString("source");
+     const auto& kind = *expected.FindString("kind");
+     if ((source && spaces::SharedPinIdentity::ArcItem(tab->GetContents()) != *source) ||
+@@ -288,7 +349,7 @@ std::string VerifyImportedWindow(BrowserWindowInterface* browser,
+     if (kind == "pin" && model->PinHome(tab) != GURL(*expected.FindString("home")))
+       return "A pin's home address differs.";
+   }
+-  if (const auto* selected = transfer.FindString("selected");
++  if (const auto* selected = state.FindString("selected");
+       selected && spaces::SharedPinIdentity::ArcItem(strip->GetActiveWebContents()) != *selected)
+     return "The selected tab differs.";
+   return {};
+@@ -298,28 +359,43 @@ void Apply(base::WeakPtr<BrowserWindowInterface> launcher,
+            base::WeakPtr<Profile> profile, base::FilePath root,
+            std::optional<base::Value> data) {
+   if (!data || !profile) return;
+-  auto window = Decode(data->GetDict());
+-  if (!window) {
++  const auto& transfer = data->GetDict();
++  auto plans = ReadWindowPlans(transfer);
++  std::vector<std::unique_ptr<sessions::SessionWindow>> sessions;
++  std::vector<const sessions::SessionWindow*> windows;
++  for (size_t i = 0; i < plans.size(); ++i) {
++    auto window = Decode(transfer, WindowState(transfer, i), plans[i]);
++    if (!window) break;
++    plans[i].tab_count = window->tabs.size();
++    windows.push_back(window.get());
++    sessions.push_back(std::move(window));
++  }
++  if (windows.empty() || windows.size() != plans.size()) {
+     Report(root, "Import stopped before creating a window. Check the staged workspace.");
+     return;
+   }
+-  ImportFolderRows(profile.get(), data->GetDict());
+-  ImportSidebarIcons(profile.get(), *data->GetDict().FindList("tabs"));
+-  ImportArcLibrary(profile.get(), data->GetDict());
+-  std::vector<const sessions::SessionWindow*> windows{window.get()};
++  ImportFolderRows(profile.get(), transfer);
++  ImportSidebarIcons(profile.get(), *transfer.FindList("tabs"));
++  ImportArcLibrary(profile.get(), transfer);
+   SessionRestore::RestoreForeignSessionWindows(
+       profile.get(), windows.begin(), windows.end(),
+       base::BindOnce([](base::WeakPtr<BrowserWindowInterface> launcher,
+-                        base::FilePath root, size_t expected, base::DictValue transfer,
++                        base::FilePath root, std::vector<WindowPlan> plans, base::DictValue data,
+                         std::vector<BrowserWindowInterface*> restored) {
+-        const bool complete = restored.size() == 1 &&
+-            static_cast<size_t>(restored[0]->GetTabStripModel()->count()) == expected;
+-        const std::string issue = complete ? VerifyImportedWindow(restored[0], transfer)
+-                                           : "Window or tab count differs.";
++        std::string issue;
++        if (restored.size() != plans.size()) issue = "Window count differs.";
++        for (size_t i = 0; issue.empty() && i < restored.size(); ++i) {
++          if (static_cast<size_t>(restored[i]->GetTabStripModel()->count()) != plans[i].tab_count)
++            issue = "Tab count differs.";
++          else
++            issue = VerifyImportedWindow(restored[i], data, WindowState(data, i), plans[i]);
++          if (!issue.empty()) issue = "Window " + std::to_string(i + 1) + ": " + issue;
++        }
+         if (issue.empty()) CloseImportLauncher(launcher, restored[0]);
+-        Report(root, issue.empty() ? "Opened the expected number of live tabs. Verified Space order, membership, pin homes and selection."
++        Report(root, issue.empty() ? "Opened the expected number of live tabs. Verified Space order, membership, pin homes and selection in " +
++                                      std::to_string(plans.size()) + " window(s)."
+                                    : issue + " Keep the source backup.");
+-      }, launcher, root, window->tabs.size(), std::move(*data).TakeDict()));
++      }, launcher, root, std::move(plans), std::move(*data).TakeDict()));
+ }
+ 
+ }  // namespace

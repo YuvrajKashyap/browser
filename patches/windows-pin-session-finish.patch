@@ -1,0 +1,19 @@
+diff --git a/chrome/browser/ui/spaces/space_model.cc b/chrome/browser/ui/spaces/space_model.cc
+index e7556d2..a729803 100644
+--- a/chrome/browser/ui/spaces/space_model.cc
++++ b/chrome/browser/ui/spaces/space_model.cc
+@@ -902,8 +902,12 @@ void SpaceModel::SavePinIdentity(tabs::TabInterface* tab, const std::string& id)
+ }
+ 
+ void SpaceModel::OnPinsRestoreFinished(Profile* profile, int) {
+-  if (pin_window_ && pin_window_->GetProfile() == profile)
+-    QueuePinReconcile();
++  if (pin_window_ && pin_window_->GetProfile() == profile) {
++    // Insert notifications may already have queued a reconciliation before
++    // SessionRestore posted its own destruction. Queue again after that turn.
++    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE, base::BindOnce(&SpaceModel::QueuePinReconcile, weak_factory_.GetWeakPtr()));
++  }
+ }
+ 
+ void SpaceModel::QueuePinReconcile() {

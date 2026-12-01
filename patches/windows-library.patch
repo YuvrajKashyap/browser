@@ -1,0 +1,217 @@
+diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
+index b004c61..21cc15d 100644
+--- a/chrome/browser/ui/BUILD.gn
++++ b/chrome/browser/ui/BUILD.gn
+@@ -677,6 +677,8 @@ if (!is_android) {
+       "browser_command_controller.cc",
+       "spaces/browsr_import.cc",
+       "spaces/browsr_import.h",
++      "spaces/browsr_library.cc",
++      "spaces/browsr_library.h",
+     ]
+     public_deps = [ ":browser_command_controller" ]
+     deps = [
+diff --git a/chrome/browser/ui/spaces/browsr_import.cc b/chrome/browser/ui/spaces/browsr_import.cc
+index 15b5a2c..40d2faf 100644
+--- a/chrome/browser/ui/spaces/browsr_import.cc
++++ b/chrome/browser/ui/spaces/browsr_import.cc
+@@ -1,5 +1,6 @@
+ // SPDX-License-Identifier: GPL-3.0-only
+ #include "chrome/browser/ui/spaces/browsr_import.h"
++#include "chrome/browser/ui/spaces/browsr_library.h"
+ 
+ #include <algorithm>
+ #include <memory>
+@@ -148,6 +149,7 @@ void Apply(base::WeakPtr<Profile> profile, base::FilePath root,
+     Report(root, "Import stopped before creating a window. Check the staged workspace.");
+     return;
+   }
++  ImportArcLibrary(profile.get(), data->GetDict());
+   std::vector<const sessions::SessionWindow*> windows{window.get()};
+   SessionRestore::RestoreForeignSessionWindows(
+       profile.get(), windows.begin(), windows.end(),
+diff --git a/chrome/browser/ui/spaces/browsr_library.cc b/chrome/browser/ui/spaces/browsr_library.cc
+new file mode 100644
+index 0000000..a0c476e
+--- /dev/null
++++ b/chrome/browser/ui/spaces/browsr_library.cc
+@@ -0,0 +1,158 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#include "chrome/browser/ui/spaces/browsr_library.h"
++
++#include <map>
++#include <set>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "base/functional/bind.h"
++#include "base/strings/utf_string_conversions.h"
++#include "chrome/browser/bookmarks/bookmark_model_factory.h"
++#include "chrome/browser/profiles/profile.h"
++#include "components/bookmarks/browser/bookmark_model.h"
++#include "components/bookmarks/browser/bookmark_model_load_waiter.h"
++#include "components/bookmarks/browser/scoped_group_bookmark_actions.h"
++#include "url/gurl.h"
++
++namespace browsr {
++namespace {
++
++struct Entry {
++  size_t parent;
++  std::u16string title;
++  GURL url;
++  std::string source;
++};
++
++std::u16string Title(const base::DictValue& record, const char* key,
++                     const char16_t* fallback) {
++  const auto* title = record.FindString(key);
++  return title && !title->empty() ? base::UTF8ToUTF16(*title) : fallback;
++}
++
++// Build and check the entire hierarchy before changing bookmarks. Input is
++// untrusted and can contain repeated references, cycles or missing records.
++std::vector<Entry> ReadLibrary(const base::DictValue& transfer,
++                               const base::DictValue& hierarchy) {
++  const auto* sections = hierarchy.FindList("sections");
++  const auto* nodes = hierarchy.FindDict("items");
++  const auto* spaces = transfer.FindList("spaces");
++  const auto* tabs = transfer.FindList("tabs");
++  if (!sections || !nodes || !spaces || !tabs || nodes->size() > 100000)
++    return {};
++  std::map<std::string, const base::DictValue*> tab_by_id;
++  for (const auto& value : *tabs) {
++    const auto* tab = value.GetIfDict();
++    const auto* source = tab ? tab->FindString("source") : nullptr;
++    if (!source || !tab_by_id.emplace(*source, tab).second)
++      return {};
++  }
++  std::vector<Entry> entries{{0, u"Arc Library", {}, {}}};
++  std::map<std::string, size_t> space_by_id;
++  std::vector<std::pair<size_t, std::string>> section_roots;
++  for (const auto& value : *sections) {
++    const auto* section = value.GetIfDict();
++    const auto* kind = section ? section->FindString("kind") : nullptr;
++    const auto* root = section ? section->FindString("root") : nullptr;
++    if (!kind || !root)
++      return {};
++    if (*kind == "favorite") {
++      section_roots.emplace_back(entries.size(), *root);
++      entries.push_back({0, u"Favorites", {}, {}});
++    }
++  }
++  for (const auto& value : *spaces) {
++    const auto* space = value.GetIfDict();
++    const auto* id = space ? space->FindString("id") : nullptr;
++    if (!id || !space_by_id.emplace(*id, entries.size()).second)
++      return {};
++    entries.push_back({0, Title(*space, "name", u"Space"), {}, {}});
++  }
++  for (const auto& value : *sections) {
++    const auto& section = value.GetDict();
++    const auto& kind = *section.FindString("kind");
++    if (kind == "favorite")
++      continue;
++    const auto* space = section.FindString("space");
++    if (!space || !space_by_id.contains(*space) || (kind != "pin" && kind != "today"))
++      return {};
++    section_roots.emplace_back(entries.size(), *section.FindString("root"));
++    entries.push_back({space_by_id.at(*space), kind == "pin" ? u"Pinned" : u"Today", {}, {}});
++  }
++  struct Pending { size_t parent; std::string id; size_t depth; };
++  std::set<std::string> visited;
++  for (const auto& [section_index, root] : section_roots) {
++    std::vector<Pending> stack{{section_index, root, 0}};
++    while (!stack.empty()) {
++      auto [parent, id, depth] = std::move(stack.back());
++      stack.pop_back();
++      const auto* node = nodes->FindDict(id);
++      const auto* kind = node ? node->FindString("kind") : nullptr;
++      const auto* children = node ? node->FindList("children") : nullptr;
++      if (!kind || !children || depth > 100 || !visited.insert(id).second)
++        return {};
++      if (*kind == "tab" && tab_by_id.contains(id)) {
++        const auto& tab = *tab_by_id.at(id);
++        const auto* address = tab.FindString("url");
++        GURL url = address ? GURL(*address) : GURL();
++        if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS())
++          return {};
++        entries.push_back({parent, Title(tab, "title", u"Tab"), url, id});
++      } else if (depth && (*kind == "folder" || *kind == "split")) {
++        const auto index = entries.size();
++        entries.push_back({parent, Title(*node, "title", *kind == "folder" ? u"Folder" : u"Split View"), {}, id});
++        parent = index;
++      }
++      // Reverse the push order so depth-first traversal retains sibling order.
++      for (auto it = children->rbegin(); it != children->rend(); ++it) {
++        if (!it->is_string())
++          return {};
++        stack.push_back({parent, it->GetString(), depth + 1});
++      }
++    }
++  }
++  return entries;
++}
++
++void SaveLibrary(base::WeakPtr<bookmarks::BookmarkModel> model,
++                 std::vector<Entry> entries) {
++  if (!model)
++    return;
++  const auto* other = model->other_node();
++  for (const auto& child : other->children()) {
++    std::string marker;
++    if (child->GetMetaInfo("browsr.arc.library", &marker) && marker == "1")
++      return;
++  }
++  bookmarks::ScopedGroupBookmarkActions group(model.get());
++  using Node = bookmarks::BookmarkNode;
++  const Node::MetaInfoMap marker{{"browsr.arc.library", "1"}};
++  std::vector<const Node*> created{
++      model->AddFolder(other, other->children().size(), entries.front().title, &marker)};
++  for (size_t i = 1; i < entries.size(); ++i) {
++    const auto& entry = entries[i];
++    const Node* parent = created[entry.parent];
++    const size_t offset = parent->children().size();
++    const Node::MetaInfoMap metadata{{"browsr.arc.source", entry.source}};
++    const auto* info = entry.source.empty() ? nullptr : &metadata;
++    created.push_back(entry.url.is_empty()
++        ? model->AddFolder(parent, offset, entry.title, info)
++        : model->AddURL(parent, offset, entry.title, entry.url, info));
++  }
++}
++}  // namespace
++
++void ImportArcLibrary(Profile* profile, const base::DictValue& transfer) {
++  const auto* hierarchy = transfer.FindDict("hierarchy");
++  if (!hierarchy)
++    return;
++  auto entries = ReadLibrary(transfer, *hierarchy);
++  auto* model = BookmarkModelFactory::GetForBrowserContext(profile);
++  if (!entries.empty() && model) {
++    bookmarks::ScheduleCallbackOnBookmarkModelLoad(*model,
++        base::BindOnce(&SaveLibrary, model->AsWeakPtr(), std::move(entries)));
++  }
++}
++}  // namespace browsr
+diff --git a/chrome/browser/ui/spaces/browsr_library.h b/chrome/browser/ui/spaces/browsr_library.h
+new file mode 100644
+index 0000000..866d150
+--- /dev/null
++++ b/chrome/browser/ui/spaces/browsr_library.h
+@@ -0,0 +1,15 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#ifndef CHROME_BROWSER_UI_SPACES_BROWSR_LIBRARY_H_
++#define CHROME_BROWSER_UI_SPACES_BROWSR_LIBRARY_H_
++
++#include "base/values.h"
++
++class Profile;
++
++namespace browsr {
++
++// Adds an ordered, locally stored library to Chromium's bookmark manager.
++void ImportArcLibrary(Profile* profile, const base::DictValue& transfer);
++
++}  // namespace browsr
++#endif  // CHROME_BROWSER_UI_SPACES_BROWSR_LIBRARY_H_

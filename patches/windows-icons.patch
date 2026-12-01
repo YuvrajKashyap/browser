@@ -1,0 +1,69 @@
+diff --git a/chrome/browser/ui/spaces/browsr_import.cc b/chrome/browser/ui/spaces/browsr_import.cc
+--- a/chrome/browser/ui/spaces/browsr_import.cc
++++ b/chrome/browser/ui/spaces/browsr_import.cc
+@@ -9,6 +9,8 @@
+ #include <string>
+ #include <vector>
+ 
++#include "base/base64.h"
++#include "base/memory/ref_counted_memory.h"
+ #include "base/command_line.h"
+ #include "base/files/file_util.h"
+ #include "base/functional/bind.h"
+@@ -17,6 +19,7 @@
+ #include "base/strings/utf_string_conversions.h"
+ #include "base/task/thread_pool.h"
+ #include "base/token.h"
++#include "chrome/browser/favicon/favicon_service_factory.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/sessions/session_restore.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+@@ -26,6 +29,7 @@
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/tabs/vertical_tab_strip_state.h"
+ #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
++#include "components/favicon/core/favicon_service.h"
+ #include "components/sessions/core/serialized_navigation_entry.h"
+ #include "components/sessions/core/session_types.h"
+ #include "url/gurl.h"
+@@ -141,6 +145,32 @@
+       }, root, std::move(message)));
+ }
+ 
++void ImportSidebarIcons(Profile* profile, const base::ListValue& tabs) {
++  auto* service = FaviconServiceFactory::GetForProfile(
++      profile, ServiceAccessType::EXPLICIT_ACCESS);
++  if (!service) return;
++  size_t remaining = 4 * 1024 * 1024;
++  for (const auto& value : tabs) {
++    const auto& entry = value.GetDict();
++    const auto* icon = entry.FindDict("favicon");
++    if (!icon) continue;
++    const auto* png = icon->FindString("png");
++    int width = icon->FindInt("width").value_or(0);
++    int height = icon->FindInt("height").value_or(0);
++    if (!png || png->size() > 350000 || width < 1 || height < 1 ||
++        width > 512 || height > 512) continue;
++    auto bytes = base::Base64Decode(*png);
++    if (!bytes || bytes->size() < 33 || bytes->size() > remaining) continue;
++    remaining -= bytes->size();
++    // A data URL keeps the cache key distinct without inventing a remote icon.
++    service->MergeFavicon(GURL(*entry.FindString("url")),
++                          GURL("data:image/png;base64," + *png),
++                          favicon_base::IconType::kFavicon,
++                          base::MakeRefCounted<base::RefCountedBytes>(std::move(*bytes)),
++                          gfx::Size(width, height));
++  }
++}
++
+ void Apply(base::WeakPtr<Profile> profile, base::FilePath root,
+            std::optional<base::Value> data) {
+   if (!data || !profile) return;
+@@ -149,6 +179,7 @@
+     Report(root, "Import stopped before creating a window. Check the staged workspace.");
+     return;
+   }
++  ImportSidebarIcons(profile.get(), *data->GetDict().FindList("tabs"));
+   ImportArcLibrary(profile.get(), data->GetDict());
+   std::vector<const sessions::SessionWindow*> windows{window.get()};
+   SessionRestore::RestoreForeignSessionWindows(

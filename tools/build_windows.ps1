@@ -8,7 +8,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot
 $revision = (Get-Content (Join-Path $repo CHROMIUM_REVISION) -Raw).Trim()
-$patches = @('windows-brand.patch', 'windows-workspace.patch') | ForEach-Object {
+$patches = Get-Content (Join-Path $repo 'patches/series') | ForEach-Object {
     Join-Path $repo "patches/$_"
 }
 $git = (Get-Command git.exe).Source
@@ -35,15 +35,14 @@ try {
             if ($LASTEXITCODE -eq 0) {
                 Invoke-Checked $git @('apply','--reverse',$patch)
                 $removed.Push($patch)
-            } else {
-                Invoke-Checked $git @('apply','--check',$patch)
             }
         }
         Invoke-Checked gclient.bat @('sync','--no-history','--shallow','--nohooks','--jobs','4','--revision',"src@$revision")
-    } finally {
+    } catch {
         while ($removed.Count) {
             Invoke-Checked $git @('apply',$removed.Pop())
         }
+        throw
     }
     foreach ($patch in $patches) {
         & $git apply --reverse --check $patch 2>$null

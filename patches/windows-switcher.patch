@@ -1,0 +1,289 @@
+diff --git a/chrome/browser/ui/views/spaces/space_switcher_view.cc b/chrome/browser/ui/views/spaces/space_switcher_view.cc
+index c940217..3bbd516 100644
+--- a/chrome/browser/ui/views/spaces/space_switcher_view.cc
++++ b/chrome/browser/ui/views/spaces/space_switcher_view.cc
+@@ -10,6 +10,14 @@
+ #include <utility>
+ 
+ #include "base/functional/bind.h"
++#include "chrome/app/chrome_command_ids.h"
++#include "chrome/browser/ui/browser_commands.h"
++#include "ui/base/mojom/menu_source_type.mojom.h"
++#include "ui/color/color_id.h"
++#include "ui/color/color_provider.h"
++#include "ui/compositor/layer.h"
++#include "ui/views/border.h"
++#include "ui/views/controls/scroll_view.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+@@ -36,15 +44,60 @@
+ namespace spaces {
+ namespace {
+ 
+-// From docs/UI-SPEC.md, measured against the reference: a row of small icons at
+-// the bottom of the sidebar, not named pills at the top.
+-constexpr int kIconSize = 28;
+-constexpr int kRowInset = 12;
+-constexpr int kRowHeight = kIconSize + 2 * 8;
++// A 222 DIP sidebar fits the two edge actions and seven Space glyphs.
++constexpr int kIconSize = 20;
++constexpr int kActionSize = 28;
++constexpr int kRowInset = 8;
++constexpr int kRowHeight = 44;
+ 
+-// How much of a Space's colour an inactive icon shows. The active Space is the
+-// only one that should read as selected.
+-constexpr SkAlpha kInactiveAlpha = 0x55;
++class ShelfActionIcon : public gfx::CanvasImageSource {
++ public:
++  ShelfActionIcon(bool library, SkColor color)
++      : gfx::CanvasImageSource(gfx::Size(16, 16)),
++        library_(library), color_(color) {}
++
++  void Draw(gfx::Canvas* canvas) override {
++    cc::PaintFlags stroke;
++    stroke.setColor(color_);
++    stroke.setAntiAlias(true);
++    stroke.setStyle(cc::PaintFlags::kStroke_Style);
++    stroke.setStrokeWidth(1.25f);
++    if (library_) {
++      canvas->DrawRoundRect(gfx::RectF(2, 5, 12, 10), 1.5f, stroke);
++      canvas->DrawRoundRect(gfx::RectF(1, 1, 14, 4), 1.0f, stroke);
++      canvas->DrawLine(gfx::Point(6, 8), gfx::Point(10, 8), stroke);
++    } else {
++      canvas->DrawLine(gfx::Point(2, 8), gfx::Point(14, 8), stroke);
++      canvas->DrawLine(gfx::Point(8, 2), gfx::Point(8, 14), stroke);
++    }
++  }
++
++ private:
++  const bool library_;
++  const SkColor color_;
++};
++
++class ShelfActionButton : public views::LabelButton {
++  METADATA_HEADER(ShelfActionButton, views::LabelButton)
++
++ public:
++  using views::LabelButton::LabelButton;
++
++  void StateChanged(ButtonState old_state) override {
++    views::LabelButton::StateChanged(old_state);
++    if ((GetState() == STATE_HOVERED || GetState() == STATE_PRESSED) &&
++        GetColorProvider()) {
++      SetBackground(views::CreateRoundedRectBackground(
++          SkColorSetA(GetColorProvider()->GetColor(ui::kColorLabelForeground),
++                      GetState() == STATE_PRESSED ? 0x30 : 0x1C), 7));
++    } else {
++      SetBackground(nullptr);
++    }
++  }
++};
++
++BEGIN_METADATA(ShelfActionButton)
++END_METADATA
+ 
+ // Colours for the Spaces a user makes, walked in order so two Spaces made in a
+ // row do not look alike.
+@@ -82,6 +135,7 @@ class SwatchSource : public gfx::CanvasImageSource {
+ 
+ // Command ids: the icon choices occupy a block, then the rest.
+ constexpr int kFirstIconCommand = 100;
++constexpr int kNewSpaceCommand = 148;
+ constexpr int kMoveTabHereCommand = 149;
+ constexpr int kFirstColorCommand = 150;
+ constexpr int kRenameSpaceCommand = 199;
+@@ -160,16 +214,47 @@ void SpaceSwitcherView::Rebuild() {
+   if (!icon_row_) {
+     return;
+   }
+-  icon_row_->RemoveAllChildViews();
+   chips_.clear();
++  icon_row_->RemoveAllChildViews();
+ 
+   const views::FlexSpecification stretch(
+       views::MinimumFlexSizeRule::kScaleToZero,
+       views::MaximumFlexSizeRule::kUnbounded);
+-  const auto add_spacer = [&] {
+-    icon_row_->AddChildView(std::make_unique<views::View>())
+-        ->SetProperty(views::kFlexBehaviorKey, stretch);
++  const auto make_action = [this](const std::u16string& name, bool library) {
++    auto button = std::make_unique<ShelfActionButton>(
++        base::BindRepeating(&SpaceSwitcherView::ShowActionMenu,
++                            base::Unretained(this), library));
++    const auto* colors = GetColorProvider();
++    const SkColor color = colors ? colors->GetColor(ui::kColorLabelForeground)
++                                 : SK_ColorWHITE;
++    button->SetImageModel(views::Button::STATE_NORMAL,
++        ui::ImageModel::FromImageSkia(
++            gfx::CanvasImageSource::MakeImageSkia<ShelfActionIcon>(library, color)));
++    button->SetHorizontalAlignment(gfx::ALIGN_CENTER);
++    button->SetBorder(views::CreateEmptyBorder(0));
++    button->SetPreferredSize(gfx::Size(kActionSize, kActionSize));
++    button->SetTooltipText(name);
++    button->SetAccessibleName(name);
++    icon_row_->AddChildView(std::move(button));
+   };
++  make_action(u"Library", true);
++
++  auto scroll = std::make_unique<views::ScrollView>();
++  scroll->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kHiddenButEnabled);
++  scroll->SetVerticalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
++  scroll->SetTreatAllScrollEventsAsHorizontal(true);
++  scroll->SetDrawOverflowIndicator(false);
++  scroll->SetBackgroundColor(std::nullopt);
++  scroll->SetUseContentsPreferredSize(true);
++  scroll->SetProperty(views::kFlexBehaviorKey, stretch);
++  scroll->ClipHeightTo(kActionSize, kActionSize);
++  auto strip = std::make_unique<views::View>();
++  strip->SetLayoutManager(std::make_unique<views::FlexLayout>())
++      ->SetOrientation(views::LayoutOrientation::kHorizontal)
++      .SetCrossAxisAlignment(views::LayoutAlignment::kCenter)
++      .SetMainAxisAlignment(views::LayoutAlignment::kCenter);
++  auto* const glyphs = scroll->SetContents(std::move(strip));
++  icon_row_->AddChildView(std::move(scroll));
+ 
+   const auto& spaces = model_->spaces();
+   for (size_t i = 0; i < spaces.size(); ++i) {
+@@ -197,7 +282,8 @@ void SpaceSwitcherView::Rebuild() {
+               if (entered && chip_index < self->chips_.size()) {
+                 gfx::RectF rect_f(
+                     self->chips_[chip_index].first->bounds());
+-                views::View::ConvertRectToTarget(self->icon_row_,
++                views::View::ConvertRectToTarget(
++                    self->chips_[chip_index].first->parent(),
+                                                  self->parent(), &rect_f);
+                 bounds = gfx::ToEnclosingRect(rect_f);
+               }
+@@ -209,30 +295,54 @@ void SpaceSwitcherView::Rebuild() {
+     button->SetPreferredSize(gfx::Size(kIconSize, kIconSize));
+     button->SetTooltipText(name);
+     button->set_context_menu_controller(this);
+-    // The chip carries the Space's colour; the emoji sits on top when one is
+-    // set. Inactive Spaces are muted so the row reads as one control with a
+-    // current selection.
+-    button->SetBackground(views::CreateRoundedRectBackground(
+-        active ? space.color() : SkColorSetA(space.color(), kInactiveAlpha),
+-        kIconSize / 2));
+-    chips_.emplace_back(
+-        icon_row_->AddChildView(std::move(button)), space.id());
+-    // A flexible spacer after every chip spreads the row across the sidebar,
+-    // as the reference does, instead of cramming the chips into the corner.
+-    add_spacer();
++    button->SetBorder(views::CreateEmptyBorder(0));
++    button->SetAccessibleName(name);
++    button->SetPaintToLayer();
++    button->layer()->SetFillsBoundsOpaquely(false);
++    button->layer()->SetOpacity(active ? 1.0f : 0.48f);
++    chips_.emplace_back(glyphs->AddChildView(std::move(button)), space.id());
+   }
++  make_action(u"Add", false);
++  reveal_active_chip_ = true;
++}
+ 
+-  auto add = std::make_unique<views::LabelButton>(
+-      base::BindRepeating(&SpaceSwitcherView::OnNewSpacePressed,
+-                          base::Unretained(this)),
+-      u"+");
+-  add->SetTextSubpixelRenderingEnabled(false);
+-  add->SetHorizontalAlignment(gfx::ALIGN_CENTER);
+-  add->SetPreferredSize(gfx::Size(kIconSize, kIconSize));
+-  add->SetTooltipText(u"New Space");
+-  icon_row_->AddChildView(std::move(add));
++void SpaceSwitcherView::Layout(PassKey) {
++  LayoutSuperclass<views::View>(this);
++  if (reveal_active_chip_) {
++    reveal_active_chip_ = false;
++    for (const auto& [view, id] : chips_) {
++      if (id == model_->active_id()) {
++        view->ScrollViewToVisible();
++        break;
++      }
++    }
++  }
+ }
+ 
++void SpaceSwitcherView::ShowActionMenu(bool library) {
++  menu_runner_.reset();
++  menu_space_.reset();
++  menu_model_ = std::make_unique<ui::SimpleMenuModel>(this);
++  if (library) {
++    menu_model_->AddItem(IDC_RESTORE_TAB, u"Reopen Closed Tab");
++    menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
++    menu_model_->AddItem(IDC_SHOW_HISTORY, u"History");
++    menu_model_->AddItem(IDC_SHOW_BOOKMARK_MANAGER, u"Bookmarks");
++    menu_model_->AddItem(IDC_SHOW_DOWNLOADS, u"Downloads");
++  } else {
++    menu_model_->AddItem(IDC_NEW_TAB, u"New Tab");
++    menu_model_->AddItem(kNewSpaceCommand, u"New Space");
++    menu_model_->AddItem(IDC_NEW_WINDOW, u"New Window");
++  }
++  const auto* anchor = library ? icon_row_->children().front().get()
++                               : icon_row_->children().back().get();
++  menu_runner_ = std::make_unique<views::MenuRunner>(menu_model_.get(), 0);
++  menu_runner_->RunMenuAt(GetWidget(), nullptr, anchor->GetBoundsInScreen(),
++                          views::MenuAnchorPosition::kTopLeft,
++                          ui::mojom::MenuSourceType::kNone);
++}
++
++
+ void SpaceSwitcherView::ShowContextMenuForViewImpl(
+     views::View* source,
+     const gfx::Point& point,
+@@ -243,6 +353,7 @@ void SpaceSwitcherView::ShowContextMenuForViewImpl(
+   if (it == chips_.end()) {
+     return;
+   }
++  menu_runner_.reset();
+   menu_space_ = it->second;
+ 
+   menu_model_ = std::make_unique<ui::SimpleMenuModel>(this);
+@@ -284,6 +395,11 @@ void SpaceSwitcherView::ShowContextMenuForViewImpl(
+ 
+ void SpaceSwitcherView::ExecuteCommand(int command_id, int event_flags) {
+   if (!menu_space_) {
++    if (command_id == kNewSpaceCommand) {
++      OnNewSpacePressed();
++    } else {
++      chrome::ExecuteCommand(&*browser_, command_id);
++    }
+     return;
+   }
+   if (command_id == kMoveTabHereCommand) {
+@@ -316,6 +432,10 @@ void SpaceSwitcherView::ExecuteCommand(int command_id, int event_flags) {
+ }
+ 
+ bool SpaceSwitcherView::IsCommandIdEnabled(int command_id) const {
++  if (!menu_space_) {
++    return command_id == kNewSpaceCommand ||
++           chrome::IsCommandEnabled(&*browser_, command_id);
++  }
+   // The last Space cannot be deleted: a window must always have one.
+   if (command_id == kRemoveSpaceCommand) {
+     return model_->size() > 1;
+@@ -334,7 +454,9 @@ bool SpaceSwitcherView::IsCommandIdEnabled(int command_id) const {
+ std::optional<SpaceId> SpaceSwitcherView::SpaceAtScreenPoint(
+     const gfx::Point& point_in_screen) const {
+   for (const auto& [view, id] : chips_) {
+-    if (view->GetBoundsInScreen().Contains(point_in_screen)) {
++    const gfx::Point local_point =
++        views::View::ConvertPointFromScreen(view, point_in_screen);
++    if (view->GetVisibleBounds().Contains(local_point)) {
+       return id;
+     }
+   }
+diff --git a/chrome/browser/ui/views/spaces/space_switcher_view.h b/chrome/browser/ui/views/spaces/space_switcher_view.h
+index b5cb7ac..4d0ae68 100644
+--- a/chrome/browser/ui/views/spaces/space_switcher_view.h
++++ b/chrome/browser/ui/views/spaces/space_switcher_view.h
+@@ -96,6 +96,9 @@ class SpaceSwitcherView : public views::View,
+   // a handful of buttons, so rebuilding is simpler and less error-prone than
+   // reconciling, and it happens only when Spaces change.
+   void Rebuild();
++  void Layout(PassKey) override;
++  void ShowActionMenu(bool library);
++  bool reveal_active_chip_ = false;
+ 
+   void OnSpacePressed(const SpaceId& id);
+   void OnNewSpacePressed();

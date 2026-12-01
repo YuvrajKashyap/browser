@@ -1,0 +1,484 @@
+diff --git a/chrome/browser/ui/browser_command_controller_browsertest.cc b/chrome/browser/ui/browser_command_controller_browsertest.cc
+index c8b068a..3719074 100644
+--- a/chrome/browser/ui/browser_command_controller_browsertest.cc
++++ b/chrome/browser/ui/browser_command_controller_browsertest.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/ui/browser_command_controller.h"
++#include "chrome/browser/ui/spaces/space_model.h"
+ 
+ #include <algorithm>
+ #include <array>
+@@ -1970,6 +1971,36 @@ IN_PROC_BROWSER_TEST_F(BrowserCommandControllerBrowserTestChromeOSGuest,
+ }
+ #endif  // BUILDFLAG(IS_CHROMEOS)
+ 
++#if BUILDFLAG(IS_WIN)
++IN_PROC_BROWSER_TEST_F(BrowserCommandControllerBrowserTest, SharedSpaceOrderAndWindowSelection) {
++  auto* first = spaces::SpaceModel::From(browser());
++  ASSERT_TRUE(first);
++  const auto original = first->active_id();
++  const auto work = first->AddSpace("Work", SK_ColorBLUE)->id();
++  auto* other = spaces::SpaceModel::From(CreateBrowser(browser()->GetProfile()));
++  ASSERT_TRUE(other);
++  ASSERT_EQ(2u, other->size());
++  EXPECT_EQ(original, other->active_id());
++  other->SetActiveSpace(work);
++  EXPECT_EQ(original, first->active_id());
++  first->SetSpaceName(work, "New name");
++  first->SetSpaceIcon(work, "updated");
++  first->SetSpaceColor(work, SK_ColorGREEN);
++  EXPECT_EQ("New name", other->active_space()->name());
++  EXPECT_EQ("updated", other->active_space()->icon());
++  EXPECT_EQ(SK_ColorGREEN, other->active_space()->color());
++  EXPECT_TRUE(other->MoveSpace(work, false));
++  EXPECT_EQ(work, first->spaces().front()->id());
++  EXPECT_EQ(original, first->active_id());
++  auto* private_model = spaces::SpaceModel::From(CreateIncognitoBrowser());
++  ASSERT_TRUE(private_model);
++  EXPECT_FALSE(private_model->GetSpace(work));
++  EXPECT_TRUE(first->RemoveSpace(work));
++  EXPECT_EQ(original, other->active_id());
++  EXPECT_EQ(1u, other->size());
++}
++#endif
++
+ IN_PROC_BROWSER_TEST_F(BrowserCommandControllerBrowserTest,
+                        RecentTabsDisabledInIncognito) {
+   BrowserWindowInterface* incognito_browser = CreateIncognitoBrowser();
+diff --git a/chrome/browser/ui/spaces/BUILD.gn b/chrome/browser/ui/spaces/BUILD.gn
+index 685b6fa..f54ef95 100644
+--- a/chrome/browser/ui/spaces/BUILD.gn
++++ b/chrome/browser/ui/spaces/BUILD.gn
+@@ -24,6 +24,8 @@ source_set("spaces") {
+   ]
+ 
+   deps = [
++    "//chrome/browser/profiles:profile",
++    "//components/prefs",
+     "//chrome/browser/ui:stedding_ui_metrics",
+     "//chrome/browser/sessions",
+     "//chrome/common",
+diff --git a/chrome/browser/ui/spaces/space_model.cc b/chrome/browser/ui/spaces/space_model.cc
+index 59cc822..8f6b3b5 100644
+--- a/chrome/browser/ui/spaces/space_model.cc
++++ b/chrome/browser/ui/spaces/space_model.cc
+@@ -19,6 +19,10 @@
+ #include "base/strings/utf_string_conversions.h"
+ #include "base/token.h"
+ #include "base/values.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/tabs/tab_strip_prefs.h"
++#include "components/prefs/pref_change_registrar.h"
++#include "components/prefs/pref_service.h"
+ #include "chrome/browser/sessions/session_service.h"
+ #include "chrome/browser/sessions/session_service_factory.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+@@ -51,6 +55,40 @@ namespace {
+ // indistinguishable from an ordinary window, which is what a user who has never
+ // heard of Spaces should see.
+ constexpr SkColor kDefaultSpaceColor = SkColorSetRGB(0x5B, 0x6B, 0x8C);
++
++std::vector<std::unique_ptr<Space>> DecodeDefinitions(const base::ListValue& list) {
++  std::vector<std::unique_ptr<Space>> restored;
++  std::set<SpaceId> seen;
++  for (const base::Value& item : list) {
++    if (!item.is_dict()) {
++      continue;
++    }
++    const base::DictValue& entry = item.GetDict();
++    const std::string* const id_text = entry.FindString("id");
++    if (!id_text) {
++      continue;
++    }
++    const std::optional<base::Token> token = base::Token::FromString(*id_text);
++    if (!token) {
++      continue;
++    }
++    const SpaceId id = SpaceId::FromRawToken(*token);
++    if (!seen.insert(id).second) {
++      continue;
++    }
++    const std::string* const name = entry.FindString("name");
++    const std::string* const icon = entry.FindString("icon");
++    auto space = std::make_unique<Space>(
++        id, name ? *name : std::string(),
++        static_cast<SkColor>(entry.FindInt("color").value_or(
++            static_cast<int>(kDefaultSpaceColor))));
++    if (icon) {
++      space->SetIcon(*icon);
++    }
++    restored.push_back(std::move(space));
++  }
++  return restored;
++}
+ }  // namespace
+ 
+ // SpaceId has no default constructor by design — an id that names nothing is not
+@@ -88,6 +126,10 @@ SpaceModel::SpaceModel(BrowserWindowInterface& browser) : SpaceModel() {
+     }
+   }
+ 
++  if (!browser.GetProfile()->IsOffTheRecord()) {
++    InitializeSharedSpaces(browser.GetProfile()->GetPrefs());
++  }
++
+   // A window can be asked to start with more than one Space so that multi-Space
+   // states can be screenshotted and tested. Zero in normal use.
+   for (int i = 0; i < stedding::kExtraSpacesForTesting.Get(); ++i) {
+@@ -192,11 +234,139 @@ void SpaceModel::AppendRebuildCommands(
+   }
+ }
+ 
++// The profile owns definitions. Each window owns its selected Space, tab
++// membership and navigation history. Pref notifications run on the UI sequence.
++void SpaceModel::InitializeSharedSpaces(PrefService* prefs) {
++  if (!prefs || !prefs->FindPreference(tabs::kBrowsrSharedSpaces)) {
++    return;
++  }
++  shared_prefs_ = prefs;
++  const auto& catalog = prefs->GetDict(tabs::kBrowsrSharedSpaces);
++  const auto* list = catalog.FindList("spaces");
++  if (!list || DecodeDefinitions(*list).empty() ||
++      (catalog.FindBool("provisional").value_or(false) &&
++       restored_catalog_ != RestoredCatalog::kNone)) {
++    // A first-run blank window can appear before the actual imported or
++    // restored window. Its generated placeholder must not become Space 1.
++    PublishDefinitions(restored_catalog_ == RestoredCatalog::kNone);
++  } else if (restored_catalog_ == RestoredCatalog::kLegacy) {
++    // Migrate old window-local sessions and explicit imports by stable ID.
++    // A session already written with a shared catalog cannot resurrect a
++    // Space deleted in another window since that session was saved.
++    auto merged = list->Clone();
++    std::set<std::string> known;
++    for (const auto& item : merged) {
++      const auto* id = item.is_dict() ? item.GetDict().FindString("id") : nullptr;
++      if (id) {
++        known.insert(*id);
++      }
++    }
++    for (auto& item : EncodeDefinitions()) {
++      if (known.insert(*item.GetDict().FindString("id")).second) {
++        merged.Append(std::move(item));
++      }
++    }
++    if (merged.size() != list->size()) {
++      auto update = catalog.Clone();
++      update.Set("spaces", std::move(merged));
++      prefs->SetDict(tabs::kBrowsrSharedSpaces, std::move(update));
++    }
++  }
++  ApplySharedDefinitions();
++  shared_observer_ = std::make_unique<PrefChangeRegistrar>();
++  shared_observer_->Init(prefs);
++  shared_observer_->Add(tabs::kBrowsrSharedSpaces,
++      base::BindRepeating(&SpaceModel::ApplySharedDefinitions, base::Unretained(this)));
++}
++
++void SpaceModel::PublishDefinitions(bool provisional) {
++  if (!shared_prefs_) {
++    return;
++  }
++  base::DictValue catalog;
++  catalog.Set("spaces", EncodeDefinitions());
++  catalog.Set("provisional", provisional);
++  shared_prefs_->SetDict(tabs::kBrowsrSharedSpaces, std::move(catalog));
++}
++
++void SpaceModel::ApplySharedDefinitions() {
++  const auto* list = shared_prefs_->GetDict(tabs::kBrowsrSharedSpaces).FindList("spaces");
++  if (!list || *list == EncodeDefinitions()) {
++    return;
++  }
++  auto next = DecodeDefinitions(*list);
++  if (next.empty()) {
++    return;
++  }
++
++  // Keep objects for surviving IDs. Menus and test callers can hold a Space
++  // while another window changes its title, color, icon or position.
++  std::map<SpaceId, std::unique_ptr<Space>> old;
++  for (auto& space : spaces_) {
++    const auto id = space->id();
++    old.emplace(id, std::move(space));
++  }
++  for (auto& definition : next) {
++    auto item = old.extract(definition->id());
++    if (!item.empty()) {
++      auto& existing = item.mapped();
++      existing->SetName(definition->name());
++      existing->SetIcon(definition->icon());
++      existing->SetColor(definition->color());
++      definition = std::move(existing);
++    }
++  }
++  spaces_ = std::move(next);
++  const SpaceId previous = active_id_;
++  if (!GetSpace(active_id_)) {
++    CancelCycle();
++    active_id_ = spaces_.front()->id();
++  }
++  for (const auto& [id, removed] : old) {
++    history_.erase(id);
++    last_active_.erase(id);
++  }
++  std::vector<tabs::TabInterface*> moved;
++  for (auto& [handle, id] : tab_spaces_) {
++    if (old.contains(id)) {
++      id = active_id_;
++      if (auto* tab = handle.Get()) {
++        SaveTabToSession(tab, id);
++        moved.push_back(tab);
++      }
++    }
++  }
++  if (previous != active_id_) {
++    EnsureActiveSpaceHasAVisibleTab();
++    observers_.Notify(&Observer::OnActiveSpaceChanged, previous, active_id_);
++  }
++  for (auto* tab : moved) {
++    observers_.Notify(&Observer::OnTabSpaceChanged, tab);
++  }
++  // All metadata consumers re-read current definitions on this notification.
++  observers_.Notify(&Observer::OnSpaceMetadataChanged, active_id_);
++  SaveToSession();
++}
++
++bool SpaceModel::MoveSpace(const SpaceId& id, bool right) {
++  const auto it = std::ranges::find_if(spaces_,
++      [&](const auto& space) { return space->id() == id; });
++  if (it == spaces_.end() || (right ? it + 1 == spaces_.end() : it == spaces_.begin())) {
++    return false;
++  }
++  std::iter_swap(it, right ? it + 1 : it - 1);
++  PublishDefinitions();
++  observers_.Notify(&Observer::OnSpaceMetadataChanged, id);
++  SaveToSession();
++  return true;
++}
++
+ Space* SpaceModel::AddSpace(std::string name, SkColor color) {
+   spaces_.push_back(
+       std::make_unique<Space>(SpaceId::GenerateNew(), std::move(name), color));
+   Space* added = spaces_.back().get();
+   observers_.Notify(&Observer::OnSpaceAdded, added->id());
++  PublishDefinitions();
+   SaveToSession();
+   return added;
+ }
+@@ -235,6 +405,7 @@ bool SpaceModel::RemoveSpace(SpaceId id) {
+   }
+ 
+   observers_.Notify(&Observer::OnSpaceRemoved, id);
++  PublishDefinitions();
+   SaveToSession();
+   return true;
+ }
+@@ -534,6 +705,7 @@ void SpaceModel::SetSpaceName(const SpaceId& id, std::string name) {
+   }
+   space->SetName(std::move(name));
+   observers_.Notify(&Observer::OnSpaceMetadataChanged, id);
++  PublishDefinitions();
+   SaveToSession();
+ }
+ 
+@@ -544,6 +716,7 @@ void SpaceModel::SetSpaceColor(const SpaceId& id, SkColor color) {
+   }
+   space->SetColor(color);
+   observers_.Notify(&Observer::OnSpaceMetadataChanged, id);
++  PublishDefinitions();
+   SaveToSession();
+ }
+ 
+@@ -554,6 +727,7 @@ void SpaceModel::SetSpaceIcon(const SpaceId& id, std::string icon) {
+   }
+   space->SetIcon(std::move(icon));
+   observers_.Notify(&Observer::OnSpaceMetadataChanged, id);
++  PublishDefinitions();
+   SaveToSession();
+ }
+ 
+@@ -688,7 +862,7 @@ void SpaceModel::SetSpacePinned(tabs::TabInterface* tab, bool pinned) {
+   }
+ }
+ 
+-std::string SpaceModel::Serialize() const {
++base::ListValue SpaceModel::EncodeDefinitions() const {
+   base::ListValue list;
+   for (const auto& space : spaces_) {
+     base::DictValue entry;
+@@ -698,8 +872,15 @@ std::string SpaceModel::Serialize() const {
+     entry.Set("color", static_cast<int>(space->color()));
+     list.Append(std::move(entry));
+   }
++  return list;
++}
++
++std::string SpaceModel::Serialize() const {
+   base::DictValue root;
+-  root.Set("spaces", std::move(list));
++  root.Set("spaces", EncodeDefinitions());
++  if (shared_prefs_) {
++    root.Set("shared_catalog", true);
++  }
+   root.Set("active", active_id_.ToString());
+ 
+   std::string out;
+@@ -720,36 +901,14 @@ void SpaceModel::RestoreFrom(const std::string& data) {
+     return;
+   }
+ 
+-  std::vector<std::unique_ptr<Space>> restored;
+-  for (const base::Value& item : *list) {
+-    if (!item.is_dict()) {
+-      continue;
+-    }
+-    const base::DictValue& entry = item.GetDict();
+-    const std::string* const id_text = entry.FindString("id");
+-    if (!id_text) {
+-      continue;
+-    }
+-    const std::optional<base::Token> token = base::Token::FromString(*id_text);
+-    if (!token) {
+-      continue;
+-    }
+-    const SpaceId id = SpaceId::FromRawToken(*token);
+-    const std::string* const name = entry.FindString("name");
+-    const std::string* const icon = entry.FindString("icon");
+-    auto space = std::make_unique<Space>(
+-        id, name ? *name : std::string(),
+-        static_cast<SkColor>(entry.FindInt("color").value_or(
+-            static_cast<int>(kDefaultSpaceColor))));
+-    if (icon) {
+-      space->SetIcon(*icon);
+-    }
+-    restored.push_back(std::move(space));
+-  }
++  auto restored = DecodeDefinitions(*list);
+   if (restored.empty()) {
+     return;
+   }
+ 
++  restored_catalog_ = parsed->GetDict().FindBool("shared_catalog").value_or(false)
++                          ? RestoredCatalog::kShared
++                          : RestoredCatalog::kLegacy;
+   spaces_ = std::move(restored);
+ 
+   // The active Space must be one that came back; a session naming a Space that
+diff --git a/chrome/browser/ui/spaces/space_model.h b/chrome/browser/ui/spaces/space_model.h
+index 0d07f86..5e89892 100644
+--- a/chrome/browser/ui/spaces/space_model.h
++++ b/chrome/browser/ui/spaces/space_model.h
+@@ -26,7 +26,13 @@
+ #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
+ 
+ class BrowserWindowInterface;
++class PrefChangeRegistrar;
++class PrefService;
+ class SessionService;
++
++namespace base {
++class ListValue;
++}
+ class TabStripModel;
+ 
+ namespace spaces {
+@@ -109,6 +115,7 @@ class SpaceModel : public TabStripModelObserver {
+   // always have somewhere for its tabs to be. Returns false without changing
+   // anything. Otherwise the Space's tabs move to the active Space (B5).
+   bool RemoveSpace(SpaceId id);
++  bool MoveSpace(const SpaceId& id, bool right);
+ 
+   // Makes `id` the active Space, and makes sure the active tab is one the
+   // user can now see: the tab that was last active in `id`, else the first tab
+@@ -187,6 +194,15 @@ class SpaceModel : public TabStripModelObserver {
+   void OnTabStripModelDestroyed(TabStripModel* tab_strip_model) override;
+ 
+  private:
++  base::ListValue EncodeDefinitions() const;
++  void InitializeSharedSpaces(PrefService* prefs);
++  void PublishDefinitions(bool provisional = false);
++  void ApplySharedDefinitions();
++  raw_ptr<PrefService> shared_prefs_ = nullptr;
++  std::unique_ptr<PrefChangeRegistrar> shared_observer_;
++  enum class RestoredCatalog { kNone, kLegacy, kShared };
++  RestoredCatalog restored_catalog_ = RestoredCatalog::kNone;
++
+   // Writes the Spaces into the session, so they come back after a restart.
+   void SaveToSession();
+ 
+diff --git a/chrome/browser/ui/tabs/tab_strip_prefs.cc b/chrome/browser/ui/tabs/tab_strip_prefs.cc
+index dc7a6a7..1f868ca 100644
+--- a/chrome/browser/ui/tabs/tab_strip_prefs.cc
++++ b/chrome/browser/ui/tabs/tab_strip_prefs.cc
+@@ -25,6 +25,7 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
+   registry->RegisterBooleanPref(prefs::kOrganizerPanelPinnedToTabstrip, true);
+   registry->RegisterBooleanPref(prefs::kEverythingMenuPinnedToTabstrip, true);
+   registry->RegisterBooleanPref(prefs::kTabScrollButtonsPinnedToTabstrip, true);
++  registry->RegisterDictionaryPref(kBrowsrSharedSpaces);
+   registry->RegisterBooleanPref(prefs::kVerticalTabsEnabled, true);
+   registry->RegisterBooleanPref(prefs::kVerticalTabsExpandOnHoverEnabled, true);
+   registry->RegisterBooleanPref(prefs::kVerticalTabsEnabledFirstTime, false);
+diff --git a/chrome/browser/ui/tabs/tab_strip_prefs.h b/chrome/browser/ui/tabs/tab_strip_prefs.h
+index 938648e..3f0081d 100644
+--- a/chrome/browser/ui/tabs/tab_strip_prefs.h
++++ b/chrome/browser/ui/tabs/tab_strip_prefs.h
+@@ -14,6 +14,8 @@ class BrowserWindowInterface;
+ 
+ namespace tabs {
+ 
++inline constexpr char kBrowsrSharedSpaces[] = "browsr.spaces.catalog";
++
+ enum class TabSearchPosition {
+   kLeadingHorizontalTabstrip,
+   kVerticalTabstrip,
+diff --git a/chrome/browser/ui/views/spaces/space_switcher_view.cc b/chrome/browser/ui/views/spaces/space_switcher_view.cc
+index 3bbd516..61dd454 100644
+--- a/chrome/browser/ui/views/spaces/space_switcher_view.cc
++++ b/chrome/browser/ui/views/spaces/space_switcher_view.cc
+@@ -140,6 +140,8 @@ constexpr int kMoveTabHereCommand = 149;
+ constexpr int kFirstColorCommand = 150;
+ constexpr int kRenameSpaceCommand = 199;
+ constexpr int kRemoveSpaceCommand = 200;
++constexpr int kMoveSpaceLeftCommand = 201;
++constexpr int kMoveSpaceRightCommand = 202;
+ 
+ constexpr auto kNewSpaceColors = std::to_array<SkColor>({
+     SkColorSetRGB(0x5B, 0x6B, 0x8C), SkColorSetRGB(0x7A, 0x5B, 0x8C),
+@@ -384,6 +386,8 @@ void SpaceSwitcherView::ShowContextMenuForViewImpl(
+             gfx::CanvasImageSource::MakeImageSkia<SwatchSource>(color)));
+   }
+   menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
++  menu_model_->AddItem(kMoveSpaceLeftCommand, u"Move Space Left");
++  menu_model_->AddItem(kMoveSpaceRightCommand, u"Move Space Right");
+   menu_model_->AddItem(kRenameSpaceCommand, u"Rename Space");
+   menu_model_->AddItem(kRemoveSpaceCommand, u"Delete Space");
+ 
+@@ -410,6 +414,10 @@ void SpaceSwitcherView::ExecuteCommand(int command_id, int event_flags) {
+     }
+     return;
+   }
++  if (command_id == kMoveSpaceLeftCommand || command_id == kMoveSpaceRightCommand) {
++    model_->MoveSpace(*menu_space_, command_id == kMoveSpaceRightCommand);
++    return;
++  }
+   if (command_id == kRenameSpaceCommand) {
+     BeginRename(*menu_space_);
+     return;
+@@ -436,9 +444,14 @@ bool SpaceSwitcherView::IsCommandIdEnabled(int command_id) const {
+     return command_id == kNewSpaceCommand ||
+            chrome::IsCommandEnabled(&*browser_, command_id);
+   }
++  if (command_id == kMoveSpaceLeftCommand || command_id == kMoveSpaceRightCommand) {
++    const auto& spaces = model_->spaces();
++    return *menu_space_ != (command_id == kMoveSpaceLeftCommand
++                               ? spaces.front()->id() : spaces.back()->id());
++  }
+   // The last Space cannot be deleted: a window must always have one.
+   if (command_id == kRemoveSpaceCommand) {
+-    return model_->size() > 1;
++    return model_->size() > 1 && *menu_space_ != model_->active_id();
+   }
+   if (command_id == kMoveTabHereCommand) {
+     // Pinned tabs are the essentials row and are in every Space already, so

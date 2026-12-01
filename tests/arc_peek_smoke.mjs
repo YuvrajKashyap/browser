@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Usage: node tests/arc_peek_smoke.mjs BROWSER_EXE EXISTING_SCRATCH_DIR
+import assert from 'node:assert/strict';
+import {spawn, execFileSync} from 'node:child_process';
+import {once} from 'node:events';
+import {mkdir, mkdtemp, readFile, writeFile} from 'node:fs/promises';
+import {createServer} from 'node:http';
+import path from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+
+const [, , exe, scratch] = process.argv;
+assert.ok(exe && scratch);
+let visits = 0;
+const away = createServer((req, res) => {
+  if (req.url === '/away') visits++;
+  res.setHeader('Content-Type', 'text/html');
+  res.end('<title>Outside the pin</title><input id="draft">');
+});
+away.listen(0, '127.0.0.2');
+await once(away, 'listening');
+const otherUrl = 'http://127.0.0.2:' + away.address().port + '/away';
+const home = createServer((req, res) => {
+  res.setHeader('Content-Type', 'text/html');
+  res.end('<title>Peek home pin</title><a id="same" href="/same">Same host</a> ' +
+          '<a id="other" href="' + otherUrl + '">Other host</a>');
+});
+home.listen(0, '127.0.0.1');
+await once(home, 'listening');
+home.unref();
+away.unref();
+const base = 'http://127.0.0.1:' + home.address().port;
+const root = await mkdtemp(path.join(path.resolve(scratch), 'browsr-peek-'));
+const source = path.join(root, 'source');
+const profile = path.join(root, 'profile');
+await mkdir(source);
+await writeFile(path.join(source, 'StorableSidebar.json'), JSON.stringify({sidebar: {containers: [{
+  spaces: ['s', {title: 'Test', containerIDs: ['pinned', 'r']}],
+  items: ['r', {childrenIds: ['p']}, 'p', {data: {tab: {savedURL: base + '/home'}}}],
+}]}}));
+execFileSync('python', ['-m', 'tools.arc_transfer', source, profile]);
+const child = spawn(path.resolve(exe), ['--user-data-dir=' + profile, '--remote-debugging-port=0',
+  '--no-first-run', '--no-default-browser-check', '--force-renderer-accessibility', '--browsr-import-workspace', '--browsr-import-launcher', 'about:blank'],
+  {stdio: 'ignore'});
+const closed = once(child, 'exit');
+const sockets = [];
+let browser;
+async function until(check) {
+  const end = Date.now() + 20000;
+  let error;
+  while (Date.now() < end && child.exitCode === null) {
+    try { return await check(); } catch (e) { error = e; }
+    await delay(150);
+  }
+  throw error || Error('Test browser exited');
+}
+async function connect(url) {
+  const socket = new WebSocket(url);
+  sockets.push(socket);
+  await once(socket, 'open', {signal: AbortSignal.timeout(5000)});
+  let seq = 0;
+  return (method, params = {}) => new Promise((resolve, reject) => {
+    const id = ++seq;
+    const timer = setTimeout(() => {
+      socket.removeEventListener('message', listener);
+      reject(Error(method + ' timed out'));
+    }, 10000);
+    function listener(event) {
+      const msg = JSON.parse(event.data);
+      if (msg.id !== id) return;
+      clearTimeout(timer);
+      socket.removeEventListener('message', listener);
+      if (msg.error) reject(Error(msg.error.message)); else resolve(msg.result);
+    }
+    socket.addEventListener('message', listener);
+    socket.send(JSON.stringify({id, method, params}));
+  });
+}
+try {
+  const [port, endpoint] = await until(async () =>
+    (await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')).trim().split(/\r?\n/));
+  browser = await connect('ws://127.0.0.1:' + port + endpoint);
+  const targets = async () => (await fetch('http://127.0.0.1:' + port + '/json/list')).json();
+  const pin = await until(async () => {
+    const t = (await targets()).find(t => t.url === base + '/home'); assert.ok(t); return t;
+  });
+  const page = await connect(pin.webSocketDebuggerUrl);
+  await browser('Target.activateTarget', {targetId: pin.id});
+  async function click(id) {
+    const {result} = await page('Runtime.evaluate', {expression:
+      '(()=>{const r=document.getElementById(' + JSON.stringify(id) + ').getBoundingClientRect();' +
+      'return {x:r.x+r.width/2,y:r.y+r.height/2}})()', returnByValue:true});
+    for (const type of ['mousePressed','mouseReleased'])
+      await page('Input.dispatchMouseEvent', {type, ...result.value, button:'left', clickCount:1});
+  }
+  async function pinStayed() {
+    assert.equal((await page('Runtime.evaluate', {expression:'location.href'})).result.value, base + '/same');
+  }
+  function control(action) {
+    execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+      path.resolve('tests/arc_peek_controls.ps1'), '-BrowserProcessId', String(child.pid), '-Action', action],
+      {stdio:'inherit', timeout:22000});
+  }
+  await click('same');
+  await until(pinStayed);
+  await click('other');
+  await until(async () => assert.equal(visits, 1));
+  await pinStayed();
+  control('Dismiss');
+  await pinStayed();
+  await click('other');
+  await until(async () => assert.equal(visits, 2));
+  control('Promote');
+  await until(async () => assert.ok((await targets()).some(t => t.type === 'page' && t.url === otherUrl)));
+  await pinStayed();
+  assert.equal(visits, 2, 'Promotion reloaded the live document');
+  console.log('PASS same-site navigation, cross-host Peek, Escape, preserved pin and promotion without reloading');
+} finally {
+  if (browser) await browser('Browser.close').catch(() => {});
+  const timer = setTimeout(() => child.kill(), 5000);
+  try { await closed; } finally { clearTimeout(timer); for (const socket of sockets) socket.close(); }
+  home.close(); away.close();
+  console.log('Synthetic profile:', profile);
+}

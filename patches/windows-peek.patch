@@ -1,0 +1,698 @@
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+index 18a7a90..9705042 100644
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -3073,6 +3073,7 @@ source_set("browser") {
+       "//chrome/browser/ui:stedding_ui_metrics",
+       "//chrome/browser/ui/views/spaces",
+       "//chrome/browser/ui/views/commandbar",
++      "//chrome/browser/ui/views/peek",
+       "//chrome/browser/ui:scoped_tabbed_browser_displayer",
+       "//chrome/browser/ui:singleton_tabs",
+       "//chrome/browser/ui:tab_ui_helper",
+diff --git a/chrome/browser/chrome_content_browser_client_navigation_throttles.cc b/chrome/browser/chrome_content_browser_client_navigation_throttles.cc
+index ff67d9b..d618cb5 100644
+--- a/chrome/browser/chrome_content_browser_client_navigation_throttles.cc
++++ b/chrome/browser/chrome_content_browser_client_navigation_throttles.cc
+@@ -100,6 +100,9 @@
+ #else  // BUILDFLAG(IS_ANDROID)
+ #include "chrome/browser/background/background_contents_navigation_throttle.h"
+ #include "chrome/browser/devtools/devtools_navigation_throttle.h"
++#if BUILDFLAG(IS_WIN)
++#include "chrome/browser/ui/views/peek/peek_navigation_throttle.h"
++#endif
+ #include "chrome/browser/page_info/web_view_side_panel_throttle.h"
+ #include "chrome/browser/themes/theme_service_factory.h"
+ #include "chrome/browser/ui/lens/lens_overlay_side_panel_navigation_throttle.h"
+@@ -630,6 +633,9 @@ void CreateAndAddChromeThrottlesForNavigation(
+   BackgroundContentsNavigationThrottle::MaybeCreateAndAdd(registry);
+   web_app::IsolatedWebAppThrottle::MaybeCreateAndAdd(registry);
+   DevToolsNavigationThrottle::MaybeCreateAndAdd(registry);
++#if BUILDFLAG(IS_WIN)
++  stedding::RegisterPeekThrottle(registry);
++#endif
+ #endif  // !BUILDFLAG(IS_ANDROID)
+ 
+   actor::ActorNavigationThrottle::MaybeCreateAndAdd(registry);
+diff --git a/chrome/browser/ui/views/peek/BUILD.gn b/chrome/browser/ui/views/peek/BUILD.gn
+new file mode 100644
+index 0000000..904c516
+--- /dev/null
++++ b/chrome/browser/ui/views/peek/BUILD.gn
+@@ -0,0 +1,32 @@
++# Copyright 2026 The Stedding Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++source_set("peek") {
++  public = [
++    "peek_navigation_throttle.h",
++    "peek_view.h",
++  ]
++  sources = [
++    "peek_navigation_throttle.cc",
++    "peek_view.cc",
++  ]
++
++  public_deps = [
++    "//base",
++    "//content/public/browser",
++    "//ui/views",
++    "//url",
++  ]
++
++  deps = [
++    "//chrome/browser/profiles:profile",
++    "//chrome/browser/ui/spaces",
++    "//chrome/browser/ui/tabs:tab_strip",
++    "//components/tabs:public",
++    "//components/url_formatter",
++    "//net",
++    "//ui/views/controls/webview",
++    "//chrome/browser/ui/navigator",
++  ]
++}
+diff --git a/chrome/browser/ui/views/peek/peek_navigation_throttle.cc b/chrome/browser/ui/views/peek/peek_navigation_throttle.cc
+new file mode 100644
+index 0000000..9540e10
+--- /dev/null
++++ b/chrome/browser/ui/views/peek/peek_navigation_throttle.cc
+@@ -0,0 +1,82 @@
++// Copyright 2026 The Stedding Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/peek/peek_navigation_throttle.h"
++
++#include <memory>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/task/single_thread_task_runner.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/spaces/space_model.h"
++#include "chrome/browser/ui/views/peek/peek_view.h"
++#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/navigation_handle.h"
++#include "content/public/browser/navigation_throttle.h"
++#include "content/public/browser/navigation_throttle_registry.h"
++#include "content/public/browser/page_navigator.h"
++#include "content/public/browser/render_frame_host.h"
++#include "content/public/browser/weak_document_ptr.h"
++#include "content/public/browser/web_contents.h"
++#include "net/base/registry_controlled_domains/registry_controlled_domain.h"
++#include "services/network/public/mojom/web_sandbox_flags.mojom.h"
++
++namespace stedding {
++namespace {
++
++class PeekThrottle : public content::NavigationThrottle {
++ public:
++  using NavigationThrottle::NavigationThrottle;
++
++  ThrottleCheckResult WillStartRequest() override {
++    auto& handle = *navigation_handle();
++    auto* contents = handle.GetWebContents();
++    auto* frame = contents->GetPrimaryMainFrame();
++    auto* tab = tabs::TabInterface::MaybeGetFromContents(contents);
++    const GURL& from = contents->GetLastCommittedURL();
++    if (!tab || !tab->IsActivated() || !tab->CanShowModalUI() ||
++        !handle.WasInitiatedByLinkClick() || !handle.HasUserGesture() ||
++        handle.GetRequestMethod() != "GET" || !from.SchemeIsHTTPOrHTTPS() ||
++        !handle.GetURL().SchemeIsHTTPOrHTTPS() ||
++        !handle.GetInitiatorFrameToken() || *handle.GetInitiatorFrameToken() != frame->GetFrameToken() ||
++        frame->IsSandboxed(network::mojom::WebSandboxFlags::kAll) ||
++        !handle.GetInitiatorOrigin() || *handle.GetInitiatorOrigin() != frame->GetLastCommittedOrigin() ||
++        net::registry_controlled_domains::SameDomainOrHost(
++            from, handle.GetURL(), net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES))
++      return PROCEED;
++    auto* browser = tab->GetBrowserWindowInterface();
++    if (!browser || browser->GetType() != BrowserWindowInterface::TYPE_NORMAL)
++      return PROCEED;
++    auto* spaces = spaces::SpaceModel::From(browser);
++    if (!tab->IsPinned() && (!spaces || !spaces->IsSpacePinned(tab)))
++      return PROCEED;
++    auto params = content::OpenURLParams::FromNavigationHandle(&handle);
++    params.initiator_frame_token = handle.GetInitiatorFrameToken();
++    params.initiator_process_id = handle.GetInitiatorProcessId().GetUnsafeValue();
++    // Keep the originating document, initiator policies, referrer and gesture.
++    // Opening a card is deferred until the original navigation unwinds.
++    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE, base::BindOnce([](base::WeakPtr<tabs::TabInterface> tab,
++                                    content::WeakDocumentPtr doc,
++                                    content::OpenURLParams params) {
++          if (tab && tab->IsActivated() &&
++              doc.AsRenderFrameHostIfValid() == tab->GetContents()->GetPrimaryMainFrame())
++            PeekView::Show(tab.get(), params);
++        }, tab->GetWeakPtr(), frame->GetWeakDocumentPtr(), std::move(params)));
++    return CANCEL_AND_IGNORE;
++  }
++
++  const char* GetNameForLogging() override { return "BrowsrPeek"; }
++};
++
++}  // namespace
++
++void RegisterPeekThrottle(content::NavigationThrottleRegistry& registry) {
++  auto& handle = registry.GetNavigationHandle();
++  if (handle.IsInPrimaryMainFrame() && handle.IsRendererInitiated())
++    registry.AddThrottle(std::make_unique<PeekThrottle>(registry));
++}
++
++}  // namespace stedding
+diff --git a/chrome/browser/ui/views/peek/peek_navigation_throttle.h b/chrome/browser/ui/views/peek/peek_navigation_throttle.h
+new file mode 100644
+index 0000000..ce71091
+--- /dev/null
++++ b/chrome/browser/ui/views/peek/peek_navigation_throttle.h
+@@ -0,0 +1,11 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#ifndef CHROME_BROWSER_UI_VIEWS_PEEK_PEEK_NAVIGATION_THROTTLE_H_
++#define CHROME_BROWSER_UI_VIEWS_PEEK_PEEK_NAVIGATION_THROTTLE_H_
++
++namespace content {
++class NavigationThrottleRegistry;
++}
++namespace stedding {
++void RegisterPeekThrottle(content::NavigationThrottleRegistry& registry);
++}
++#endif  // CHROME_BROWSER_UI_VIEWS_PEEK_PEEK_NAVIGATION_THROTTLE_H_
+diff --git a/chrome/browser/ui/views/peek/peek_view.cc b/chrome/browser/ui/views/peek/peek_view.cc
+new file mode 100644
+index 0000000..3b3c771
+--- /dev/null
++++ b/chrome/browser/ui/views/peek/peek_view.cc
+@@ -0,0 +1,371 @@
++// Copyright 2026 The Stedding Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/peek/peek_view.h"
++
++#include <string>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/task/single_thread_task_runner.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser.h"
++#include "chrome/browser/ui/browser_tabstrip.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/views/frame/browser_view.h"
++#include "chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.h"
++#include "components/tabs/public/tab_interface.h"
++#include "components/url_formatter/elide_url.h"
++#include "content/public/browser/navigation_controller.h"
++#include "content/public/browser/navigation_entry.h"
++#include "content/public/browser/navigation_handle.h"
++#include "content/public/browser/page_navigator.h"
++#include "content/public/browser/web_contents.h"
++#include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
++#include "ui/base/l10n/l10n_util.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/base/ui_base_types.h"
++#include "ui/color/color_id.h"
++#include "ui/color/color_provider.h"
++#include "ui/compositor/layer.h"
++#include "ui/gfx/geometry/insets.h"
++#include "ui/gfx/geometry/rounded_corners_f.h"
++#include "ui/views/background.h"
++#include "ui/views/controls/button/md_text_button.h"
++#include "ui/views/controls/label.h"
++#include "ui/views/controls/webview/webview.h"
++#include "ui/views/layout/box_layout.h"
++#include "ui/views/layout/flex_layout.h"
++#include "ui/views/layout/flex_layout_types.h"
++#include "ui/views/view_class_properties.h"
++#include "url/gurl.h"
++
++namespace stedding {
++
++namespace {
++
++constexpr int kCardRadius = 12;
++constexpr int kHeaderHeight = 44;
++constexpr gfx::Insets kCardInsets = gfx::Insets::VH(28, 56);
++constexpr SkColor kScrim = SkColorSetA(SK_ColorBLACK, 0x73);
++
++}  // namespace
++
++namespace {
++
++// The peek over `source`'s window, opened if there is none. Null when the
++// tab has no browser view (tests, a closing window).
++PeekView* OpenOrGet(tabs::TabInterface* source) {
++  BrowserWindowInterface* const browser = source->GetBrowserWindowInterface();
++  if (!browser) {
++    return nullptr;
++  }
++  BrowserView* const browser_view =
++      BrowserView::GetBrowserViewForBrowser(browser);
++  if (!browser_view) {
++    return nullptr;
++  }
++  if (PeekView::GetOpen(browser_view)) {
++    return nullptr;
++  }
++  // Last child of the browser view: above the web contents once it paints to
++  // its own layer, the same arrangement as the command bar.
++  PeekView* const peek =
++      browser_view->AddChildView(std::make_unique<PeekView>(browser));
++  peek->SetPaintToLayer();
++  peek->layer()->SetFillsBoundsOpaquely(false);
++  peek->layer()->SetName("SteddingPeek");
++  peek->AddedToBrowserView(browser_view);
++  peek->BindSource(source);
++  return peek;
++}
++
++}  // namespace
++
++// static
++void PeekView::Show(tabs::TabInterface* source, const content::OpenURLParams& request) {
++  if (auto* peek = OpenOrGet(source)) {
++    content::NavigationController::LoadURLParams load(request);
++    load.frame_tree_node_id = content::FrameTreeNodeId();
++    peek->contents_->GetController().LoadURLWithParams(load);
++    peek->web_view_->RequestFocus();
++  }
++}
++
++void PeekView::BindSource(tabs::TabInterface* source) {
++  source_tab_ = source->GetWeakPtr();
++  source_changed_ = source->RegisterWillDeactivate(base::BindRepeating(
++      [](PeekView* peek, tabs::TabInterface*) { peek->Close(); }, base::Unretained(this)));
++}
++
++void PeekView::AddedToBrowserView(BrowserView* browser_view) {
++  parent_observation_.Observe(browser_view);
++  UpdateBounds();
++}
++
++// static
++PeekView* PeekView::GetOpen(BrowserView* browser_view) {
++  for (views::View* child : browser_view->children()) {
++    if (PeekView* const peek = views::AsViewClass<PeekView>(child)) {
++      if (!peek->closing_) {
++        return peek;
++      }
++    }
++  }
++  return nullptr;
++}
++
++PeekView::PeekView(BrowserWindowInterface* browser) : browser_(browser) {
++  contents_ = content::WebContents::Create(
++      content::WebContents::CreateParams(browser_->GetProfile()));
++  contents_->SetDelegate(this);
++  Observe(contents_.get());
++  BuildContents();
++  AddAccelerator(ui::Accelerator(ui::VKEY_ESCAPE, ui::EF_NONE));
++  AddAccelerator(ui::Accelerator(ui::VKEY_O, ui::EF_PLATFORM_ACCELERATOR));
++  AddAccelerator(ui::Accelerator(
++      ui::VKEY_O, ui::EF_PLATFORM_ACCELERATOR | ui::EF_SHIFT_DOWN));
++}
++
++PeekView::~PeekView() {
++  if (web_view_) {
++    web_view_->SetWebContents(nullptr);
++  }
++  Observe(nullptr);
++  if (contents_) {
++    contents_->SetDelegate(nullptr);
++  }
++}
++
++void PeekView::BuildContents() {
++  SetBackground(views::CreateSolidBackground(kScrim));
++  SetLayoutManager(std::make_unique<views::BoxLayout>(
++      views::BoxLayout::Orientation::kVertical, kCardInsets));
++
++  card_ = AddChildView(std::make_unique<views::View>());
++  card_->SetPaintToLayer();
++  card_->layer()->SetRoundedCornerRadius(gfx::RoundedCornersF(kCardRadius));
++  card_->layer()->SetIsFastRoundedCorner(true);
++  card_->layer()->SetMasksToBounds(true);
++  card_->SetBackground(views::CreateSolidBackground(ui::kColorDialogBackground));
++  static_cast<views::BoxLayout*>(GetLayoutManager())->SetFlexForView(card_, 1);
++  auto* const card_layout =
++      card_->SetLayoutManager(std::make_unique<views::BoxLayout>(
++          views::BoxLayout::Orientation::kVertical));
++
++  views::View* const header = card_->AddChildView(std::make_unique<views::View>());
++  header->SetPreferredSize(gfx::Size(0, kHeaderHeight));
++  auto* const header_layout =
++      header->SetLayoutManager(std::make_unique<views::BoxLayout>(
++          views::BoxLayout::Orientation::kHorizontal,
++          gfx::Insets::VH(0, 16), 12));
++  header_layout->set_cross_axis_alignment(
++      views::BoxLayout::CrossAxisAlignment::kCenter);
++  title_ = header->AddChildView(std::make_unique<views::Label>(
++      std::u16string(), views::style::CONTEXT_LABEL,
++      views::style::STYLE_PRIMARY));
++  title_->SetAutoColorReadabilityEnabled(false);
++  title_->SetSubpixelRenderingEnabled(false);
++  title_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++  title_->SetElideBehavior(gfx::ELIDE_TAIL);
++  header_layout->SetFlexForView(title_, 1);
++  header->AddChildView(std::make_unique<views::MdTextButton>(
++      base::BindRepeating(&PeekView::PromoteToTab, base::Unretained(this)),
++      u"Open in tab"));
++  header->AddChildView(std::make_unique<views::MdTextButton>(
++      base::BindRepeating(&PeekView::PromoteToSplit, base::Unretained(this)),
++      u"Open in split"));
++  header->AddChildView(std::make_unique<views::MdTextButton>(
++      base::BindRepeating(&PeekView::Close, base::Unretained(this)),
++      u"Close"));
++
++  web_view_ = card_->AddChildView(
++      std::make_unique<views::WebView>(browser_->GetProfile()));
++  web_view_->SetWebContents(contents_.get());
++  card_layout->SetFlexForView(web_view_, 1);
++}
++
++void PeekView::PromoteToTab() {
++  if (closing_ || !contents_) {
++    return;
++  }
++  web_view_->SetWebContents(nullptr);
++  Observe(nullptr);
++  contents_->SetDelegate(nullptr);
++  const GURL url = contents_->GetLastCommittedURL().is_empty()
++                       ? contents_->GetVisibleURL()
++                       : contents_->GetLastCommittedURL();
++  chrome::AddWebContents(browser_, nullptr, std::move(contents_), url,
++                         WindowOpenDisposition::kNewForegroundTab,
++                         blink::mojom::WindowFeatures());
++  Close();
++}
++
++void PeekView::PromoteToSplit() {
++  if (closing_ || !contents_) {
++    return;
++  }
++  // The navigator pairs a kNewSplitView tab with the active tab, so the
++  // source tab is made active first; a source already in a split gets a
++  // plain tab instead, as Browser::OpenURLFromTab does.
++  TabStripModel* const tabs =
++      browser_->GetTabStripModel();
++  content::WebContents* source = nullptr;
++  if (source_tab_) {
++    const int index = tabs->GetIndexOfTab(source_tab_.get());
++    if (index != TabStripModel::kNoTab) {
++      tabs->ActivateTabAt(index);
++      source = source_tab_->GetContents();
++    }
++  }
++  tabs::TabInterface* const active = tabs->GetActiveTab();
++  if (!source || !active || active->IsSplit() || active->IsPinned()) {
++    PromoteToTab();
++    return;
++  }
++  web_view_->SetWebContents(nullptr);
++  Observe(nullptr);
++  contents_->SetDelegate(nullptr);
++  const GURL url = contents_->GetLastCommittedURL().is_empty()
++                       ? contents_->GetVisibleURL()
++                       : contents_->GetLastCommittedURL();
++  chrome::AddWebContents(browser_, source ? source : active->GetContents(),
++                         std::move(contents_), url,
++                         WindowOpenDisposition::kNewSplitView,
++                         blink::mojom::WindowFeatures());
++  Close();
++}
++
++void PeekView::Close() {
++  if (closing_) {
++    return;
++  }
++  closing_ = true;
++  parent_observation_.Reset();
++  SetVisible(false);
++  if (!parent()) {
++    return;
++  }
++  // Deleting a view from inside its own event handling is not safe; a turn
++  // later it is.
++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE, base::BindOnce(
++                     [](base::WeakPtr<PeekView> peek) {
++                       if (peek && peek->parent()) {
++                         peek->parent()->RemoveChildViewT(peek.get());
++                       }
++                     },
++                     weak_factory_.GetWeakPtr()));
++}
++
++bool PeekView::AcceleratorPressed(const ui::Accelerator& accelerator) {
++  if (accelerator.key_code() == ui::VKEY_ESCAPE) {
++    Close();
++    return true;
++  }
++  if (accelerator.key_code() == ui::VKEY_O) {
++    if (accelerator.IsShiftDown()) {
++      PromoteToSplit();
++    } else {
++      PromoteToTab();
++    }
++    return true;
++  }
++  return views::View::AcceleratorPressed(accelerator);
++}
++
++bool PeekView::OnMousePressed(const ui::MouseEvent& event) {
++  // Only the scrim reaches here: the card swallows its own presses and the
++  // web view handles its own.
++  Close();
++  return true;
++}
++
++void PeekView::AddedToWidget() {
++  views::View::AddedToWidget();
++  UpdateBounds();
++}
++
++content::WebContents* PeekView::OpenURLFromTab(
++    content::WebContents* source,
++    const content::OpenURLParams& params,
++    base::OnceCallback<void(content::NavigationHandle&)>
++        navigation_handle_callback) {
++  if (params.disposition == WindowOpenDisposition::kCurrentTab && contents_) {
++    content::NavigationController::LoadURLParams load(params);
++    base::WeakPtr<content::NavigationHandle> handle =
++        contents_->GetController().LoadURLWithParams(load);
++    if (navigation_handle_callback && handle) {
++      std::move(navigation_handle_callback).Run(*handle);
++    }
++    return contents_.get();
++  }
++  // Leave new windows to Chromium when the user promotes this transient page.
++  return nullptr;
++}
++
++content::WebContents* PeekView::AddNewContents(
++    content::WebContents*, std::unique_ptr<content::WebContents>, const GURL&,
++    WindowOpenDisposition, const blink::mojom::WindowFeatures&, bool,
++    bool* was_blocked) {
++  if (was_blocked)
++    *was_blocked = true;
++  return nullptr;
++}
++void PeekView::CloseContents(content::WebContents* source) {
++  Close();
++}
++
++bool PeekView::HandleKeyboardEvent(
++    content::WebContents* source,
++    const input::NativeWebKeyboardEvent& event) {
++  // Keys the page did not take (Escape, ⌘O) reach the accelerators above.
++  return unhandled_keyboard_event_handler_.HandleKeyboardEvent(
++      event, GetFocusManager());
++}
++
++void PeekView::TitleWasSet(content::NavigationEntry* entry) {
++  UpdateTitle();
++}
++
++void PeekView::DidFinishNavigation(
++    content::NavigationHandle* navigation_handle) {
++  UpdateTitle();
++}
++
++void PeekView::OnViewBoundsChanged(views::View* observed_view) {
++  UpdateBounds();
++}
++
++void PeekView::UpdateBounds() {
++  views::View* const window = parent();
++  if (!window) {
++    return;
++  }
++  BrowserView* const browser_view =
++      BrowserView::GetBrowserViewForBrowser(browser_);
++  if (!browser_view) {
++    return;
++  }
++  gfx::RectF contents_f(browser_view->contents_container()->GetLocalBounds());
++  views::View::ConvertRectToTarget(browser_view->contents_container(), window,
++                                   &contents_f);
++  SetBoundsRect(gfx::ToEnclosingRect(contents_f));
++}
++
++void PeekView::UpdateTitle() {
++  if (!title_ || !contents_) {
++    return;
++  }
++  const GURL& url = contents_->GetVisibleURL();
++  const std::u16string host =
++      url_formatter::FormatUrlForSecurityDisplay(url);
++  title_->SetText(host);
++}
++
++BEGIN_METADATA(PeekView)
++END_METADATA
++
++}  // namespace stedding
+diff --git a/chrome/browser/ui/views/peek/peek_view.h b/chrome/browser/ui/views/peek/peek_view.h
+new file mode 100644
+index 0000000..d934133
+--- /dev/null
++++ b/chrome/browser/ui/views/peek/peek_view.h
+@@ -0,0 +1,136 @@
++// Copyright 2026 The Stedding Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_PEEK_PEEK_VIEW_H_
++#define CHROME_BROWSER_UI_VIEWS_PEEK_PEEK_VIEW_H_
++
++#include <memory>
++#include <utility>
++
++#include "base/callback_list.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/scoped_observation.h"
++#include "content/public/browser/web_contents.h"
++#include "content/public/browser/web_contents_delegate.h"
++#include "content/public/browser/web_contents_observer.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/views/controls/webview/unhandled_keyboard_event_handler.h"
++#include "ui/views/view.h"
++#include "ui/views/view_observer.h"
++
++class BrowserView;
++class BrowserWindowInterface;
++class GURL;
++namespace content { struct OpenURLParams; }
++
++namespace tabs {
++class TabInterface;
++}
++
++namespace views {
++class Label;
++class WebView;
++}  // namespace views
++
++namespace stedding {
++
++// A page shown over the window instead of in a tab: what a link from a pinned
++// tab opens when it would leave the pinned site (docs/PRODUCT.md, "Peek").
++// The peek owns its WebContents. Escape or a click on the scrim dismisses it
++// and the page is gone; ⌘O (or the button) promotes it to a real tab, moving
++// the very same WebContents into the strip so nothing reloads.
++//
++// Like the command bar it is a layered child of the browser view, not a
++// widget of its own, so keys reach it through the window's focus manager.
++class PeekView : public views::View,
++                 public content::WebContentsDelegate,
++                 public content::WebContentsObserver,
++                 public views::ViewObserver {
++  METADATA_HEADER(PeekView, views::View)
++
++ public:
++  static void Show(tabs::TabInterface* source, const content::OpenURLParams& request);
++
++  // The open peek in `browser_view`, or null.
++  static PeekView* GetOpen(BrowserView* browser_view);
++
++  explicit PeekView(BrowserWindowInterface* browser);
++  PeekView(const PeekView&) = delete;
++  PeekView& operator=(const PeekView&) = delete;
++  ~PeekView() override;
++
++  // Moves the page into a new foreground tab of the browser and closes.
++  void PromoteToTab();
++
++  // Moves the page into a new tab split with the tab the peek came from (the
++  // active tab when there is none) and closes.
++  void PromoteToSplit();
++
++  // Removes the peek from the window and destroys its page. Safe to call from
++  // inside an event the peek is handling.
++  void Close();
++
++  content::WebContents* web_contents() { return contents_.get(); }
++
++  // Hooks the peek to the browser view it was just added to.
++  void AddedToBrowserView(BrowserView* browser_view);
++
++  void BindSource(tabs::TabInterface* source);
++
++  // views::View:
++  bool AcceleratorPressed(const ui::Accelerator& accelerator) override;
++  bool OnMousePressed(const ui::MouseEvent& event) override;
++  void AddedToWidget() override;
++
++  // content::WebContentsDelegate:
++  content::WebContents* OpenURLFromTab(
++      content::WebContents* source,
++      const content::OpenURLParams& params,
++      base::OnceCallback<void(content::NavigationHandle&)>
++          navigation_handle_callback) override;
++  content::WebContents* AddNewContents(
++      content::WebContents* source,
++      std::unique_ptr<content::WebContents> new_contents,
++      const GURL& target_url,
++      WindowOpenDisposition disposition,
++      const blink::mojom::WindowFeatures& window_features,
++      bool user_gesture,
++      bool* was_blocked) override;
++  void CloseContents(content::WebContents* source) override;
++  bool HandleKeyboardEvent(content::WebContents* source,
++                           const input::NativeWebKeyboardEvent& event) override;
++
++  // content::WebContentsObserver:
++  void TitleWasSet(content::NavigationEntry* entry) override;
++  void DidFinishNavigation(
++      content::NavigationHandle* navigation_handle) override;
++
++  // views::ViewObserver:
++  void OnViewBoundsChanged(views::View* observed_view) override;
++
++ private:
++  void BuildContents();
++  // Covers the window's content area; the card is laid out inside.
++  void UpdateBounds();
++  void UpdateTitle();
++
++  const raw_ptr<BrowserWindowInterface> browser_;
++  // The tab whose link opened the peek; what PromoteToSplit() pairs with.
++  base::WeakPtr<tabs::TabInterface> source_tab_;
++  std::unique_ptr<content::WebContents> contents_;
++  raw_ptr<views::View> card_ = nullptr;
++  raw_ptr<views::Label> title_ = nullptr;
++  raw_ptr<views::WebView> web_view_ = nullptr;
++  base::CallbackListSubscription source_changed_;
++  bool closing_ = false;
++  views::UnhandledKeyboardEventHandler unhandled_keyboard_event_handler_;
++  base::ScopedObservation<views::View, views::ViewObserver> parent_observation_{
++      this};
++  base::WeakPtrFactory<PeekView> weak_factory_{this};
++};
++
++}  // namespace stedding
++
++#endif  // CHROME_BROWSER_UI_VIEWS_PEEK_PEEK_VIEW_H_

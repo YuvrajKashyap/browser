@@ -47,7 +47,7 @@ async function until(action, child) {
 async function launch(importing) {
   const args = ['--user-data-dir=' + profile, '--remote-debugging-port=0',
     '--no-first-run', '--no-default-browser-check', '--enable-logging', '--log-file=' + path.join(root, importing ? 'import.log' : 'restart.log')];
-  if (importing) args.push('--browsr-import-workspace');
+  if (importing) args.push('--browsr-import-workspace', '--browsr-import-launcher', 'about:blank');
   const child = spawn(path.resolve(executable), args, {stdio: 'ignore'});
   const closed = once(child, 'exit');
   let ws;

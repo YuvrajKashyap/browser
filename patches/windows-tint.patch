@@ -1,0 +1,123 @@
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+index 70eb3d5..b6b3619 100644
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -3343,6 +3343,10 @@ source_set("browser_widget_impl") {
+     deps += [ "//ui/linux:linux_ui" ]
+   }
+   if (is_win) {
+-    deps += [ "//media" ]
++    deps += [
++      "//chrome/browser/ui/color:color_headers",
++      "//media",
++      "//ui/gfx:color_utils",
++    ]
+   }
+ }
+diff --git a/chrome/browser/ui/views/frame/browser_widget.cc b/chrome/browser/ui/views/frame/browser_widget.cc
+index 73fdb23..60644b2 100644
+--- a/chrome/browser/ui/views/frame/browser_widget.cc
++++ b/chrome/browser/ui/views/frame/browser_widget.cc
+@@ -11,6 +11,7 @@
+ #include "base/feature_list.h"
+ #include "base/functional/bind.h"
+ #include "base/metrics/user_metrics.h"
++#include "base/no_destructor.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/app_mode/app_mode_utils.h"
+ #include "chrome/browser/profiles/profile.h"
+@@ -63,8 +64,56 @@
+ #include "media/capture/capture_switches.h"
+ #include "ui/wm/core/window_properties.h"
+ #endif
++#if BUILDFLAG(IS_WIN)
++#include "chrome/browser/ui/color/chrome_color_id.h"
++#include "ui/color/color_id.h"
++#include "ui/color/color_mixer.h"
++#include "ui/color/color_provider.h"
++#include "ui/color/color_recipe.h"
++#include "ui/gfx/color_utils.h"
++#endif
++
+ namespace {
+ 
++#if BUILDFLAG(IS_WIN)
++// A Space has an authored frame color. Material's accent palette remaps that
++// color according to system brightness; keep the normal browser surfaces true
++// to the Space while allowing controls and popups to keep their usual themes.
++class SpaceFrameColors final : public ui::ColorProviderKey::InitializerSupplier {
++ public:
++  void AddColorMixers(ui::ColorProvider* provider,
++                      const ui::ColorProviderKey& key) const override {
++    const SkColor frame = key.user_color.value();
++    const SkColor inactive = color_utils::AlphaBlend(SK_ColorGRAY, frame, 0.10f);
++    const SkColor text = color_utils::GetColorWithMaxContrast(frame);
++    const SkColor inactive_text = color_utils::GetColorWithMaxContrast(inactive);
++    const SkColor selected = color_utils::AlphaBlend(text, frame, 0.27f);
++    const SkColor inactive_selected =
++        color_utils::AlphaBlend(inactive_text, inactive, 0.27f);
++    ui::ColorMixer& mixer = provider->AddMixer();
++    mixer[ui::kColorFrameActive] = {frame};
++    mixer[ui::kColorFrameInactive] = {inactive};
++    mixer[kColorToolbar] = {frame};
++    mixer[kColorFrameCaptionActive] = {text};
++    mixer[kColorFrameCaptionInactive] = {inactive_text};
++    mixer[kColorToolbarText] = {text};
++    mixer[kColorToolbarButtonIcon] = {text};
++    mixer[kColorToolbarButtonText] = {text};
++    mixer[kColorTabBackgroundActiveFrameActive] = {selected};
++    mixer[kColorTabBackgroundActiveFrameInactive] = {inactive_selected};
++    mixer[kColorTabBackgroundInactiveFrameActive] = {frame};
++    mixer[kColorTabBackgroundInactiveFrameInactive] = {inactive};
++    mixer[kColorTabForegroundInactiveFrameActive] = {text};
++    mixer[kColorTabForegroundInactiveFrameInactive] = {inactive_text};
++    mixer[kColorTabForegroundActiveFrameActive] =
++        {color_utils::GetColorWithMaxContrast(selected)};
++    mixer[kColorTabForegroundActiveFrameInactive] =
++        {color_utils::GetColorWithMaxContrast(inactive_selected)};
++  }
++};
++#endif
++
++
+ // Helper to track whether a ThemeChange event has been received by the widget.
+ class ThemeChangedObserver : public views::WidgetObserver {
+  public:
+@@ -524,6 +572,19 @@ ui::ColorProviderKey BrowserWidget::GetColorProviderKey() const {
+     key.app_controller = app_controller;
+     key.app_background_color = app_controller->GetBackgroundColor();
+   }
++#if BUILDFLAG(IS_WIN)
++  // The final, per-window initializer is shared and stateless; the window's
++  // actual color is already part of the provider cache key. App windows keep
++  // their own initializer, and contrast themes retain all system colors.
++  if (!app_controller &&
++      browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
++      !profile->IsOffTheRecord() && user_color_override().has_value() &&
++      key.forced_colors == ui::ColorProviderKey::ForcedColors::kNone &&
++      key.contrast_mode == ui::ColorProviderKey::ContrastMode::kNormal) {
++    static base::NoDestructor<SpaceFrameColors> space_colors;
++    key.app_controller = space_colors.get();
++  }
++#endif
+ 
+ #if BUILDFLAG(IS_CHROMEOS)
+   // ChromeOS SystemWebApps use the OS theme all the time.
+diff --git a/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc b/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc
+index 21f0334..f304187 100644
+--- a/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc
++++ b/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc
+@@ -76,11 +76,8 @@ void SpaceTabVisibilityController::UpdateWindowTint() {
+     return;
+   }
+   const Space* const active = model_->active_space();
+-  // A window with one unnamed Space should look like an ordinary window, so
+-  // only tint once the user has more than one Space to tell apart.
+-  widget->SetUserColorOverride(model_->size() > 1 && active
+-                                   ? std::optional<SkColor>(active->color())
+-                                   : std::nullopt);
++  widget->SetUserColorOverride(active ? std::optional<SkColor>(active->color())
++                                      : std::nullopt);
+ }
+ 
+ void SpaceTabVisibilityController::UpdateSpaceHeading() {

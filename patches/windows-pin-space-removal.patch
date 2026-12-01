@@ -1,0 +1,56 @@
+diff --git a/chrome/browser/ui/browser_command_controller_browsertest.cc b/chrome/browser/ui/browser_command_controller_browsertest.cc
+index 973a150..a5e45f4 100644
+--- a/chrome/browser/ui/browser_command_controller_browsertest.cc
++++ b/chrome/browser/ui/browser_command_controller_browsertest.cc
+@@ -2046,6 +2046,22 @@ IN_PROC_BROWSER_TEST_F(BrowserCommandControllerBrowserTest, DuplicatePinHomesRet
+     }
+   }
+   EXPECT_EQ((std::vector<std::string>{ids[2], ids[0], ids[1]}), actual);
++  const auto extra = model->AddSpace("Transfer", SK_ColorBLUE)->id();
++  model->SetSpaceForTab(strip->GetTabAtIndex(0), extra);
++  ASSERT_TRUE(model->RemoveSpace(extra));
++  auto* third_window = CreateBrowser(browser()->GetProfile());
++  base::RunLoop().RunUntilIdle();
++  auto* third = third_window->GetTabStripModel();
++  auto* third_model = spaces::SpaceModel::From(third_window);
++  int retained = 0;
++  for (int i = 0; i < third->count(); ++i) {
++    auto* tab = third->GetTabAtIndex(i);
++    if (third_model->IsSpacePinned(tab)) {
++      ++retained;
++      EXPECT_EQ(model->active_id(), third_model->SpaceForTab(tab));
++    }
++  }
++  EXPECT_EQ(3, retained);
+ }
+ 
+ IN_PROC_BROWSER_TEST_F(BrowserCommandControllerBrowserTest, SharedSpaceOrderAndWindowSelection) {
+diff --git a/chrome/browser/ui/spaces/space_model.cc b/chrome/browser/ui/spaces/space_model.cc
+index a729803..e65fd1a 100644
+--- a/chrome/browser/ui/spaces/space_model.cc
++++ b/chrome/browser/ui/spaces/space_model.cc
+@@ -420,6 +420,24 @@ bool SpaceModel::RemoveSpace(SpaceId id) {
+     observers_.Notify(&Observer::OnTabSpaceChanged, tab);
+   }
+ 
++  // The durable records also include unloaded pins in other windows.
++  // Move all of them to the Space the user chose as the fallback here.
++  if (pin_window_) {
++    auto catalog = shared_prefs_->GetDict(tabs::kBrowsrSharedPins).Clone();
++    bool changed = false;
++    if (auto* records = catalog.FindDict("records")) {
++      const std::string removed_id = id.ToString();
++      for (auto [key, value] : *records) {
++        auto* record = value.GetIfDict();
++        const auto* previous = record ? record->FindString("space") : nullptr;
++        if (previous && *previous == removed_id) {
++          record->Set("space", active_id_.ToString());
++          changed = true;
++        }
++      }
++    }
++    if (changed) shared_prefs_->SetDict(tabs::kBrowsrSharedPins, std::move(catalog));
++  }
+   observers_.Notify(&Observer::OnSpaceRemoved, id);
+   PublishDefinitions();
+   SaveToSession();

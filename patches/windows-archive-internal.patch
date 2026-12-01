@@ -1,0 +1,26 @@
+diff --git a/chrome/browser/ui/spaces/browsr_library.cc b/chrome/browser/ui/spaces/browsr_library.cc
+--- a/chrome/browser/ui/spaces/browsr_library.cc
++++ b/chrome/browser/ui/spaces/browsr_library.cc
+@@ -133,11 +133,20 @@
+       const auto* id = record ? record->FindString("source") : nullptr;
+       const auto* address = record ? record->FindString("url") : nullptr;
+       GURL url = address ? GURL(*address) : GURL();
++      // Only these inert browser destinations have a direct Arc equivalent.
++      bool internal = url.spec() == "about:blank" ||
++                      url.spec() == "chrome://history/" ||
++                      url.spec() == "chrome://extensions/";
++      if (url.spec().starts_with("chrome://extensions/?id=")) {
++        const auto id_value = url.query().substr(3);
++        internal = !url.has_ref() && id_value.size() == 32 &&
++                   id_value.find_first_not_of("abcdefghijklmnop") == std::string::npos;
++      }
+       if (!id || !archive_ids.insert(*id).second || !url.is_valid() ||
+-          !url.SchemeIsHTTPOrHTTPS())
++          (!url.SchemeIsHTTPOrHTTPS() && !internal))
+         return {};
+       base::DictValue metadata;
+-      for (const char* key : {"archivedAt", "reason", "space"}) {
++      for (const char* key : {"archivedAt", "reason", "space", "source_url"}) {
+         if (const auto* field = record->Find(key))
+           metadata.Set(key, field->Clone());
+       }

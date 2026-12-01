@@ -1,0 +1,257 @@
+diff --git a/chrome/browser/sessions/session_restore.cc b/chrome/browser/sessions/session_restore.cc
+index 2d6e22c..ea92ce7 100644
+--- a/chrome/browser/sessions/session_restore.cc
++++ b/chrome/browser/sessions/session_restore.cc
+@@ -454,6 +454,7 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+       RestoreTabsToBrowser(*(*i), window, initial_tab_count,
+                            /*is_active_browser=*/false, restored_tabs,
+                            &new_group_ids, did_show_browser);
++      RestoreSplitTabVisualData(window, (*i)->split_tabs);
+       NotifySessionServiceOfRestoredTabs(window, initial_tab_count);
+     }
+ 
+diff --git a/chrome/browser/ui/spaces/browsr_import.cc b/chrome/browser/ui/spaces/browsr_import.cc
+index 97f2785..520000f 100644
+--- a/chrome/browser/ui/spaces/browsr_import.cc
++++ b/chrome/browser/ui/spaces/browsr_import.cc
+@@ -4,6 +4,9 @@
+ 
+ #include <algorithm>
+ #include <memory>
++#include <map>
++#include <cstdlib>
++#include "components/tabs/public/split_tab_data.h"
+ #include "chrome/browser/ui/tabs/tab_strip_prefs.h"
+ #include "components/prefs/pref_service.h"
+ #include <optional>
+@@ -61,6 +64,14 @@ struct WindowPlan {
+   // Null is the original, whole-workspace single-window format.
+   std::optional<std::set<std::string>> today;
+   size_t tab_count = 0;
++  struct Split {
++    int first;
++    split_tabs::SplitTabId id;
++    split_tabs::SplitTabVisualData visual;
++  };
++  std::vector<Split> splits;
++  std::map<int, int> reversed_indices;
++  size_t partial_splits = 0;
+ };
+ 
+ bool IncludesTab(const WindowPlan& plan, const base::DictValue& tab) {
+@@ -111,9 +122,74 @@ const base::DictValue& WindowState(const base::DictValue& data, size_t index) {
+   return windows && !windows->empty() ? (*windows)[index].GetDict() : data;
+ }
+ 
++void RestoreSplitPairs(const base::DictValue& transfer, const base::DictValue& state,
++                       sessions::SessionWindow& window, WindowPlan& plan) {
++  const auto* pairs = transfer.FindList("split_pairs");
++  if (!pairs || pairs->empty()) return;
++  std::map<std::string, int> indices;
++  for (size_t i = 0; i < window.tabs.size(); ++i) {
++    const auto& extra = window.tabs[i]->extra_data;
++    const auto item = extra.find(spaces::kSessionArcItemKey);
++    if (item != extra.end()) indices.emplace(item->second, static_cast<int>(i));
++  }
++  const auto* visible = state.FindList("visible_pair");
++  for (const auto& value : *pairs) {
++    const auto* spec = value.GetIfDict();
++    if (!spec) continue;
++    const auto* members = spec->FindList("members");
++    if (!members || members->size() != 2 || !(*members)[0].is_string() ||
++        !(*members)[1].is_string()) continue;
++    const auto& a = (*members)[0].GetString();
++    const auto& b = (*members)[1].GetString();
++    auto left = indices.find(a), right = indices.find(b);
++    if (left == indices.end() && right == indices.end()) continue;
++    if (left == indices.end() || right == indices.end() || std::abs(left->second - right->second) != 1) {
++      ++plan.partial_splits;
++      continue;
++    }
++    int first = std::min(left->second, right->second);
++    auto& lo = window.tabs[first];
++    auto& hi = window.tabs[first + 1];
++    const auto* layout = spec->FindString("layout");
++    auto ratio = spec->FindDouble("ratio").value_or(0.5);
++    if (!layout || (*layout != "sideBySide" && *layout != "stacked") ||
++        !(ratio > 0 && ratio < 1) || lo->split_id || hi->split_id ||
++        lo->pinned != hi->pinned ||
++        lo->extra_data.at(spaces::kSessionTabSpaceKey) != hi->extra_data.at(spaces::kSessionTabSpaceKey) ||
++        lo->extra_data.contains(spaces::kSessionTabSpacePinKey) != hi->extra_data.contains(spaces::kSessionTabSpacePinKey)) {
++      ++plan.partial_splits;
++      continue;
++    }
++    bool reverse_source = visible && visible->size() == 2 &&
++        (*visible)[0].is_string() && (*visible)[1].is_string() &&
++        (*visible)[0].GetString() == b && (*visible)[1].GetString() == a;
++    if (reverse_source) ratio = 1.0 - ratio;
++    if ((reverse_source ? right->second : left->second) != first) {
++      std::swap(lo, hi);
++      lo->tab_visual_index = first;
++      hi->tab_visual_index = first + 1;
++      plan.reversed_indices[first] = first + 1;
++      plan.reversed_indices[first + 1] = first;
++      if (window.selected_tab_index == first)
++        window.selected_tab_index = first + 1;
++      else if (window.selected_tab_index == first + 1)
++        window.selected_tab_index = first;
++    }
++    auto id = split_tabs::SplitTabId::GenerateNew();
++    auto visual = split_tabs::SplitTabVisualData(
++        *layout == "stacked" ? split_tabs::SplitTabLayout::kStacked
++                             : split_tabs::SplitTabLayout::kSideBySide, ratio);
++    lo->split_id = hi->split_id = id;
++    auto saved = std::make_unique<sessions::SessionSplitTab>(id);
++    saved->split_visual_data_ = visual;
++    window.split_tabs.push_back(std::move(saved));
++    plan.splits.push_back({first, id, visual});
++  }
++}
++
+ std::unique_ptr<sessions::SessionWindow> Decode(const base::DictValue& data,
+                                                const base::DictValue& state,
+-                                               const WindowPlan& plan) {
++                                               WindowPlan& plan) {
+   const auto* list = data.FindList("spaces");
+   const auto* tabs = data.FindList("tabs");
+   const auto* active = state.FindString("active");
+@@ -208,6 +284,7 @@ std::unique_ptr<sessions::SessionWindow> Decode(const base::DictValue& data,
+     window->selected_tab_index = tab->tab_visual_index;
+     window->tabs.push_back(std::move(tab));
+   }
++  RestoreSplitPairs(data, state, *window, plan);
+   return window;
+ }
+ 
+@@ -338,7 +415,9 @@ std::string VerifyImportedWindow(BrowserWindowInterface* browser,
+   for (const auto& value : expected_tabs) {
+     const auto& expected = value.GetDict();
+     if (!IncludesTab(plan, expected)) continue;
+-    auto* tab = strip->GetTabAtIndex(index++);
++    auto pos = plan.reversed_indices.find(index);
++    auto* tab = strip->GetTabAtIndex(pos == plan.reversed_indices.end() ? index : pos->second);
++    ++index;
+     const auto* source = expected.FindString("source");
+     const auto& kind = *expected.FindString("kind");
+     if ((source && spaces::SharedPinIdentity::ArcItem(tab->GetContents()) != *source) ||
+@@ -349,6 +428,14 @@ std::string VerifyImportedWindow(BrowserWindowInterface* browser,
+     if (kind == "pin" && model->PinHome(tab) != GURL(*expected.FindString("home")))
+       return "A pin's home address differs.";
+   }
++  for (const auto& split : plan.splits) {
++    if (!strip->ContainsSplit(split.id)) return "A native split pair is missing.";
++    const auto* data = strip->GetSplitData(split.id);
++    if (!data || strip->GetTabAtIndex(split.first)->GetSplit() != split.id ||
++        strip->GetTabAtIndex(split.first + 1)->GetSplit() != split.id ||
++        *data->visual_data() != split.visual)
++      return "Split pane order, orientation or size differs.";
++  }
+   if (const auto* selected = state.FindString("selected");
+       selected && spaces::SharedPinIdentity::ArcItem(strip->GetActiveWebContents()) != *selected)
+     return "The selected tab differs.";
+@@ -391,9 +478,18 @@ void Apply(base::WeakPtr<BrowserWindowInterface> launcher,
+             issue = VerifyImportedWindow(restored[i], data, WindowState(data, i), plans[i]);
+           if (!issue.empty()) issue = "Window " + std::to_string(i + 1) + ": " + issue;
+         }
++        size_t restored_splits = 0;
++        const auto* fallback = data.FindDict("split_fallbacks");
++        size_t flat = fallback ? fallback->size() : 0;
++        for (const auto& plan : plans) {
++          restored_splits += plan.splits.size();
++          flat += plan.partial_splits;
++        }
++        const auto split_report = " Native split pairs: " + std::to_string(restored_splits) +
++                                  ". Split layouts retained as tabs: " + std::to_string(flat) + ".";
+         if (issue.empty()) CloseImportLauncher(launcher, restored[0]);
+         Report(root, issue.empty() ? "Opened the expected number of live tabs. Verified Space order, membership, pin homes and selection in " +
+-                                      std::to_string(plans.size()) + " window(s)."
++                                      std::to_string(plans.size()) + " window(s)." + split_report
+                                    : issue + " Keep the source backup.");
+       }, launcher, root, std::move(plans), std::move(*data).TakeDict()));
+ }
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+index ccc06e7..e741fc1 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -57,6 +57,7 @@
+ #include "chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h"
+ #include "chrome/browser/ui/views/tabs/common/root_tab_collection_node.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_collection_node.h"
++#include "chrome/browser/ui/views/tabs/common/split_tab_view.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_drag_handler.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_strip_view.h"
+@@ -961,6 +962,11 @@ void VerticalTabStripRegionView::AddTabStripView(
+     static_cast<TabStripView*>(tab_strip_view())->ConfigureSpaceRows(
+         base::BindRepeating(
+             [](spaces::SpaceModel* model, const views::View* child) {
++              if (const auto* split = views::AsViewClass<SplitTabView>(child);
++                  split && split->collection_node()) {
++                const auto members = split->collection_node()->GetDirectChildren();
++                if (!members.empty()) child = members[0];
++              }
+               const auto* row = views::AsViewClass<TabView>(child);
+               return row && model->IsSpacePinned(row->GetTabInterface());
+             }, base::Unretained(model)),
+diff --git a/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc b/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc
+index d0cfc13..3836181 100644
+--- a/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc
++++ b/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc
+@@ -16,6 +16,8 @@
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_view.h"
++#include "chrome/browser/ui/views/tabs/common/split_tab_view.h"
++#include "chrome/browser/ui/views/tabs/common/tab_collection_node.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_strip_view.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h"
+@@ -130,6 +132,16 @@ void SpaceTabVisibilityController::UpdateSubtree(views::View& parent) {
+       tab_view->SetVisible(!collapsed);
+       continue;
+     }
++    if (auto* split = views::AsViewClass<SplitTabView>(child);
++        split && split->collection_node()) {
++      bool visible = false;
++      for (auto* member : split->collection_node()->GetDirectChildren()) {
++        auto* row = views::AsViewClass<TabView>(member);
++        if (row && row->GetTabInterface() && model_->IsTabInActiveSpace(row->GetTabInterface()))
++          visible = true;
++      }
++      split->SetVisible(visible);
++    }
+     // Group and folder views hold tabs of their own.
+     UpdateSubtree(*child);
+   }
+diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.cc b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.cc
+index b6b381c..5afbbb3 100644
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.cc
+@@ -9,6 +9,7 @@
+ #include <map>
+ #include <set>
+ #include "chrome/browser/ui/views/tabs/common/tab_view.h"
++#include "chrome/browser/ui/views/tabs/common/split_tab_view.h"
+ #include "chrome/browser/ui/spaces/tab_space_restore_data.h"
+ #include "components/tabs/public/tab_interface.h"
+ #include <vector>
+@@ -114,10 +115,16 @@ UnpinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
+       std::map<std::string, views::View*> by_source;
+       std::set<const views::View*> placed;
+       for (auto it = start; it != end; ++it) {
+-        auto* tab = views::AsViewClass<TabView>(*it);
+-        if (tab && tab->GetTabInterface() && IsChildVisibleInContainer({}, tab))
++        auto* child = *it;
++        if (auto* split = views::AsViewClass<SplitTabView>(child);
++            split && split->collection_node()) {
++          const auto members = split->collection_node()->GetDirectChildren();
++          if (!members.empty()) child = members[0];
++        }
++        auto* tab = views::AsViewClass<TabView>(child);
++        if (tab && tab->GetTabInterface() && IsChildVisibleInContainer({}, *it))
+           by_source.emplace(spaces::SharedPinIdentity::ArcItem(
+-              tab->GetTabInterface()->GetContents()), tab);
++              tab->GetTabInterface()->GetContents()), *it);
+       }
+       std::optional<int> closed_at;
+       for (const auto& row : container.folder_rows_) {

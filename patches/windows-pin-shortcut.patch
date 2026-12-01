@@ -1,0 +1,154 @@
+diff --git a/chrome/app/chrome_command_ids.h b/chrome/app/chrome_command_ids.h
+--- a/chrome/app/chrome_command_ids.h
++++ b/chrome/app/chrome_command_ids.h
+@@ -106,6 +106,7 @@
+ #define IDC_BROWSR_SPACE_7                34118
+ #define IDC_BROWSR_SPACE_8                34119
+ #define IDC_BROWSR_SPACE_9                34120
++#define IDC_BROWSR_TOGGLE_SPACE_PIN       34121
+ #endif
+ 
+ // Web app window commands
+diff --git a/chrome/browser/ui/actions/chrome_action_id.h b/chrome/browser/ui/actions/chrome_action_id.h
+--- a/chrome/browser/ui/actions/chrome_action_id.h
++++ b/chrome/browser/ui/actions/chrome_action_id.h
+@@ -318,7 +318,8 @@
+   E(kActionBrowsrSpace6, IDC_BROWSR_SPACE_6) \
+   E(kActionBrowsrSpace7, IDC_BROWSR_SPACE_7) \
+   E(kActionBrowsrSpace8, IDC_BROWSR_SPACE_8) \
+-  E(kActionBrowsrSpace9, IDC_BROWSR_SPACE_9)
++  E(kActionBrowsrSpace9, IDC_BROWSR_SPACE_9) \
++  E(kActionBrowsrToggleSpacePin, IDC_BROWSR_TOGGLE_SPACE_PIN)
+ #elif BUILDFLAG(IS_ANDROID)
+ #define CHROME_PLATFORM_SPECIFIC_ACTION_IDS \
+   E(kActionToggleMultiselect, IDC_TOGGLE_MULTISELECT) \
+diff --git a/chrome/browser/ui/accelerator_table.cc b/chrome/browser/ui/accelerator_table.cc
+--- a/chrome/browser/ui/accelerator_table.cc
++++ b/chrome/browser/ui/accelerator_table.cc
+@@ -53,7 +53,11 @@
+     {ui::VKEY_ESCAPE, ui::EF_NONE, IDC_CLOSE_FIND_OR_STOP},
+ 
+ #if !BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_WIN)
++    {ui::VKEY_D, ui::EF_PLATFORM_ACCELERATOR, IDC_BROWSR_TOGGLE_SPACE_PIN},
++#else
+     {ui::VKEY_D, ui::EF_PLATFORM_ACCELERATOR, IDC_BOOKMARK_THIS_TAB},
++#endif
+     {ui::VKEY_D, ui::EF_SHIFT_DOWN | ui::EF_PLATFORM_ACCELERATOR,
+      IDC_BOOKMARK_ALL_TABS},
+     {ui::VKEY_W, ui::EF_PLATFORM_ACCELERATOR, IDC_CLOSE_TAB},
+diff --git a/chrome/browser/ui/browser_actions.cc b/chrome/browser/ui/browser_actions.cc
+--- a/chrome/browser/ui/browser_actions.cc
++++ b/chrome/browser/ui/browser_actions.cc
+@@ -2065,7 +2065,7 @@
+   TabStripModel* const tab_strip_model = bwi_->GetTabStripModel();
+ 
+ #if BUILDFLAG(IS_WIN)
+-  for (int command = IDC_BROWSR_PREVIOUS_SPACE; command <= IDC_BROWSR_SPACE_9;
++  for (int command = IDC_BROWSR_PREVIOUS_SPACE; command <= IDC_BROWSR_TOGGLE_SPACE_PIN;
+        ++command) {
+     root_action_item_->AddChild(
+         actions::ActionItem::Builder(base::BindRepeating(
+diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -732,6 +732,32 @@
+     stedding::RecentTabsSwitcherView::Show(browser_);
+     return true;
+   }
++  if (id == IDC_BROWSR_TOGGLE_SPACE_PIN) {
++    auto* strip = browser_->GetTabStripModel();
++    auto* tab = strip->GetActiveTab();
++    if (!tab || tab->IsPinned()) return true;
++    const bool pin = !model->IsSpacePinned(tab);
++    const int from = strip->active_index();
++    int boundary = -1;
++    for (int i = 0; i < strip->count(); ++i) {
++      auto* row = strip->GetTabAtIndex(i);
++      if (row == tab || row->IsPinned() || !model->IsTabInActiveSpace(row))
++        continue;
++      if (model->IsSpacePinned(row) == pin) {
++        boundary = i;
++        if (!pin) break;
++      }
++    }
++    model->SetSpacePinned(tab, pin);
++    if (boundary >= 0 && !strip->GetSplitForTab(from) &&
++        !strip->GetTabGroupForTab(from) && !strip->GetSplitForTab(boundary) &&
++        !strip->GetTabGroupForTab(boundary)) {
++      // Insert after the last pin, or before the first remaining Today tab.
++      const int to = boundary + (pin ? 1 : 0) - (from < boundary ? 1 : 0);
++      if (to != from) strip->MoveWebContentsAt(from, to, true);
++    }
++    return true;
++  }
+   if (id >= IDC_BROWSR_PREVIOUS_SPACE && id <= IDC_BROWSR_SPACE_9) {
+     const auto& spaces = model->spaces();
+     size_t index;
+@@ -2132,7 +2158,7 @@
+   command_updater_->UpdateCommandEnabled(IDC_MOVE_TAB_NEXT, supports_tabs);
+   command_updater_->UpdateCommandEnabled(IDC_MOVE_TAB_PREVIOUS, supports_tabs);
+ #if BUILDFLAG(IS_WIN)
+-  for (int command = IDC_BROWSR_PREVIOUS_SPACE; command <= IDC_BROWSR_SPACE_9; ++command) {
++  for (int command = IDC_BROWSR_PREVIOUS_SPACE; command <= IDC_BROWSR_TOGGLE_SPACE_PIN; ++command) {
+     command_updater_->UpdateCommandEnabled(command, supports_tabs);
+   }
+ #endif
+diff --git a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc
+--- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc
+@@ -62,6 +62,7 @@
+   int x = 0;
+   int y = 0;
+   int children_on_row = children.size();
++  int gap = PinnedTabContainerView::kTabPadding;
+ 
+   if (children_on_row == 0) {
+     layouts.host_size = gfx::Size(0, 0);
+@@ -102,15 +103,17 @@
+                                        PinnedTabContainerView::kTabPadding)) +
+                            1));
+ 
+-    // Keep a short final row aligned with the three-column Favorites grid.
++    // Keep the last row aligned while the sidebar crosses a column breakpoint.
+     if (base::FeatureList::IsEnabled(stedding::kArcStyleWindow) &&
+         collapse_state == tabs::VerticalTabStripCollapseState::kExpanded &&
+         !contains_split) {
+-      constexpr int kColumns = 3;
+-      child_width = std::max(1, (available_width -
+-          PinnedTabContainerView::kTabPadding * (kColumns - 1)) / kColumns);
+-      children_on_row = kColumns;
++      gap = 8;
++      constexpr int kMinCardWidth = 60;
++      children_on_row = std::max(1, (available_width + gap) / (kMinCardWidth + gap));
++      child_width = std::max(1, (available_width - gap * (children_on_row - 1)) /
++                                   children_on_row);
+     } else {
++      children_on_row = std::max(1, children_on_row);
+       // Allocate extra space to the tabs.
+       available_width -=
+           (children_on_row * child_width) +
+@@ -137,12 +140,12 @@
+     bounds.set_x(drag_data ? drag_data->offset.x() : x);
+ 
+     if (row_index != 0) {
+-      bounds.set_x(bounds.x() + PinnedTabContainerView::kTabPadding);
++      bounds.set_x(bounds.x() + gap);
+     }
+ 
+     if (!drag_data || !drag_data->should_float) {
+       if (row_index != 0) {
+-        x += PinnedTabContainerView::kTabPadding;
++        x += gap;
+       }
+       x += bounds.width();
+       total_width = std::max(total_width, x);
+@@ -150,7 +153,7 @@
+ 
+       row_index++;
+       if (row_index >= children_on_row) {
+-        y = total_height + PinnedTabContainerView::kTabPadding;
++        y = total_height + gap;
+         row_index = 0;
+         x = 0;
+       }

@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: GPL-3.0-only
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$Executable,
+    [Parameter(Mandatory)][string]$EvidenceDirectory
+)
+$ErrorActionPreference = 'Stop'
+$browser = (Resolve-Path -LiteralPath $Executable).Path
+$root = Split-Path $PSScriptRoot
+$evidence = (New-Item -ItemType Directory -Path $EvidenceDirectory -ErrorAction Stop).FullName
+$checks = [ordered]@{
+    'Offline migration and recovery' = @('python', '-m', 'unittest', 'discover', '-s', 'tests')
+    'Space switching and restart' = @('node', 'tests/arc_browser_smoke.mjs', $browser, $evidence)
+    'Multi-window migration' = @('node', 'tests/arc_multiwindow_smoke.mjs', $browser, $evidence, '--split-pairs')
+    'Library and archive' = @('node', 'tests/arc_library_smoke.mjs', $browser, $evidence, '--live-archive')
+    'Automatic archive and protected pages' = @('python', '-m', 'tests.timed_archive_smoke', $browser, '--scratch', $evidence)
+    'Shared pins in separate windows' = @('node', 'tests/arc_shared_pins_smoke.mjs', $browser, $evidence)
+    'Peek promotion and dismissal' = @('node', 'tests/arc_peek_smoke.mjs', $browser, $evidence)
+    'Imported folder interactions' = @('python', '-m', 'tests.arc_folders_smoke', $browser, $evidence)
+    'Empty Space and home' = @('powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+        'tests/arc_empty_space_smoke.ps1', '-Executable', $browser)
+    'Hidden sidebar and hover' = @('powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+        'tests/arc_edge_smoke.ps1', '-Executable', $browser)
+    'Populated native window capture' = @('python', '-m', 'tests.arc_visual_smoke',
+        $browser, (Join-Path $evidence 'visual'))
+}
+$failed = @()
+Push-Location $root
+try {
+    foreach ($name in $checks.Keys) {
+        $program, $arguments = $checks[$name]
+        Write-Host $name
+        $log = Join-Path $evidence ($name.Replace(' ', '-') + '.log')
+        & $program @arguments *> $log
+        $code = $LASTEXITCODE
+        if ($code -ne 0) {
+            $failed += $name
+            Write-Warning "$name exited with $code. See $log"
+        }
+    }
+} finally {
+    Pop-Location
+}
+if ($failed.Count) { throw ("Failed checks: " + ($failed -join ', ')) }
+Write-Host "All checks passed. Native window captures are in $evidence\visual."

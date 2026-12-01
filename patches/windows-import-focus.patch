@@ -1,0 +1,23 @@
+diff --git a/chrome/browser/ui/spaces/browsr_import.cc b/chrome/browser/ui/spaces/browsr_import.cc
+--- a/chrome/browser/ui/spaces/browsr_import.cc
++++ b/chrome/browser/ui/spaces/browsr_import.cc
+@@ -80,6 +80,7 @@
+   std::string encoded;
+   if (!base::JSONWriter::Write(metadata, &encoded)) return nullptr;
+   window->extra_data[spaces::kSessionSpacesKey] = encoded;
++  const auto* selected = data.FindString("selected");
+   for (const auto& value : *tabs) {
+     const auto* entry = value.GetIfDict();
+     if (!entry) return nullptr;
+@@ -109,7 +110,10 @@
+     nav.set_title(base::UTF8ToUTF16(*title));
+     tab->navigations.push_back(std::move(nav));
+     tab->current_navigation_index = 0;
+-    if (window->selected_tab_index < 0 && *space == *active && !tab->pinned)
++    const auto* source = entry->FindString("source");
++    const bool focused = selected && source && *selected == *source &&
++                         (tab->pinned || *space == *active);
++    if (focused || (window->selected_tab_index < 0 && *space == *active && !tab->pinned))
+       window->selected_tab_index = tab->tab_visual_index;
+     window->tabs.push_back(std::move(tab));
+   }

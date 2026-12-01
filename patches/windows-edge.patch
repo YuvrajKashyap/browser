@@ -1,0 +1,167 @@
+diff --git a/chrome/browser/ui/accelerator_table.cc b/chrome/browser/ui/accelerator_table.cc
+index 2e878b6..9da1f98 100644
+--- a/chrome/browser/ui/accelerator_table.cc
++++ b/chrome/browser/ui/accelerator_table.cc
+@@ -72,7 +72,12 @@ constexpr AcceleratorMapping kAcceleratorMap[] = {
+     {ui::VKEY_R, ui::EF_PLATFORM_ACCELERATOR, IDC_RELOAD},
+     {ui::VKEY_R, ui::EF_SHIFT_DOWN | ui::EF_PLATFORM_ACCELERATOR,
+      IDC_RELOAD_BYPASSING_CACHE},
++#if BUILDFLAG(IS_WIN)
++    {ui::VKEY_S, ui::EF_CONTROL_DOWN, IDC_TOGGLE_VERTICAL_TABS_COLLAPSE},
++    {ui::VKEY_S, ui::EF_CONTROL_DOWN | ui::EF_SHIFT_DOWN, IDC_SAVE_PAGE},
++#else
+     {ui::VKEY_S, ui::EF_PLATFORM_ACCELERATOR, IDC_SAVE_PAGE},
++#endif
+     {ui::VKEY_9, ui::EF_PLATFORM_ACCELERATOR, IDC_SELECT_LAST_TAB},
+     {ui::VKEY_NUMPAD9, ui::EF_PLATFORM_ACCELERATOR, IDC_SELECT_LAST_TAB},
+     // Control modifier is rarely used on Mac, so we allow it only in several
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+index 87b2cca..41d675f 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+@@ -910,7 +910,7 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+       }
+ 
+       const int vertical_tab_strip_hover_width =
+-          std::max(0, tabs::kVerticalTabStripDefaultUncollapsedWidth -
++          std::max(0, views().vertical_tab_strip_region_view->uncollapsed_width() -
+                           horizontal_layout.vertical_tab_strip_width) *
+           vertical_tab_strip_animation.expand_on_hover_width;
+ 
+@@ -936,11 +936,19 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+         last_vertical_tab_strip_width_ = vertical_tab_strip_width;
+       }
+ 
++      // Keep the icon rail wide enough to lay out its children, then tuck
++      // that rail outside the client area. Hover slides it over the page;
++      // the layout below reserves only the stationary edge.
++      const int tucked_width = base::ClampRound(
++          (tabs::kVerticalTabStripCollapsedWidth -
++           views().vertical_tab_strip_region_view->CollapsedRailWidth()) *
++          (1.0 - vertical_tab_strip_animation.tab_strip_width) *
++          (1.0 - vertical_tab_strip_animation.expand_on_hover_width));
+       vertical_tab_strip_bounds =
+-          gfx::Rect(params.visual_client_area.x(),
++          gfx::Rect(params.visual_client_area.x() - tucked_width,
+                     params.visual_client_area.y() +
+                         vertical_tab_strip_animation.top_offset,
+-                    vertical_tab_strip_width,
++                    vertical_tab_strip_width + tucked_width,
+                     params.visual_client_area.height() -
+                         vertical_tab_strip_animation.top_offset);
+ 
+@@ -978,7 +986,7 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+         clip_content_for_animation =
+             vertical_tab_strip_animation.is_expanding_or_collapsing();
+         unclipped_contents_region.Inset(
+-            gfx::Insets::TLBR(0, tabs::kVerticalTabStripCollapsedWidth, 0, 0));
++            gfx::Insets::TLBR(0, views().vertical_tab_strip_region_view->CollapsedRailWidth(), 0, 0));
+       } else {
+         unclipped_contents_region.Inset(gfx::Insets::TLBR(
+             0, horizontal_layout.vertical_tab_strip_width, 0, 0));
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+index 481590f..a6e203e 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
++#include "ui/native_theme/native_theme.h"
+ 
+ #include "chrome/browser/ui/spaces/space_model.h"
+ #include "chrome/browser/ui/stedding_ui_metrics.h"
+@@ -566,10 +567,24 @@ void VerticalTabStripRegionView::Layout(PassKey) {
+   }
+ }
+ 
++int VerticalTabStripRegionView::CollapsedRailWidth() const {
++#if BUILDFLAG(IS_WIN)
++  constexpr int kHiddenEdgeWidth = 6;
++  const auto* theme = GetNativeTheme();
++  if (base::FeatureList::IsEnabled(stedding::kArcStyleWindow) &&
++      state_controller_->IsExpandOnHoverEnabled() &&
++      theme->forced_colors() == ui::ColorProviderKey::ForcedColors::kNone &&
++      theme->preferred_contrast() != ui::NativeTheme::PreferredContrast::kMore) {
++    return kHiddenEdgeWidth;
++  }
++#endif
++  return tabs::kVerticalTabStripCollapsedWidth;
++}
++
+ gfx::Size VerticalTabStripRegionView::GetMinimumSize() const {
+   auto min_size = BaseTabStripRegionView::GetMinimumSize();
+   min_size.set_width((state_controller_->IsCollapsed() || IsAnimatingSize())
+-                         ? tabs::kVerticalTabStripCollapsedWidth
++                         ? CollapsedRailWidth()
+                          : tabs::kVerticalTabStripUncollapsedMinWidth);
+   return min_size;
+ }
+@@ -583,11 +598,11 @@ gfx::Size VerticalTabStripRegionView::CalculatePreferredSize(
+       controller->GetCurrentMotion(TabStripAnimations::kVerticalTabStrip);
+   const int expand_amount =
+       std::max(0, target_collapse_state_.uncollapsed_width -
+-                      tabs::kVerticalTabStripCollapsedWidth);
++                      CollapsedRailWidth());
+   const double expand_percent =
+       *controller->GetCurrentValue(TabStripAnimations::kVerticalTabStrip,
+                                    TabStripAnimations::kTabStripWidth);
+-  size.set_width(tabs::kVerticalTabStripCollapsedWidth +
++  size.set_width(CollapsedRailWidth() +
+                  (motion == TabStripAnimations::kExpand
+                       ? std::floor<double>
+                       : std::ceil<double>)(expand_amount * expand_percent));
+@@ -1075,6 +1090,7 @@ bool VerticalTabStripRegionView::ShouldShowResizeArea() const {
+ 
+ void VerticalTabStripRegionView::OnExpandOnHoverEnabledChanged(bool enabled) {
+   resize_area_->SetVisible(ShouldShowResizeArea());
++  PreferredSizeChanged();
+   UpdateExpandOnHoverState();
+ }
+ 
+@@ -1110,6 +1126,7 @@ void VerticalTabStripRegionView::UpdateExpandOnHoverState(
+ 
+   // If the force collapse lock is held, collapse the tab strip.
+   if (force_collapse_lock_count_ > 0) {
++    ResetExpandOnHoverTimers();
+     if (is_expanded_on_hover_) {
+       AnimateExpandOnHover(/*expand=*/false);
+     }
+@@ -1168,6 +1185,25 @@ void VerticalTabStripRegionView::UpdateExpandOnHoverState(
+         hover_card_controller()->GetHoverCardHideLock();
+   }
+ 
++  if (CollapsedRailWidth() < tabs::kVerticalTabStripCollapsedWidth) {
++    // An edge target is already a deliberate gesture. Recheck the pointer,
++    // focus, window activation and locks when its dwell expires.
++    constexpr auto kEdgeDwell = base::Milliseconds(35);
++    if (GetFocusManager() && Contains(GetFocusManager()->GetFocusedView())) {
++      AnimateExpandOnHover(true);
++    } else if (!time_at_expand_on_hover_timer_start_) {
++      time_at_expand_on_hover_timer_start_ = base::TimeTicks::Now();
++      expand_on_hover_heuristic_timer_.Start(
++          FROM_HERE, kEdgeDwell,
++          base::BindRepeating(&VerticalTabStripRegionView::UpdateExpandOnHoverState,
++                              base::Unretained(this), std::nullopt));
++    } else if (base::TimeTicks::Now() - *time_at_expand_on_hover_timer_start_ >=
++               kEdgeDwell) {
++      AnimateExpandOnHover(true);
++    }
++    return;
++  }
++
+   CalculateMouseVelocityForExpandOnHover();
+ }
+ 
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
+index 5e98782..7f379d0 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
+@@ -147,6 +147,7 @@ class VerticalTabStripRegionView final
+     return tab_strip_view() ? tab_strip_view()->GetTabsSeparator() : nullptr;
+   }
+ 
++  int CollapsedRailWidth() const;
+   bool is_expanded_on_hover() const { return is_expanded_on_hover_; }
+   ShadowFrameView* shadow_frame() { return shadow_frame_; }
+   int uncollapsed_width() const {

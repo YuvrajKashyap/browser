@@ -1,0 +1,39 @@
+diff --git a/chrome/browser/resources/new_tab_page/app.css b/chrome/browser/resources/new_tab_page/app.css
+index 8c7291d..e84cf7d 100644
+--- a/chrome/browser/resources/new_tab_page/app.css
++++ b/chrome/browser/resources/new_tab_page/app.css
+@@ -608,3 +608,13 @@ ntp-lens-upload-dialog {
+ :host(:not([show-background-image_])) #rhsContent {
+   background-color: var(--color-new-tab-page-background);
+ }
++
++@media (forced-colors: none) {
++  :host(:not([show-background-image_])) #rhsContent {
++    background-image:
++        radial-gradient(ellipse at 8% 100%, rgb(47 149 138 / 22%), transparent 62%),
++        radial-gradient(ellipse at 94% 6%, rgb(168 132 201 / 18%), transparent 58%),
++        linear-gradient(132deg, rgb(134 173 205 / 12%), transparent 46%,
++            rgb(222 162 115 / 14%));
++  }
++}
+diff --git a/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.html b/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.html
+index 1044c32..fcac61a 100644
+--- a/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.html
++++ b/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.html
+@@ -23,6 +23,16 @@
+         }
+       }
+ 
++      @media (forced-colors: none) {
++        html:not([has-custom-background]) {
++          background-image:
++              radial-gradient(ellipse at 8% 100%, rgb(47 149 138 / 22%), transparent 62%),
++              radial-gradient(ellipse at 94% 6%, rgb(168 132 201 / 18%), transparent 58%),
++              linear-gradient(132deg, rgb(134 173 205 / 12%), transparent 46%,
++                  rgb(222 162 115 / 14%));
++        }
++      }
++
+       html[has-custom-background] {
+         background-image: image-set(
+             url(chrome://theme/IDR_THEME_NTP_BACKGROUND?$i18n{themeId}) 1x,

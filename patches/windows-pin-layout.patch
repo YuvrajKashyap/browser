@@ -1,0 +1,522 @@
+diff --git a/chrome/browser/ui/spaces/space_model.cc b/chrome/browser/ui/spaces/space_model.cc
+index 088e4ca..d487ea7 100644
+--- a/chrome/browser/ui/spaces/space_model.cc
++++ b/chrome/browser/ui/spaces/space_model.cc
+@@ -673,6 +673,7 @@ void SpaceModel::SetSpacePinned(tabs::TabInterface* tab, bool pinned) {
+     space_pinned_.erase(tab->GetHandle());
+     pin_homes_.erase(tab->GetHandle());
+   }
++  observers_.Notify(&Observer::OnTabSpaceChanged, tab);
+   if (session_service_ && session_id_.is_valid()) {
+     if (content::WebContents* const contents = tab->GetContents()) {
+       const SessionID tab_id = sessions::SessionTabHelper::IdForTab(contents);
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+index 3aec243..481590f 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -942,23 +942,19 @@ void VerticalTabStripRegionView::AddTabStripView(
+               &VerticalTabStripRegionView::OnExpandOnHoverEnabledChanged,
+               base::Unretained(this)));
+ 
+-  // Arc's Clear lives on the line between pinned and unpinned tabs. It closes
+-  // the unpinned tabs of the Space being looked at and leaves pinned ones.
+-  if (spaces::SpaceModel::From(browser_view()->browser())) {
+-    static_cast<TabStripView*>(tab_strip_view())
+-        ->SetSeparatorClearCallback(base::BindRepeating(
+-            &VerticalTabStripRegionView::ClearCurrentSpaceTabs,
+-            base::Unretained(this)));
+-    // The New Tab row opens what Cmd+T opens, and the bottom "+" pill goes:
+-    // the reference has the row above the list and nothing at the bottom
+-    // but the Space switcher.
+-    static_cast<TabStripView*>(tab_strip_view())
+-        ->SetNewTabCallback(base::BindRepeating(
++  if (auto* model = spaces::SpaceModel::From(browser_view()->browser())) {
++    static_cast<TabStripView*>(tab_strip_view())->ConfigureSpaceRows(
++        base::BindRepeating(
++            [](spaces::SpaceModel* model, const views::View* child) {
++              const auto* row = views::AsViewClass<TabView>(child);
++              return row && model->IsSpacePinned(row->GetTabInterface());
++            }, base::Unretained(model)),
++        base::BindRepeating(&VerticalTabStripRegionView::ClearCurrentSpaceTabs,
++                            base::Unretained(this)),
++        base::BindRepeating(
+             [](VerticalTabStripRegionView* self) {
+-              chrome::ExecuteCommand(self->browser_view()->browser(),
+-                                     IDC_NEW_TAB);
+-            },
+-            base::Unretained(this)));
++              chrome::ExecuteCommand(self->browser_view()->browser(), IDC_NEW_TAB);
++            }, base::Unretained(this)));
+     // The container itself stays: it is the flexible spacer that keeps the
+     // Space switcher at the bottom of the sidebar.
+     if (bottom_button_container_) {
+diff --git a/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc b/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc
+index 21f0334..da7eb5a 100644
+--- a/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc
++++ b/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc
+@@ -15,6 +15,9 @@
+ #include "chrome/browser/ui/spaces/space.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_view.h"
++#include "chrome/browser/ui/views/tabs/common/tab_strip_view.h"
++#include "base/strings/utf_string_conversions.h"
++#include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h"
+ #include "components/tabs/public/tab_interface.h"
+ #include "ui/views/view.h"
+ #include "ui/views/view_utils.h"
+@@ -83,7 +86,18 @@ void SpaceTabVisibilityController::UpdateWindowTint() {
+                                    : std::nullopt);
+ }
+ 
++void SpaceTabVisibilityController::UpdateSpaceHeading() {
++  if (auto* strip = views::AsViewClass<TabStripView>(&tab_strip_root_.get())) {
++    const Space* space = model_->active_space();
++    const auto& icon = space->icon();
++    strip->SetSpaceHeading((icon.empty() ? std::u16string()
++                                          : base::UTF8ToUTF16(icon) + u"  ") +
++                           model_->DisplayName(space->id()));
++  }
++}
++
+ void SpaceTabVisibilityController::UpdateTabVisibility() {
++  UpdateSpaceHeading();
+   UpdateSubtree(*tab_strip_root_);
+ }
+ 
+@@ -119,6 +133,7 @@ void SpaceTabVisibilityController::OnActiveSpaceChanged(const SpaceId& from,
+ }
+ 
+ void SpaceTabVisibilityController::OnSpaceMetadataChanged(const SpaceId& id) {
++  UpdateSpaceHeading();
+   UpdateWindowTint();
+ }
+ 
+@@ -129,6 +144,11 @@ void SpaceTabVisibilityController::OnSpaceRemoved(const SpaceId& id) {
+ 
+ void SpaceTabVisibilityController::OnTabSpaceChanged(tabs::TabInterface* tab) {
+   UpdateTabVisibility();
++  if (auto* strip = views::AsViewClass<TabStripView>(&tab_strip_root_.get())) {
++    if (auto* container = strip->GetUnpinnedTabsContainer()) {
++      container->InvalidateLayout();
++    }
++  }
+ }
+ 
+ void SpaceTabVisibilityController::OnTabStripModelChanged(
+diff --git a/chrome/browser/ui/views/spaces/space_tab_visibility_controller.h b/chrome/browser/ui/views/spaces/space_tab_visibility_controller.h
+index c8f70c4..4f5d547 100644
+--- a/chrome/browser/ui/views/spaces/space_tab_visibility_controller.h
++++ b/chrome/browser/ui/views/spaces/space_tab_visibility_controller.h
+@@ -62,6 +62,7 @@ class SpaceTabVisibilityController : public SpaceModel::Observer,
+ 
+  private:
+   void UpdateSubtree(views::View& parent);
++  void UpdateSpaceHeading();
+ 
+   // Tints the window from the active Space's colour, so the chrome around the
+   // page says which Space you are in without being read.
+diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_view.cc b/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
+index 0cd2ab8..8d54109 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
+@@ -248,27 +248,10 @@ TabStripView::TabStripView(TabCollectionNode* collection_node)
+       views::ScrollView::ScrollWithLayers::kEnabled));
+   SetScrollViewProperties(pinned_tabs_scroll_view_);
+ 
+-  // Stedding: the separator carries the Clear affordance when the region view
+-  // wires one up; with no callback it paints as the stock hairline.
+-  auto* const tabs_separator =
+-      AddChildView(std::make_unique<ClearTabsSeparator>());
+-  tabs_separator->SetColorId(kColorTabDividerFrameActive);
+-  tabs_separator->SetInactiveColorId(kColorTabDividerFrameInactive);
+-  tabs_separator_ = tabs_separator;
+-
+-  // Stedding: "+ New Tab" above the unpinned tabs. Muted, one tab-row tall,
+-  // text inset to the favicon column so it reads as the first row of the list.
+-  auto new_tab_row = std::make_unique<views::LabelButton>(
+-      views::Button::PressedCallback(), u"+   New Tab");
+-  new_tab_row->SetTextSubpixelRenderingEnabled(false);
+-  new_tab_row->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+-  new_tab_row->SetEnabledTextColors(SkColorSetA(SK_ColorWHITE, 0x99));
+-  new_tab_row->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 16)));
+-  new_tab_row->SetPreferredSize(
+-      gfx::Size(0, GetLayoutConstant(LayoutConstant::kVerticalTabHeight)));
+-  new_tab_row->SetTooltipText(u"New Tab (Ctrl+T)");
+-  new_tab_row->SetVisible(false);
+-  new_tab_row_ = AddChildView(std::move(new_tab_row));
++  auto* const separator = AddChildView(std::make_unique<FrameSeparator>());
++  separator->SetColorId(kColorTabDividerFrameActive);
++  separator->SetInactiveColorId(kColorTabDividerFrameInactive);
++  tabs_separator_ = separator;
+ 
+   unpinned_tabs_scroll_view_ = AddChildView(std::make_unique<views::ScrollView>(
+       views::ScrollView::ScrollWithLayers::kEnabled));
+@@ -349,15 +332,25 @@ views::View::Views TabStripView::GetChildrenInZOrder() {
+   return children;
+ }
+ 
+-void TabStripView::SetSeparatorClearCallback(base::RepeatingClosure callback) {
+-  static_cast<ClearTabsSeparator*>(tabs_separator_.get())
+-      ->SetClearCallback(std::move(callback));
++void TabStripView::ConfigureSpaceRows(
++    base::RepeatingCallback<bool(const views::View*)> is_pin,
++    base::RepeatingClosure clear,
++    base::RepeatingClosure new_tab) {
++  is_space_pin_ = std::move(is_pin);
++  space_clear_ = std::move(clear);
++  space_new_tab_ = std::move(new_tab);
++  if (unpinned_tabs_container_view_) {
++    unpinned_tabs_container_view_->ConfigureSpaceRows(
++        is_space_pin_, space_clear_, space_new_tab_, space_heading_);
++  }
++  InvalidateLayout();
+ }
+ 
+-void TabStripView::SetNewTabCallback(base::RepeatingClosure callback) {
+-  new_tab_row_->SetCallback(std::move(callback));
+-  new_tab_row_->SetVisible(true);
+-  InvalidateLayout();
++void TabStripView::SetSpaceHeading(const std::u16string& text) {
++  space_heading_ = text;
++  if (unpinned_tabs_container_view_) {
++    unpinned_tabs_container_view_->SetSpaceHeading(text);
++  }
+ }
+ 
+ void TabStripView::AddedToWidget() {
+@@ -777,6 +770,10 @@ views::View* TabStripView::AddScrollViewContents(
+   if (auto* container =
+           views::AsViewClass<UnpinnedTabContainerView>(view.get())) {
+     unpinned_tabs_container_view_ = container;
++    if (HasSpaceRows()) {
++      container->ConfigureSpaceRows(is_space_pin_, space_clear_, space_new_tab_,
++                                    space_heading_);
++    }
+     return unpinned_tabs_scroll_view_->SetContents(std::move(view));
+   }
+   // `view` should only ever be UnpinnedTabContainerView or
+diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_view.h b/chrome/browser/ui/views/tabs/common/tab_strip_view.h
+index 7347dc6..63fd7da 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_strip_view.h
++++ b/chrome/browser/ui/views/tabs/common/tab_strip_view.h
+@@ -5,6 +5,7 @@
+ #ifndef CHROME_BROWSER_UI_VIEWS_TABS_COMMON_TAB_STRIP_VIEW_H_
+ #define CHROME_BROWSER_UI_VIEWS_TABS_COMMON_TAB_STRIP_VIEW_H_
+ 
++#include "base/functional/callback.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/scoped_observation.h"
+ #include "chrome/browser/ui/views/tabs/shared/tab_strip_types.h"
+@@ -49,15 +50,11 @@ class TabStripView final : public views::View,
+ 
+   views::Separator* GetTabsSeparator() const { return tabs_separator_; }
+ 
+-  // Stedding: shows a Clear affordance on the pinned/unpinned separator that
+-  // runs `callback`. See ClearTabsSeparator.
+-  void SetSeparatorClearCallback(base::RepeatingClosure callback);
+-
+-  // Stedding: the "New Tab" row that sits above the unpinned tabs, as the
+-  // reference has it. Hidden until a callback is set, so windows without the
+-  // Arc-style sidebar are unchanged.
+-  void SetNewTabCallback(base::RepeatingClosure callback);
+-  views::LabelButton* GetNewTabRow() const { return new_tab_row_; }
++  void ConfigureSpaceRows(base::RepeatingCallback<bool(const views::View*)> is_pin,
++                          base::RepeatingClosure clear,
++                          base::RepeatingClosure new_tab);
++  void SetSpaceHeading(const std::u16string& text);
++  bool HasSpaceRows() const { return !space_new_tab_.is_null(); }
+ 
+   PinnedTabContainerView* GetPinnedTabsContainer() const;
+   UnpinnedTabContainerView* GetUnpinnedTabsContainer() const;
+@@ -200,7 +197,10 @@ class TabStripView final : public views::View,
+   raw_ptr<HorizontalTabStripOverflowIndicatorView>
+       pinned_right_overflow_indicator_ = nullptr;
+   raw_ptr<views::Separator> tabs_separator_ = nullptr;
+-  raw_ptr<views::LabelButton> new_tab_row_ = nullptr;
++  base::RepeatingCallback<bool(const views::View*)> is_space_pin_;
++  base::RepeatingClosure space_clear_;
++  base::RepeatingClosure space_new_tab_;
++  std::u16string space_heading_;
+   raw_ptr<views::ScrollView> unpinned_tabs_scroll_view_ = nullptr;
+   raw_ptr<UnpinnedTabContainerView> unpinned_tabs_container_view_ = nullptr;
+   raw_ptr<HorizontalTabStripOverflowIndicatorView>
+diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc b/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc
+index bad6a09..7bd5193 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc
+@@ -270,7 +270,8 @@ views::ProposedLayout TabStripViewLayout::CalculateVerticalLayout(
+   // exist, collapsed or not -- it carries the Clear affordance, as the
+   // reference does. Upstream only showed it collapsed.
+   const bool should_show_separator =
+-      pinned_preferred_height != 0 && unpinned_preferred_height != 0;
++      !tab_strip_view->HasSpaceRows() && pinned_preferred_height != 0 &&
++      unpinned_preferred_height != 0;
+ 
+   // If the height is bounded, calculate the available space for laying out the
+   // pinned and unpinned containers.
+@@ -330,22 +331,6 @@ views::ProposedLayout TabStripViewLayout::CalculateVerticalLayout(
+   layouts.child_layouts.emplace_back(tabs_separator, should_show_separator,
+                                      separator_bounds);
+ 
+-  // Stedding: the "New Tab" row, above the unpinned tabs.
+-  if (views::LabelButton* const new_tab_row = tab_strip_view->GetNewTabRow()) {
+-    gfx::Rect row_bounds;
+-    if (new_tab_row->GetVisible()) {
+-      const int row_height = new_tab_row->GetPreferredSize().height();
+-      row_bounds = gfx::Rect(region_horizontal_padding, y,
+-                             size_bounds.width().value() -
+-                                 2 * region_horizontal_padding,
+-                             row_height);
+-      y += row_height;
+-      remaining_height -= row_height;
+-    }
+-    layouts.child_layouts.emplace_back(new_tab_row, new_tab_row->GetVisible(),
+-                                       row_bounds);
+-  }
+-
+   // Place the unpinned container using the entire available width, we do not
+   // inset the x value by `region_horizontal_padding` here because, when the tab
+   // strip is collapsed, tab groups need to draw the group colored line in this
+diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
+index 96cb77e..8935837 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
+@@ -4,7 +4,15 @@
+ 
+ #include "chrome/browser/ui/views/tabs/common/tab_view.h"
+ 
++#include "base/feature_list.h"
++#include "cc/paint/paint_flags.h"
++#include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/browser/ui/spaces/space_model.h"
++#include "chrome/browser/ui/stedding_ui_metrics.h"
++#include "ui/color/color_provider.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/color_utils.h"
++#include "ui/native_theme/native_theme.h"
+ #include "content/public/browser/navigation_controller.h"
+ 
+ #include <optional>
+@@ -905,7 +913,19 @@ void TabView::OnPaint(gfx::Canvas* canvas) {
+     return;
+   }
+ 
+-  tab_styling()->PaintTab(canvas);
++  if (orientation_ == TabStripOrientation::kVertical && pinned_ && !collapsed_ &&
++      base::FeatureList::IsEnabled(stedding::kArcStyleWindow) &&
++      GetNativeTheme()->forced_colors() == ui::ColorProviderKey::ForcedColors::kNone) {
++    const int opacity = active_ ? 77 : selected_ ? 56
++        : 18 + static_cast<int>(GetHoverAnimationValue() * 24);
++    const SkColor surface = GetColorProvider()->GetColor(kColorTabBackgroundInactiveFrameActive);
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    flags.setColor(SkColorSetA(color_utils::GetColorWithMaxContrast(surface), opacity));
++    canvas->DrawRoundRect(GetLocalBounds(), 6, flags);
++  } else {
++    tab_styling()->PaintTab(canvas);
++  }
+ 
+   views::View::OnPaint(canvas);
+ }
+@@ -1314,7 +1334,9 @@ void TabView::UpdateBorder() {
+   }
+ 
+   if (pinned_) {
+-    if (split_) {
++    if (split_ || (!collapsed_ &&
++         base::FeatureList::IsEnabled(stedding::kArcStyleWindow) &&
++         GetNativeTheme()->forced_colors() == ui::ColorProviderKey::ForcedColors::kNone)) {
+       // Insets for border handled by the `SplitTabView`.
+       SetBorder(views::CreateEmptyBorder(gfx::Insets(GetLayoutConstant(
+           LayoutConstant::kVerticalTabPinnedBorderThickness))));
+diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+index 02f714f..bacb8e3 100644
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+@@ -4,6 +4,14 @@
+ 
+ #include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h"
+ 
++#include "chrome/browser/ui/color/chrome_color_id.h"
++#include "chrome/browser/ui/views/tabs/common/clear_tabs_separator.h"
++#include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/border.h"
++#include "ui/views/controls/button/label_button.h"
++#include "ui/views/controls/label.h"
++#include "ui/views/controls/separator.h"
++
+ #include <optional>
+ #include <vector>
+ 
+@@ -212,6 +220,46 @@ UnpinnedTabContainerView::UnpinnedTabContainerView(
+ 
+ UnpinnedTabContainerView::~UnpinnedTabContainerView() = default;
+ 
++void UnpinnedTabContainerView::ConfigureSpaceRows(
++    base::RepeatingCallback<bool(const views::View*)> is_pin,
++    base::RepeatingClosure clear,
++    base::RepeatingClosure new_tab,
++    const std::u16string& heading) {
++  DCHECK_EQ(orientation_, TabStripOrientation::kVertical);
++  is_space_pin_ = std::move(is_pin);
++  if (!space_heading_) {
++    space_heading_ = AddChildView(std::make_unique<views::Label>());
++    space_heading_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++    space_heading_->SetSubpixelRenderingEnabled(false);
++    space_heading_->SetEnabledColor(kColorTabForegroundInactiveFrameActive);
++    space_heading_->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 8)));
++    space_heading_->GetViewAccessibility().SetRole(ax::mojom::Role::kHeading);
++    clear_line_ = AddChildView(std::make_unique<ClearTabsSeparator>());
++    auto* line = AddChildView(std::make_unique<views::Separator>());
++    line->SetColorId(kColorTabDividerFrameActive);
++    plain_line_ = line;
++    auto* button = AddChildView(std::make_unique<views::LabelButton>(
++        views::Button::PressedCallback(), u"+   New Tab"));
++    button->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++    button->SetTextSubpixelRenderingEnabled(false);
++    button->SetEnabledTextColors(kColorTabForegroundInactiveFrameActive);
++    button->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 8)));
++    button->SetTooltipText(u"New Tab (Ctrl+T)");
++    button->SetAccessibleName(u"New Tab");
++    new_tab_ = button;
++  }
++  clear_line_->SetClearCallback(std::move(clear));
++  static_cast<views::LabelButton*>(new_tab_.get())->SetCallback(std::move(new_tab));
++  SetSpaceHeading(heading);
++}
++
++void UnpinnedTabContainerView::SetSpaceHeading(const std::u16string& text) {
++  if (space_heading_) {
++    space_heading_->SetText(text);
++    InvalidateLayout();
++  }
++}
++
+ int UnpinnedTabContainerView::LayoutManager::GetUnconstrainedPreferredWidth()
+     const {
+   return 0;
+diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
+index ae87ccd..4032279 100644
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
+@@ -8,6 +8,7 @@
+ #include <optional>
+ 
+ #include "base/callback_list.h"
++#include "base/functional/callback.h"
+ #include "base/memory/raw_ptr.h"
+ #include "chrome/browser/ui/animation/browser_animation_types.h"
+ #include "chrome/browser/ui/views/frame/browser_root_view.h"
+@@ -20,6 +21,11 @@
+ #include "ui/views/layout/layout_manager_base.h"
+ #include "ui/views/view.h"
+ 
++namespace views {
++class Label;
++}  // namespace views
++
++class ClearTabsSeparator;
+ class BrowserAnimationController;
+ class TabCollectionNode;
+ class TabGroupView;
+@@ -68,6 +74,12 @@ class UnpinnedTabContainerView
+         const views::View* child) const;
+   };
+ 
++  void ConfigureSpaceRows(base::RepeatingCallback<bool(const views::View*)> is_pin,
++                          base::RepeatingClosure clear,
++                          base::RepeatingClosure new_tab,
++                          const std::u16string& heading);
++  void SetSpaceHeading(const std::u16string& text);
++
+   // TabCollectionAnimatingLayoutManager::Delegate:
+   bool IsDragging() const override;
+   bool IsViewDragging(const views::View& child_view) const override;
+@@ -122,6 +134,11 @@ class UnpinnedTabContainerView
+   const TabStripOrientation orientation_;
+   raw_ptr<TabCollectionNode> collection_node_ = nullptr;
+ 
++  base::RepeatingCallback<bool(const views::View*)> is_space_pin_;
++  raw_ptr<views::Label> space_heading_ = nullptr;
++  raw_ptr<ClearTabsSeparator> clear_line_ = nullptr;
++  raw_ptr<views::View> plain_line_ = nullptr;
++  raw_ptr<views::View> new_tab_ = nullptr;
+   const raw_ref<TabCollectionAnimatingLayoutManager> layout_manager_;
+ 
+   base::CallbackListSubscription node_destroyed_subscription_;
+diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.cc b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.cc
+index 959e8b7..f941f49 100644
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.cc
+@@ -6,6 +6,10 @@
+ 
+ #include <algorithm>
+ #include <optional>
++#include <vector>
++
++#include "chrome/browser/ui/views/tabs/common/clear_tabs_separator.h"
++#include "ui/views/controls/label.h"
+ 
+ #include "base/numerics/safe_conversions.h"
+ #include "chrome/browser/ui/layout_constants.h"
+@@ -81,7 +85,48 @@ UnpinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
+   const int horizontal_padding =
+       GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
+ 
+-  for (auto* child : children) {
++  const auto& container = UnpinnedTabContainerView();
++  std::vector<views::View*> ordered(children.begin(), children.end());
++  auto boundary = ordered.begin();
++  const bool show_rows = container.new_tab_ &&
++      collapse_state == tabs::VerticalTabStripCollapseState::kExpanded &&
++      !focused_group_id;
++  if (show_rows) {
++    boundary = std::stable_partition(ordered.begin(), ordered.end(),
++        [&](views::View* child) { return container.is_space_pin_.Run(child); });
++  }
++  const int row_width = size_bounds.width().is_bounded()
++      ? std::max(0, size_bounds.width().value() - 2 * horizontal_padding) : 0;
++  const auto add_row = [&](views::View* row, bool visible, int row_height) {
++    layouts.child_layouts.emplace_back(row, visible,
++        gfx::Rect(horizontal_padding, height, row_width, visible ? row_height : 0));
++    if (visible) {
++      height += row_height + kTabVerticalPadding;
++      width = std::max(width, row_width + horizontal_padding);
++    }
++  };
++  if (container.space_heading_) {
++    add_row(container.space_heading_, show_rows, 32);
++  }
++  const auto add_boundary = [&] {
++    if (!container.new_tab_) {
++      return;
++    }
++    const auto visible = [&](const views::View* child) {
++      return IsChildVisibleInContainer(focused_group_id, child);
++    };
++    const bool has_today = show_rows && std::any_of(boundary, ordered.end(), visible);
++    const bool has_pins = show_rows && std::any_of(ordered.begin(), boundary, visible);
++    add_row(container.clear_line_, has_today, container.clear_line_->GetPreferredSize().height());
++    add_row(container.plain_line_, has_pins && !has_today, 1);
++    add_row(container.new_tab_, show_rows, GetLayoutConstant(LayoutConstant::kVerticalTabHeight));
++  };
++
++  for (auto it = ordered.begin(); it != ordered.end(); ++it) {
++    if (it == boundary) {
++      add_boundary();
++    }
++    auto* child = *it;
+     int x =
+         views::AsViewClass<TabGroupView>(child) &&
+                 collapse_state != tabs::VerticalTabStripCollapseState::kExpanded
+@@ -129,6 +174,10 @@ UnpinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
+     width = std::max(width, bounds.width() + bounds.x());
+   }
+ 
++  if (boundary == ordered.end()) {
++    add_boundary();
++  }
++
+   if (height > 0) {
+     height -= kTabVerticalPadding;
+   }

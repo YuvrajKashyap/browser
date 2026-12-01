@@ -1,0 +1,445 @@
+diff --git a/chrome/browser/extensions/BUILD.gn b/chrome/browser/extensions/BUILD.gn
+index 6f01913..f3783ec 100644
+--- a/chrome/browser/extensions/BUILD.gn
++++ b/chrome/browser/extensions/BUILD.gn
+@@ -788,6 +788,9 @@ source_set("extensions") {
+   }
+ 
+   if (enable_extensions) {
++    if (is_win) {
++      deps += [ "//chrome/browser/ui/spaces:browsr_archive" ]
++    }
+     sources += [
+       # TODO(crbug.com/40245282): Ideally, no API implementations would be
+       # included here.
+diff --git a/chrome/browser/extensions/api/bookmark_manager_private/bookmark_manager_private_api.cc b/chrome/browser/extensions/api/bookmark_manager_private/bookmark_manager_private_api.cc
+index e77be3d..9a6b4fc 100644
+--- a/chrome/browser/extensions/api/bookmark_manager_private/bookmark_manager_private_api.cc
++++ b/chrome/browser/extensions/api/bookmark_manager_private/bookmark_manager_private_api.cc
+@@ -47,6 +47,9 @@
+ #include "chrome/browser/ui/bookmarks/bookmark_utils_desktop.h"
+ #include "chrome/browser/ui/browser_commands.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#if BUILDFLAG(IS_WIN)
++#include "chrome/browser/ui/spaces/browsr_live_archive.h"
++#endif
+ #include "chrome/browser/ui/navigator/browser_navigator.h"
+ #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+ #include "chrome/browser/ui/select_file_policy/chrome_select_file_policy.h"
+@@ -826,6 +829,11 @@ BookmarkManagerPrivateOpenInNewTabFunction::RunOnReady() {
+     options.active = params->params->active;
+   }
+   options.bookmark_id = node->id();
++#if BUILDFLAG(IS_WIN)
++  std::string archive_space;
++  if (!params->params || !params->params->split)
++    node->GetMetaInfo("browsr.archive.space", &archive_space);
++#endif
+ 
+   base::expected<GURL, std::string> maybe_url =
+       ExtensionTabUtil::PrepareURLForNavigation(node->url().spec(), extension(),
+@@ -850,6 +858,10 @@ BookmarkManagerPrivateOpenInNewTabFunction::RunOnReady() {
+   }
+ 
+   content::WebContents* new_contents = result.value();
++#if BUILDFLAG(IS_WIN)
++  if (!archive_space.empty())
++    browsr::RestoreSpace(new_contents, archive_space, options.active.value_or(true));
++#endif
+ 
+   if (params->params && params->params->split) {
+     BrowserWindowInterface* browser =
+diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
+index 21cc15d..023b78a 100644
+--- a/chrome/browser/ui/BUILD.gn
++++ b/chrome/browser/ui/BUILD.gn
+@@ -682,6 +682,7 @@ if (!is_android) {
+     ]
+     public_deps = [ ":browser_command_controller" ]
+     deps = [
++      "//chrome/browser/ui/spaces:browsr_archive",
+       "//chrome/browser/ui/views/switcher",
+       "//chrome/browser/ui/views/commandbar",
+       "//chrome/browser/ui/spaces",
+@@ -1635,6 +1636,7 @@ if (!is_android) {
+     sources = [ "browser_tab_strip_model_delegate.cc" ]
+     public_deps = [ ":browser_tab_strip" ]
+     deps = [
++      "//chrome/browser/ui/spaces:browsr_archive",
+       ":browser_commands",
+       ":browser_init_state",
+       ":browser_live_tab_context",
+@@ -1714,6 +1716,7 @@ if (!is_android) {
+     sources = [ "chrome_pages.cc" ]
+     public_deps = [ ":chrome_pages" ]
+     deps = [
++      "//chrome/browser/ui/spaces:browsr_archive",
+       ":browser_element_identifiers",
+       ":browser_window_header",
+       ":scoped_tabbed_browser_displayer",
+diff --git a/chrome/browser/ui/browser_tab_strip_model_delegate.cc b/chrome/browser/ui/browser_tab_strip_model_delegate.cc
+index 62becf7..ed5328a 100644
+--- a/chrome/browser/ui/browser_tab_strip_model_delegate.cc
++++ b/chrome/browser/ui/browser_tab_strip_model_delegate.cc
+@@ -37,6 +37,7 @@
+ #include "chrome/browser/ui/tabs/tab_menu_model_delegate.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/ui_features.h"
++#include "chrome/browser/ui/spaces/browsr_live_archive.h"
+ #include "chrome/browser/ui/unload_controller.h"
+ #include "chrome/browser/ui/user_education/browser_user_education_interface.h"
+ #include "chrome/browser/ui/views/contextual_tasks/contextual_tasks_close_button_controller.h"
+@@ -230,6 +231,10 @@ std::optional<SessionID> BrowserTabStripModelDelegate::CreateHistoricalTab(
+     return std::nullopt;
+   }
+ 
++  auto* unload = UnloadController::From(browser_);
++  if (!browser_shutdown::IsTryingToQuit() && (!unload || !unload->is_attempting_to_close_browser()))
++    browsr::ArchiveClosedTab(browser_, contents);
++
+   sessions::TabRestoreService* service =
+       TabRestoreServiceFactory::GetForProfile(browser_->GetProfile());
+ 
+diff --git a/chrome/browser/ui/chrome_pages.cc b/chrome/browser/ui/chrome_pages.cc
+index ce0f03d..3eedb60 100644
+--- a/chrome/browser/ui/chrome_pages.cc
++++ b/chrome/browser/ui/chrome_pages.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/ui/chrome_pages.h"
++#include "chrome/browser/ui/spaces/browsr_live_archive.h"
+ 
+ #include <stddef.h>
+ 
+@@ -323,6 +324,10 @@ BrowserWindowInterface* GetOrCreateBrowserForProfile(Profile* profile) {
+ 
+ void ShowBookmarkManager(BrowserWindowInterface* browser) {
+   base::RecordAction(UserMetricsAction("ShowBookmarkManager"));
++  if (auto library = browsr::LibraryNodeId(browser->GetProfile())) {
++    OpenBookmarkManagerForNode(browser, *library);
++    return;
++  }
+   ShowSingletonTabIgnorePathOverwriteNTP(browser, GURL(kChromeUIBookmarksURL));
+ }
+ 
+diff --git a/chrome/browser/ui/spaces/BUILD.gn b/chrome/browser/ui/spaces/BUILD.gn
+index f54ef95..dda1b99 100644
+--- a/chrome/browser/ui/spaces/BUILD.gn
++++ b/chrome/browser/ui/spaces/BUILD.gn
+@@ -35,6 +35,22 @@ source_set("spaces") {
+   ]
+ }
+ 
++source_set("browsr_archive") {
++  public = [ "browsr_live_archive.h" ]
++  sources = [ "browsr_live_archive.cc" ]
++  deps = [
++    ":spaces",
++    "//base",
++    "//chrome/browser/bookmarks",
++    "//chrome/browser/profiles:profile",
++    "//chrome/browser/ui/browser_window",
++    "//chrome/browser/ui/tabs:tab_strip",
++    "//components/bookmarks/browser",
++    "//components/tabs:public",
++    "//content/public/browser",
++  ]
++}
++
+ source_set("unit_tests") {
+   testonly = true
+   sources = [
+diff --git a/chrome/browser/ui/spaces/browsr_library.cc b/chrome/browser/ui/spaces/browsr_library.cc
+index 12b9c23..02b5684 100644
+--- a/chrome/browser/ui/spaces/browsr_library.cc
++++ b/chrome/browser/ui/spaces/browsr_library.cc
+@@ -1,5 +1,6 @@
+ // SPDX-License-Identifier: GPL-3.0-only
+ #include "chrome/browser/ui/spaces/browsr_library.h"
++#include "chrome/browser/ui/spaces/browsr_live_archive.h"
+ 
+ #include <map>
+ #include <set>
+@@ -26,6 +27,8 @@ struct Entry {
+   GURL url;
+   std::string source;
+   std::string archive_metadata = {};
++  std::string restore_space = {};
++  bool archive_folder = false;
+ };
+ 
+ std::u16string Title(const base::DictValue& record, const char* key,
+@@ -53,6 +56,7 @@ std::vector<Entry> ReadLibrary(const base::DictValue& transfer,
+   }
+   std::vector<Entry> entries{{0, u"Arc Library", {}, {}}};
+   std::map<std::string, size_t> space_by_id;
++  std::map<std::string, std::string> source_spaces;
+   std::vector<std::pair<size_t, std::string>> section_roots;
+   for (const auto& value : *sections) {
+     const auto* section = value.GetIfDict();
+@@ -70,6 +74,8 @@ std::vector<Entry> ReadLibrary(const base::DictValue& transfer,
+     const auto* id = space ? space->FindString("id") : nullptr;
+     if (!id || !space_by_id.emplace(*id, entries.size()).second)
+       return {};
++    if (const auto* source = space->FindString("source"))
++      source_spaces.emplace(*source, *id);
+     entries.push_back({0, Title(*space, "name", u"Space"), {}, {}});
+   }
+   for (const auto& value : *sections) {
+@@ -120,7 +126,7 @@ std::vector<Entry> ReadLibrary(const base::DictValue& transfer,
+     if (archive->size() > 100000)
+       return {};
+     const size_t parent = entries.size();
+-    entries.push_back({0, u"Archive", {}, {}});
++    entries.push_back({0, u"Archive", {}, {}, {}, {}, true});
+     std::set<std::string> archive_ids;
+     for (const auto& value : *archive) {
+       const auto* record = value.GetIfDict();
+@@ -138,8 +144,12 @@ std::vector<Entry> ReadLibrary(const base::DictValue& transfer,
+       std::string encoded;
+       if (!base::JSONWriter::Write(metadata, &encoded))
+         return {};
++      const auto* origin = record->FindString("space");
++      std::string destination;
++      if (origin && source_spaces.contains(*origin))
++        destination = source_spaces.at(*origin);
+       entries.push_back({parent, Title(*record, "title", u"Archived tab"),
+-                         std::move(url), *id, std::move(encoded)});
++                         std::move(url), *id, std::move(encoded), std::move(destination)});
+     }
+   }
+   return entries;
+@@ -149,29 +159,32 @@ void SaveLibrary(base::WeakPtr<bookmarks::BookmarkModel> model,
+                  std::vector<Entry> entries) {
+   if (!model)
+     return;
+-  const auto* other = model->other_node();
+-  for (const auto& child : other->children()) {
+-    std::string marker;
+-    if (child->GetMetaInfo("browsr.arc.library", &marker) && marker == "1")
+-      return;
+-  }
+   bookmarks::ScopedGroupBookmarkActions group(model.get());
+   using Node = bookmarks::BookmarkNode;
+-  const Node::MetaInfoMap marker{{"browsr.arc.library", "1"}};
+-  std::vector<const Node*> created{
+-      model->AddFolder(other, other->children().size(), entries.front().title, &marker)};
++  const auto* library = EnsureLibrary(model.get());
++  std::string imported;
++  if (library->GetMetaInfo("browsr.arc.imported", &imported) && imported == "1")
++    return;
++  std::vector<const Node*> created{library};
+   for (size_t i = 1; i < entries.size(); ++i) {
+     const auto& entry = entries[i];
+     const Node* parent = created[entry.parent];
++    if (entry.archive_folder) {
++      created.push_back(EnsureArchive(model.get(), library));
++      continue;
++    }
+     const size_t offset = parent->children().size();
+     Node::MetaInfoMap metadata{{"browsr.arc.source", entry.source}};
+     if (!entry.archive_metadata.empty())
+       metadata.emplace("browsr.arc.archive", entry.archive_metadata);
++    if (!entry.restore_space.empty())
++      metadata.emplace("browsr.archive.space", entry.restore_space);
+     const auto* info = entry.source.empty() ? nullptr : &metadata;
+     created.push_back(entry.url.is_empty()
+         ? model->AddFolder(parent, offset, entry.title, info)
+         : model->AddURL(parent, offset, entry.title, entry.url, info));
+   }
++  model->SetNodeMetaInfo(library, "browsr.arc.imported", "1");
+ }
+ }  // namespace
+ 
+diff --git a/chrome/browser/ui/spaces/browsr_live_archive.cc b/chrome/browser/ui/spaces/browsr_live_archive.cc
+new file mode 100644
+index 0000000..1f53caf
+--- /dev/null
++++ b/chrome/browser/ui/spaces/browsr_live_archive.cc
+@@ -0,0 +1,136 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#include "chrome/browser/ui/spaces/browsr_live_archive.h"
++
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/json/json_writer.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/time/time.h"
++#include "base/token.h"
++#include "chrome/browser/bookmarks/bookmark_model_factory.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/spaces/space_model.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "components/bookmarks/browser/bookmark_model.h"
++#include "components/bookmarks/browser/bookmark_model_load_waiter.h"
++#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/web_contents.h"
++
++namespace browsr {
++namespace {
++using Model = bookmarks::BookmarkModel;
++using Node = bookmarks::BookmarkNode;
++
++const Node* MarkedFolder(const Node* parent, const char* marker) {
++  for (const auto& child : parent->children()) {
++    std::string value;
++    if (child->is_folder() && child->GetMetaInfo(marker, &value) && value == "1")
++      return child.get();
++  }
++  return nullptr;
++}
++
++void SaveClosedTab(base::WeakPtr<Model> model, GURL url, std::u16string title,
++                   std::string space, double closed_at) {
++  if (!model)
++    return;
++  const Node* archive = EnsureArchive(model.get(), EnsureLibrary(model.get()));
++  base::DictValue event;
++  event.Set("reason", "closed");
++  event.Set("closedAtUnixMs", closed_at);
++  std::string encoded;
++  if (!base::JSONWriter::Write(event, &encoded))
++    return;
++  Node::MetaInfoMap metadata{{"browsr.arc.archive", encoded},
++                             {"browsr.archive.space", space}};
++  model->AddURL(archive, 0, title.empty() ? base::UTF8ToUTF16(url.spec()) : title,
++                url, &metadata);
++}
++}  // namespace
++
++const Node* EnsureLibrary(Model* model) {
++  const Node* other = model->other_node();
++  if (const Node* existing = MarkedFolder(other, "browsr.arc.library"))
++    return existing;
++  const Node::MetaInfoMap marker{{"browsr.arc.library", "1"}};
++  return model->AddFolder(other, other->children().size(), u"Arc Library", &marker);
++}
++
++const Node* EnsureArchive(Model* model, const Node* library) {
++  if (const Node* existing = MarkedFolder(library, "browsr.archive.folder"))
++    return existing;
++  // Earlier builds wrote archive metadata on entries only. Reuse that
++  // folder even when the user has given it a different display name.
++  for (const auto& child : library->children()) {
++    if (!child->is_folder())
++      continue;
++    for (const auto& entry : child->children()) {
++      std::string value;
++      if (entry->GetMetaInfo("browsr.arc.archive", &value)) {
++        model->SetNodeMetaInfo(child.get(), "browsr.archive.folder", "1");
++        return child.get();
++      }
++    }
++  }
++  const Node::MetaInfoMap marker{{"browsr.archive.folder", "1"}};
++  return model->AddFolder(library, library->children().size(), u"Archive", &marker);
++}
++
++std::optional<int64_t> LibraryNodeId(Profile* profile) {
++  if (!profile || profile->IsOffTheRecord())
++    return std::nullopt;
++  auto* model = BookmarkModelFactory::GetForBrowserContext(profile);
++  if (model && model->loaded()) {
++    if (auto* folder = MarkedFolder(model->other_node(), "browsr.arc.library"))
++      return folder->id();
++  }
++  return std::nullopt;
++}
++
++void ArchiveClosedTab(BrowserWindowInterface* browser, content::WebContents* contents) {
++  auto* profile = browser->GetProfile();
++  if (!profile || profile->IsOffTheRecord() || profile->ShutdownStarted() ||
++      browser->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
++      browser->IsDeleteScheduled() || browser->GetTabStripModel()->closing_all())
++    return;
++  auto* tab = tabs::TabInterface::MaybeGetFromContents(contents);
++  auto* spaces = spaces::SpaceModel::From(browser);
++  const GURL& url = contents->GetLastCommittedURL();
++  if (!tab || !spaces || tab->IsPinned() || spaces->IsSpacePinned(tab) || !url.SchemeIsHTTPOrHTTPS())
++    return;
++  auto* model = BookmarkModelFactory::GetForBrowserContext(profile);
++  if (!model)
++    return;
++  auto callback = base::BindOnce(&SaveClosedTab, model->AsWeakPtr(), url,
++      contents->GetTitle(), spaces->SpaceForTab(tab).ToString(),
++      base::Time::Now().InMillisecondsFSinceUnixEpochIgnoringNull());
++  if (model->loaded())
++    std::move(callback).Run();
++  else
++    bookmarks::ScheduleCallbackOnBookmarkModelLoad(*model, std::move(callback));
++}
++
++void RestoreSpace(content::WebContents* contents, const std::string& space, bool activate) {
++  auto* tab = tabs::TabInterface::MaybeGetFromContents(contents);
++  auto id = spaces::SpaceId::FromOptionalToken(base::Token::FromString(space));
++  if (!tab || !id)
++    return;
++  auto* browser = tab->GetBrowserWindowInterface();
++  if (!browser || browser->GetProfile()->IsOffTheRecord())
++    return;
++  auto* model = spaces::SpaceModel::From(browser);
++  if (!model || !model->GetSpace(*id))
++    return;
++  model->SetSpaceForTab(tab, *id);
++  if (activate) {
++    model->SetActiveSpace(*id);
++    auto* strip = browser->GetTabStripModel();
++    int index = strip->GetIndexOfTab(tab);
++    if (index != TabStripModel::kNoTab)
++      strip->ActivateTabAt(index);
++  }
++}
++
++}  // namespace browsr
+diff --git a/chrome/browser/ui/spaces/browsr_live_archive.h b/chrome/browser/ui/spaces/browsr_live_archive.h
+new file mode 100644
+index 0000000..968be83
+--- /dev/null
++++ b/chrome/browser/ui/spaces/browsr_live_archive.h
+@@ -0,0 +1,29 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#ifndef CHROME_BROWSER_UI_SPACES_BROWSR_LIVE_ARCHIVE_H_
++#define CHROME_BROWSER_UI_SPACES_BROWSR_LIVE_ARCHIVE_H_
++
++#include <cstdint>
++#include <optional>
++#include <string>
++
++class BrowserWindowInterface;
++class Profile;
++namespace bookmarks {
++class BookmarkModel;
++class BookmarkNode;
++}
++namespace content {
++class WebContents;
++}
++
++namespace browsr {
++
++const bookmarks::BookmarkNode* EnsureLibrary(bookmarks::BookmarkModel* model);
++const bookmarks::BookmarkNode* EnsureArchive(bookmarks::BookmarkModel* model,
++                                            const bookmarks::BookmarkNode* library);
++std::optional<int64_t> LibraryNodeId(Profile* profile);
++void ArchiveClosedTab(BrowserWindowInterface* browser, content::WebContents* contents);
++void RestoreSpace(content::WebContents* contents, const std::string& space, bool activate);
++
++}  // namespace browsr
++#endif  // CHROME_BROWSER_UI_SPACES_BROWSR_LIVE_ARCHIVE_H_
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+index a6e203e..ccc06e7 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -1439,7 +1439,8 @@ void VerticalTabStripRegionView::ClearCurrentSpaceTabs() {
+   for (content::WebContents* contents : doomed) {
+     const int index = tabs->GetIndexOfWebContents(contents);
+     if (index != TabStripModel::kNoTab) {
+-      tabs->CloseWebContentsAt(index, TabCloseTypes::CLOSE_USER_GESTURE);
++      tabs->CloseWebContentsAt(index, TabCloseTypes::CLOSE_USER_GESTURE |
++                                       TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
+     }
+   }
+ }

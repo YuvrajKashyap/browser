@@ -1,0 +1,52 @@
+diff --git a/chrome/browser/ui/browser_command_controller_browsertest.cc b/chrome/browser/ui/browser_command_controller_browsertest.cc
+index 65792b9..aced924 100644
+--- a/chrome/browser/ui/browser_command_controller_browsertest.cc
++++ b/chrome/browser/ui/browser_command_controller_browsertest.cc
+@@ -2082,21 +2082,29 @@ IN_PROC_BROWSER_TEST_F(BrowserCommandControllerBrowserTest, TimedArchiveUsesInac
+   auto* pin = open("/title2.html");
+   model->SetSpacePinned(pin, true);
+   auto* recent = open("/title3.html");
++  auto* sound = open("/title1.html?audio");
++  auto audible = sound->GetContents()->MarkAudible();
++  auto* capture = open("/title1.html?capture");
++  auto capturing = capture->GetContents()->IncrementCapturerCount(gfx::Size(), true, false, false);
+   auto* selected = open("/title1.html?q=selected");
+   const auto baseline = base::Time::Now();
+   const auto at = baseline + base::Hours(12);
++  ASSERT_TRUE(sound->GetContents()->IsCurrentlyAudible());
++  ASSERT_TRUE(capture->GetContents()->IsBeingCaptured());
+   model->RememberTabActivity(old, baseline);
+   model->RememberTabActivity(recent, baseline + base::Minutes(2));
+   for (int hours : {0, 24, 168, 720}) {
+     profile->GetPrefs()->SetInteger(tabs::kBrowsrAutoArchiveHours, hours);
+     browsr::ArchiveExpiredTabs(browser(), at);
+-    EXPECT_EQ(5, strip->count());
++    EXPECT_EQ(7, strip->count());
+   }
+   profile->GetPrefs()->SetInteger(tabs::kBrowsrAutoArchiveHours, 12);
+   browsr::ArchiveExpiredTabs(browser(), at - base::Milliseconds(1));
+-  EXPECT_EQ(5, strip->count());
++  EXPECT_EQ(7, strip->count());
+   browsr::ArchiveExpiredTabs(browser(), at);
+-  ASSERT_EQ(4, strip->count());
++  ASSERT_EQ(6, strip->count());
++  EXPECT_NE(TabStripModel::kNoTab, strip->GetIndexOfTab(sound));
++  EXPECT_NE(TabStripModel::kNoTab, strip->GetIndexOfTab(capture));
+   EXPECT_EQ(selected, strip->GetActiveTab());
+   EXPECT_TRUE(model->IsSpacePinned(pin));
+   EXPECT_NE(TabStripModel::kNoTab, strip->GetIndexOfTab(recent));
+diff --git a/chrome/browser/ui/spaces/browsr_live_archive.cc b/chrome/browser/ui/spaces/browsr_live_archive.cc
+index b6e7683..824f60b 100644
+--- a/chrome/browser/ui/spaces/browsr_live_archive.cc
++++ b/chrome/browser/ui/spaces/browsr_live_archive.cc
+@@ -142,7 +142,9 @@ void ArchiveExpiredTabs(BrowserWindowInterface* browser, base::Time now) {
+         tab->IsPinned() || spaces->IsSpacePinned(tab) || tab->GetSplit() || tab->GetGroup() ||
+         !contents->GetLastCommittedURL().SchemeIsHTTPOrHTTPS()) continue;
+     auto* activity = spaces::ArchiveActivity::FromWebContents(contents);
+-    if (contents->IsCurrentlyAudible() || contents->IsBeingCaptured()) {
++    if (contents->IsCurrentlyAudible() || contents->IsBeingCaptured() ||
++        contents->GetCurrentlyPlayingVideoCount() > 0 || contents->HasPictureInPictureVideo() ||
++        contents->HasPictureInPictureDocument()) {
+       if (!activity || now - activity->last_seen >= base::Minutes(5))
+         spaces->RememberTabActivity(tab, now);
+       continue;

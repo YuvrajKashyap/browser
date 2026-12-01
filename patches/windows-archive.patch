@@ -1,0 +1,65 @@
+diff --git a/chrome/browser/ui/spaces/browsr_library.cc b/chrome/browser/ui/spaces/browsr_library.cc
+index a0c476e..12b9c23 100644
+--- a/chrome/browser/ui/spaces/browsr_library.cc
++++ b/chrome/browser/ui/spaces/browsr_library.cc
+@@ -8,6 +8,7 @@
+ #include <vector>
+ 
+ #include "base/functional/bind.h"
++#include "base/json/json_writer.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "chrome/browser/bookmarks/bookmark_model_factory.h"
+ #include "chrome/browser/profiles/profile.h"
+@@ -24,6 +25,7 @@ struct Entry {
+   std::u16string title;
+   GURL url;
+   std::string source;
++  std::string archive_metadata = {};
+ };
+ 
+ std::u16string Title(const base::DictValue& record, const char* key,
+@@ -113,6 +115,33 @@ std::vector<Entry> ReadLibrary(const base::DictValue& transfer,
+       }
+     }
+   }
++  // Archived links only become bookmarks. They never enter session restore.
++  if (const auto* archive = transfer.FindList("archive"); archive && !archive->empty()) {
++    if (archive->size() > 100000)
++      return {};
++    const size_t parent = entries.size();
++    entries.push_back({0, u"Archive", {}, {}});
++    std::set<std::string> archive_ids;
++    for (const auto& value : *archive) {
++      const auto* record = value.GetIfDict();
++      const auto* id = record ? record->FindString("source") : nullptr;
++      const auto* address = record ? record->FindString("url") : nullptr;
++      GURL url = address ? GURL(*address) : GURL();
++      if (!id || !archive_ids.insert(*id).second || !url.is_valid() ||
++          !url.SchemeIsHTTPOrHTTPS())
++        return {};
++      base::DictValue metadata;
++      for (const char* key : {"archivedAt", "reason", "space"}) {
++        if (const auto* field = record->Find(key))
++          metadata.Set(key, field->Clone());
++      }
++      std::string encoded;
++      if (!base::JSONWriter::Write(metadata, &encoded))
++        return {};
++      entries.push_back({parent, Title(*record, "title", u"Archived tab"),
++                         std::move(url), *id, std::move(encoded)});
++    }
++  }
+   return entries;
+ }
+ 
+@@ -135,7 +164,9 @@ void SaveLibrary(base::WeakPtr<bookmarks::BookmarkModel> model,
+     const auto& entry = entries[i];
+     const Node* parent = created[entry.parent];
+     const size_t offset = parent->children().size();
+-    const Node::MetaInfoMap metadata{{"browsr.arc.source", entry.source}};
++    Node::MetaInfoMap metadata{{"browsr.arc.source", entry.source}};
++    if (!entry.archive_metadata.empty())
++      metadata.emplace("browsr.arc.archive", entry.archive_metadata);
+     const auto* info = entry.source.empty() ? nullptr : &metadata;
+     created.push_back(entry.url.is_empty()
+         ? model->AddFolder(parent, offset, entry.title, info)

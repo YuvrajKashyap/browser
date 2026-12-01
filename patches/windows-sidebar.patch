@@ -1,0 +1,58 @@
+diff --git a/chrome/browser/ui/tabs/vertical_tab_strip_state.h b/chrome/browser/ui/tabs/vertical_tab_strip_state.h
+index f42dda7..e58a2b1 100644
+--- a/chrome/browser/ui/tabs/vertical_tab_strip_state.h
++++ b/chrome/browser/ui/tabs/vertical_tab_strip_state.h
+@@ -7,7 +7,7 @@
+ 
+ namespace tabs {
+ 
+-inline constexpr int kVerticalTabStripDefaultUncollapsedWidth = 352;
++inline constexpr int kVerticalTabStripDefaultUncollapsedWidth = 222;
+ // TODO(crbug.com/465833741): Replace constant with derived value based on
+ // caption buttons.
+ inline constexpr int kVerticalTabStripUncollapsedMinWidth = 126;
+diff --git a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc
+index 316ce01..4165686 100644
+--- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc
+@@ -102,16 +102,14 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
+                                        PinnedTabContainerView::kTabPadding)) +
+                            1));
+ 
+-    // Stedding: the essentials row is a grid of cards, two to a row at the
+-    // sidebar's width, each ~150 DIP; a lone card stays card-sized rather
+-    // than stretching across the sidebar.
++    // Keep a short final row aligned with the three-column Favorites grid.
+     if (base::FeatureList::IsEnabled(stedding::kArcStyleWindow) &&
+-        collapse_state == tabs::VerticalTabStripCollapseState::kExpanded) {
+-      constexpr int kCardsPerRow = 2;
+-      child_width = (available_width -
+-                     PinnedTabContainerView::kTabPadding * (kCardsPerRow - 1)) /
+-                    kCardsPerRow;
+-      children_on_row = std::min(children_on_row, kCardsPerRow);
++        collapse_state == tabs::VerticalTabStripCollapseState::kExpanded &&
++        !contains_split) {
++      constexpr int kColumns = 3;
++      child_width = std::max(1, (available_width -
++          PinnedTabContainerView::kTabPadding * (kColumns - 1)) / kColumns);
++      children_on_row = kColumns;
+     } else {
+       // Allocate extra space to the tabs.
+       available_width -=
+diff --git a/chrome/browser/ui/stedding_ui_metrics.cc b/chrome/browser/ui/stedding_ui_metrics.cc
+--- a/chrome/browser/ui/stedding_ui_metrics.cc
++++ b/chrome/browser/ui/stedding_ui_metrics.cc
+@@ -13,7 +13,7 @@
+ BASE_FEATURE_PARAM(int, kContentsCornerRadius, &kArcStyleWindow,
+-                   "contents_corner_radius", 12);
++                   "contents_corner_radius", 5);
+ 
+ BASE_FEATURE_PARAM(int, kVerticalTabHeight, &kArcStyleWindow,
+                    "vertical_tab_height", 44);
+ 
+ BASE_FEATURE_PARAM(int, kVerticalTabCornerRadius, &kArcStyleWindow,
+@@ -22,3 +22,3 @@
+ BASE_FEATURE_PARAM(int, kVerticalTabPinnedHeight, &kArcStyleWindow,
+-                   "vertical_tab_pinned_height", 50);
++                   "vertical_tab_pinned_height", 44);
+ 

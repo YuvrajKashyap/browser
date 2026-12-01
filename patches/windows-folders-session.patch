@@ -1,0 +1,14 @@
+diff --git a/chrome/browser/ui/spaces/space_model.cc b/chrome/browser/ui/spaces/space_model.cc
+index 663d14d..489b5ff 100644
+--- a/chrome/browser/ui/spaces/space_model.cc
++++ b/chrome/browser/ui/spaces/space_model.cc
+@@ -832,6 +832,9 @@ void SpaceModel::SaveTabToSession(tabs::TabInterface* tab, const SpaceId& id) {
+   }
+   session_service_->AddTabExtraData(session_id_, tab_id, kSessionTabSpaceKey,
+                                     id.ToString());
++  const auto item = SharedPinIdentity::ArcItem(contents);
++  if (!item.empty())
++    session_service_->AddTabExtraData(session_id_, tab_id, kSessionArcItemKey, item);
+ }
+ 
+ void SpaceModel::SetSpaceForTab(tabs::TabInterface* tab, const SpaceId& id) {

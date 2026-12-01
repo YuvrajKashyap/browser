@@ -1,0 +1,255 @@
+"""Install the built x64 Browsr runtime and a current-user Windows shortcut.
+
+Usage: python -m tools.install_windows --build E:\\chromium\\src\\out\\Browsr
+"""
+import argparse
+import csv
+import ctypes
+from ctypes import wintypes
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import tempfile
+import uuid
+
+
+def arguments():
+    local = Path(os.environ["LOCALAPPDATA"]) / "Browsr"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build", type=Path, required=True)
+    parser.add_argument("--destination", type=Path, default=local / "Application")
+    parser.add_argument("--profile", type=Path, default=local / "User Data")
+    parser.add_argument("--shortcut", type=Path, help="Default: current user's Start menu/Browsr.lnk")
+    parser.add_argument("--evidence", type=Path, help="Write a new JSON installation receipt here")
+    return parser.parse_args()
+
+
+def full_path(path):
+    path = Path(os.path.abspath(path))
+    for item in (*reversed(path.parents), path):
+        if item.exists() and os.lstat(item).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise ValueError(f"Expected a direct local path: {item}")
+    return path
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def runtime_files(build):
+    # This is Chromium's flat, runnable x64 Windows snapshot, as opposed to the
+    # versioned tree consumed by the separate system installer.
+    config = build.parent.parent / "infra/archive_config/win-archive-rel.json"
+    archives = json.loads(config.read_bytes())["archive_datas"]
+    archive, = (a for a in archives if a["gcs_path"].endswith("/chrome-win.zip"))
+    ignored = {"setup.exe", "interactive_ui_tests.exe", "elevation_service.exe",
+               "elevated_tracing_service.exe", "First Run"}
+    names = set(archive["files"]) - ignored
+    for pattern in archive["file_globs"]:
+        if Path(pattern).is_absolute() or ".." in Path(pattern).parts:
+            raise ValueError("Invalid archive pattern")
+        names.update(str(f.relative_to(build)) for f in build.glob(pattern) if f.is_file())
+    if not any(Path(n).parent.name.lower() == "locales" for n in names):
+        raise ValueError("The build is missing its Chromium locale resources")
+    # Local developer builds can also use these app-local DLLs, copied by
+    # Chromium's build/vs_toolchain.py. Official snapshots use the system CRT.
+    for name in ("msvcp140.dll", "msvcp140_atomic_wait.dll", "vccorlib140.dll",
+                 "vcruntime140.dll", "vcruntime140_1.dll"):
+        if (build / name).is_file():
+            names.add(name)
+    files = {}
+    for name in sorted(names, key=str.casefold):
+        rel = Path(name)
+        if rel.is_absolute() or ".." in rel.parts:
+            raise ValueError("Archive entry outside build")
+        source = full_path(build / rel)
+        if not source.is_file():
+            raise FileNotFoundError(f"Missing Chromium runtime file: {source}")
+        files[rel] = source
+    return files
+
+
+def shell(script, **env):
+    result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                             "$ErrorActionPreference='Stop'; " + script],
+                            env={**os.environ, **{k: str(v) for k, v in env.items()}},
+                            check=False, capture_output=True, encoding="utf-8", errors="replace")
+    if result.returncode:
+        raise OSError(result.stderr.strip() or "Windows shell operation failed")
+    return result.stdout.strip()
+
+
+def version_of(executable):
+    with executable.open("rb") as stream:
+        if stream.read(2) != b"MZ":
+            raise ValueError("Expected a Windows executable")
+        stream.seek(0x3c)
+        offset = int.from_bytes(stream.read(4), "little")
+        stream.seek(offset)
+        if stream.read(6) != b"PE\x00\x00\x64\x86":
+            raise ValueError("The Windows archive manifest targets x64 executables")
+    result = shell(
+        "$v=(Get-Item -LiteralPath $env:BROWSR_BIN).VersionInfo; "
+        "if($v.ProductName -ne 'Browsr'){throw 'Expected a Browsr executable'}; "
+        "$v.FileVersion", BROWSR_BIN=executable)
+    if len(result.split(".")) != 4 or not all(s.isascii() and s.isdigit() for s in result.split(".")):
+        raise ValueError("Unrecognized Browsr file version")
+    return result
+
+
+def shortcut_path():
+    # SHGetFolderPathW(CSIDL_PROGRAMS) honors folder redirection and Unicode.
+    result = ctypes.create_unicode_buffer(wintypes.MAX_PATH)
+    if ctypes.windll.shell32.SHGetFolderPathW(None, 2, None, 0, result) != 0:
+        raise OSError("Could not locate the current user's Start menu")
+    return Path(result.value) / "Browsr.lnk"
+
+
+def make_shortcut(link, exe, profile, destination):
+    temp_link = link.with_name(".browsr-" + uuid.uuid4().hex + ".lnk")
+    try:
+        shell("""
+        $shell = New-Object -ComObject WScript.Shell
+        if (Test-Path -LiteralPath $env:BROWSR_EXISTING) {
+            $prior = $shell.CreateShortcut($env:BROWSR_EXISTING)
+            $priorRoot = [IO.Path]::GetDirectoryName([IO.Path]::GetDirectoryName($prior.TargetPath))
+            if ($priorRoot -ne $env:BROWSR_DEST -or $prior.Description -ne 'Browsr web browser') {
+                throw 'The existing shortcut belongs to another installation'
+            }
+        }
+        $link = $shell.CreateShortcut($env:BROWSR_LNK)
+        $link.TargetPath = $env:BROWSR_BIN
+        $link.Arguments = '--user-data-dir="' + $env:BROWSR_PROFILE + '" --no-default-browser-check'
+        $link.WorkingDirectory = [IO.Path]::GetDirectoryName($env:BROWSR_BIN)
+        $link.IconLocation = $env:BROWSR_BIN + ',0'
+        $link.Description = 'Browsr web browser'
+        $link.Save()
+        $check = $shell.CreateShortcut($env:BROWSR_LNK)
+        if ($check.TargetPath -ne $link.TargetPath -or $check.Arguments -ne $link.Arguments) {
+            throw 'Shortcut verification failed'
+        }
+    """, BROWSR_EXISTING=link, BROWSR_DEST=destination, BROWSR_LNK=temp_link,
+          BROWSR_BIN=exe, BROWSR_PROFILE=profile)
+        os.replace(temp_link, link)
+    finally:
+        temp_link.unlink(missing_ok=True)
+
+
+def runtime_acl(folder):
+    owner = next(csv.reader([subprocess.check_output(
+        ["whoami.exe", "/user", "/fo", "csv", "/nh"], text=True).strip()]))[1]
+    subprocess.run(["icacls.exe", str(folder), "/inheritance:r", "/grant:r",
+                    f"*{owner}:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F",
+                    "*S-1-5-32-544:(OI)(CI)F", "*S-1-15-2-1:(OI)(CI)RX",
+                    "*S-1-15-2-2:(OI)(CI)RX"], check=True, capture_output=True)
+
+
+def check_acl(folder):
+    shell("""
+        $type = [Security.Principal.SecurityIdentifier]
+        $required = [Security.AccessControl.FileSystemRights]::ReadAndExecute
+        $write = [Security.AccessControl.FileSystemRights]::WriteData -bor
+                 [Security.AccessControl.FileSystemRights]::AppendData -bor
+                 [Security.AccessControl.FileSystemRights]::Delete -bor
+                 [Security.AccessControl.FileSystemRights]::ChangePermissions
+        if (!([IO.Directory]::GetAccessControl($env:BROWSR_FOLDER)).AreAccessRulesProtected) {
+            throw 'Runtime root still inherits parent permissions'
+        }
+        foreach ($relative in @('chrome.exe','chrome.dll','locales/en-US.pak')) {
+            $acl = [IO.File]::GetAccessControl([IO.Path]::Combine($env:BROWSR_FOLDER, $relative))
+            foreach ($sid in @('S-1-15-2-1','S-1-15-2-2')) {
+                $rules = @($acl.GetAccessRules($true,$true,$type) | Where-Object {
+                    $_.IdentityReference.Value -eq $sid -and $_.AccessControlType -eq 'Allow'
+                })
+                if ($rules.Count -ne 1 -or ($rules[0].FileSystemRights -band $required) -ne $required -or
+                    ($rules[0].FileSystemRights -band $write)) { throw 'Unexpected runtime sandbox permissions' }
+            }
+        }
+    """, BROWSR_FOLDER=folder)
+
+
+def install(args):
+    import msvcrt
+    build, dest, profile = map(full_path, (args.build, args.destination, args.profile))
+    shortcut = full_path(args.shortcut or shortcut_path())
+    evidence = full_path(args.evidence) if args.evidence else None
+    if any(a.is_relative_to(b) for a, b in [(dest, build), (build, dest), (profile, dest),
+                                            (dest, profile), (profile, build), (build, profile)]):
+        raise ValueError("Build, installation and profile must have separate locations")
+    if shortcut.suffix.lower() != ".lnk" or any(shortcut.is_relative_to(p) for p in (build, profile, dest)):
+        raise ValueError("Choose a .lnk shortcut outside build, installation and profile")
+    if evidence and (evidence.exists() or evidence == shortcut or
+                     any(evidence.is_relative_to(p) for p in (build, profile, dest))):
+        raise ValueError("Choose a new evidence file outside the installation, build and profile")
+    if profile.exists() and not profile.is_dir():
+        raise ValueError("Profile path must be a directory")
+    if evidence:
+        evidence.parent.mkdir(parents=True, exist_ok=True)
+    files = runtime_files(build)
+    version = version_of(build / "chrome.exe")
+    dest.mkdir(parents=True, exist_ok=True)
+    lock = dest / ".browsr-install.lock"
+    if any(dest.iterdir()) and not full_path(lock).is_file():
+        raise ValueError("Choose an empty destination or an existing Browsr installation")
+    with lock.open("a+b") as guard:
+        guard.seek(0)
+        msvcrt.locking(guard.fileno(), msvcrt.LK_NBLCK, 1)
+        # mkdtemp and the final version directory share a filesystem. The
+        # shortcut is replaced after all files and ACLs have been verified.
+        with tempfile.TemporaryDirectory(prefix=".browsr-stage-", dir=dest) as temporary:
+            stage = Path(temporary) / "runtime"
+            stage.mkdir()
+            inventory = {}
+            observations = {}
+            for rel, source in files.items():
+                facts = source.stat()
+                observations[source] = (facts.st_size, facts.st_mtime_ns)
+                target = stage / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, target)
+                checksum = digest(target)
+                if checksum != digest(source):
+                    raise OSError(f"Build changed during installation: {rel}")
+                inventory[rel.as_posix()] = {"bytes": facts.st_size, "sha256": checksum}
+            for source, before in observations.items():
+                now = source.stat()
+                if before != (now.st_size, now.st_mtime_ns):
+                    raise OSError("Build changed during installation. Retry after it finishes.")
+            payload = json.dumps(inventory, sort_keys=True, indent=2).encode("utf-8")
+            identity = hashlib.sha256(payload).hexdigest()
+            release = full_path(dest / (version + "-" + identity[:16]))
+            if release.exists():
+                if (release / "browsr-runtime.json").read_bytes() != payload:
+                    raise OSError("Installed version manifest differs from the build")
+                check_acl(release)
+                for rel, entry in inventory.items():
+                    if digest(full_path(release / rel)) != entry["sha256"]:
+                        raise OSError(f"Installed runtime file differs: {rel}")
+            else:
+                (stage / "browsr-runtime.json").write_bytes(payload)
+                if version_of(stage / "chrome.exe") != version:
+                    raise OSError("Executable version changed during installation")
+                runtime_acl(stage)
+                check_acl(stage)
+                os.rename(stage, release)
+        exe = release / "chrome.exe"
+        shortcut.parent.mkdir(parents=True, exist_ok=True)
+        make_shortcut(shortcut, exe, profile, dest)
+        receipt = dict(executable=str(exe), profile=str(profile), shortcut=str(shortcut),
+                       version=version, sha256=identity, files=len(inventory),
+                       bytes=sum(i["bytes"] for i in inventory.values()))
+        if evidence:
+            with evidence.open("x", encoding="utf-8") as out:
+                json.dump(receipt, out, indent=2)
+        return receipt
+
+
+if __name__ == "__main__":
+    if os.name != "nt":
+        raise SystemExit("Run on Windows")
+    print(json.dumps(install(arguments()), indent=2))

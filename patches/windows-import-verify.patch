@@ -1,0 +1,68 @@
+diff --git a/chrome/browser/ui/spaces/browsr_import.cc b/chrome/browser/ui/spaces/browsr_import.cc
+--- a/chrome/browser/ui/spaces/browsr_import.cc
++++ b/chrome/browser/ui/spaces/browsr_import.cc
+@@ -258,6 +258,42 @@
+   window->Close();
+ }
+ 
++std::string VerifyImportedWindow(BrowserWindowInterface* browser,
++                                 const base::DictValue& transfer) {
++  auto* model = spaces::SpaceModel::From(browser);
++  const auto& expected_spaces = *transfer.FindList("spaces");
++  if (!model || model->spaces().size() != expected_spaces.size() ||
++      model->active_id().ToString() != *transfer.FindString("active"))
++    return "Space count or active Space differs.";
++  for (size_t i = 0; i < expected_spaces.size(); ++i) {
++    const auto& source = expected_spaces[i].GetDict();
++    const auto& space = *model->spaces()[i];
++    if (space.id().ToString() != *source.FindString("id") ||
++        (source.FindString("name") && space.name() != *source.FindString("name")) ||
++        (source.FindString("icon") && space.icon() != *source.FindString("icon")))
++      return "Ordered Space identities, names or icons differ.";
++  }
++  auto* strip = browser->GetTabStripModel();
++  const auto& expected_tabs = *transfer.FindList("tabs");
++  for (size_t i = 0; i < expected_tabs.size(); ++i) {
++    const auto& expected = expected_tabs[i].GetDict();
++    auto* tab = strip->GetTabAtIndex(static_cast<int>(i));
++    const auto* source = expected.FindString("source");
++    const auto& kind = *expected.FindString("kind");
++    if ((source && spaces::SharedPinIdentity::ArcItem(tab->GetContents()) != *source) ||
++        tab->IsPinned() != (kind == "favorite") ||
++        model->IsSpacePinned(tab) != (kind == "pin") ||
++        (kind != "favorite" && model->SpaceForTab(tab).ToString() != *expected.FindString("space")))
++      return "Ordered tab identities, pin kinds or Space membership differ.";
++    if (kind == "pin" && model->PinHome(tab) != GURL(*expected.FindString("home")))
++      return "A pin's home address differs.";
++  }
++  if (const auto* selected = transfer.FindString("selected");
++      selected && spaces::SharedPinIdentity::ArcItem(strip->GetActiveWebContents()) != *selected)
++    return "The selected tab differs.";
++  return {};
++}
++
+ void Apply(base::WeakPtr<BrowserWindowInterface> launcher,
+            base::WeakPtr<Profile> profile, base::FilePath root,
+            std::optional<base::Value> data) {
+@@ -274,14 +310,16 @@
+   SessionRestore::RestoreForeignSessionWindows(
+       profile.get(), windows.begin(), windows.end(),
+       base::BindOnce([](base::WeakPtr<BrowserWindowInterface> launcher,
+-                        base::FilePath root, size_t expected,
++                        base::FilePath root, size_t expected, base::DictValue transfer,
+                         std::vector<BrowserWindowInterface*> restored) {
+         const bool complete = restored.size() == 1 &&
+             static_cast<size_t>(restored[0]->GetTabStripModel()->count()) == expected;
+-        if (complete) CloseImportLauncher(launcher, restored[0]);
+-        Report(root, complete ? "Opened the expected number of live tabs."
+-                              : "Window or tab count differs. Keep the source backup.");
+-      }, launcher, root, window->tabs.size()));
++        const std::string issue = complete ? VerifyImportedWindow(restored[0], transfer)
++                                           : "Window or tab count differs.";
++        if (issue.empty()) CloseImportLauncher(launcher, restored[0]);
++        Report(root, issue.empty() ? "Opened the expected number of live tabs. Verified Space order, membership, pin homes and selection."
++                                   : issue + " Keep the source backup.");
++      }, launcher, root, window->tabs.size(), std::move(*data).TakeDict()));
+ }
+ 
+ }  // namespace

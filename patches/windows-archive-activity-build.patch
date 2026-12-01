@@ -1,0 +1,27 @@
+diff --git a/chrome/browser/ui/spaces/tab_space_restore_data.h b/chrome/browser/ui/spaces/tab_space_restore_data.h
+--- a/chrome/browser/ui/spaces/tab_space_restore_data.h
++++ b/chrome/browser/ui/spaces/tab_space_restore_data.h
+@@ -27,8 +27,8 @@
+ // visit too, so a long foreground session does not age a tab immediately.
+ class ArchiveActivity : public content::WebContentsUserData<ArchiveActivity> {
+  public:
+-  explicit ArchiveActivity(content::WebContents* contents)
+-      : content::WebContentsUserData<ArchiveActivity>(*contents) {}
++  explicit ArchiveActivity(content::WebContents* contents);
++  ~ArchiveActivity() override;
+   base::Time last_seen;
+   bool timed_close = false;
+  private:
+diff --git a/chrome/browser/ui/spaces/tab_space_restore_data.cc b/chrome/browser/ui/spaces/tab_space_restore_data.cc
+--- a/chrome/browser/ui/spaces/tab_space_restore_data.cc
++++ b/chrome/browser/ui/spaces/tab_space_restore_data.cc
+@@ -14,6 +14,9 @@
+ 
+ namespace spaces {
+ 
++ArchiveActivity::ArchiveActivity(content::WebContents* contents)
++    : content::WebContentsUserData<ArchiveActivity>(*contents) {}
++ArchiveActivity::~ArchiveActivity() = default;
+ WEB_CONTENTS_USER_DATA_KEY_IMPL(ArchiveActivity);
+ 
+ SharedPinIdentity::SharedPinIdentity(content::WebContents* contents)

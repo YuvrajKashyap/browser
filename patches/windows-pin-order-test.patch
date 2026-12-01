@@ -1,0 +1,51 @@
+diff --git a/chrome/browser/ui/browser_command_controller_browsertest.cc b/chrome/browser/ui/browser_command_controller_browsertest.cc
+index 5e71ed3..973a150 100644
+--- a/chrome/browser/ui/browser_command_controller_browsertest.cc
++++ b/chrome/browser/ui/browser_command_controller_browsertest.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/browser_command_controller.h"
+ #include "chrome/browser/ui/spaces/space_model.h"
++#include "chrome/browser/ui/spaces/tab_space_restore_data.h"
+ 
+ #include <algorithm>
+ #include <array>
+@@ -2015,6 +2016,38 @@ IN_PROC_BROWSER_TEST_F(BrowserCommandControllerBrowserTest, SharedPinsKeepHomeAf
+   EXPECT_FALSE(private_window->GetTabStripModel()->GetActiveTab()->IsPinned());
+ }
+ 
++IN_PROC_BROWSER_TEST_F(BrowserCommandControllerBrowserTest, DuplicatePinHomesRetainIdentityAndOrder) {
++  ASSERT_TRUE(embedded_test_server()->Start());
++  const auto home = embedded_test_server()->GetURL("/title1.html");
++  auto* strip = browser()->GetTabStripModel();
++  auto* model = spaces::SpaceModel::From(browser());
++  std::vector<std::string> ids;
++  for (int i = 0; i < 3; ++i) {
++    if (i) chrome::NewTab(browser(), NewTabTypes::kNoUserAction);
++    ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), home));
++    model->SetSpacePinned(strip->GetActiveTab(), true);
++    ids.push_back(spaces::SharedPinIdentity::Read(strip->GetActiveWebContents()));
++  }
++  ASSERT_FALSE(ids[0].empty());
++  ASSERT_NE(ids[0], ids[1]);
++  ASSERT_NE(ids[1], ids[2]);
++  ASSERT_NE(ids[0], ids[2]);
++  strip->MoveWebContentsAt(2, 0, false);
++  base::RunLoop().RunUntilIdle();
++  auto* other = CreateBrowser(browser()->GetProfile())->GetTabStripModel();
++  base::RunLoop().RunUntilIdle();
++  std::vector<std::string> actual;
++  for (int i = 0; i < other->count(); ++i) {
++    auto* contents = other->GetWebContentsAt(i);
++    const auto id = spaces::SharedPinIdentity::Read(contents);
++    if (!id.empty()) {
++      actual.push_back(id);
++      EXPECT_TRUE(contents->GetController().NeedsReload());
++    }
++  }
++  EXPECT_EQ((std::vector<std::string>{ids[2], ids[0], ids[1]}), actual);
++}
++
+ IN_PROC_BROWSER_TEST_F(BrowserCommandControllerBrowserTest, SharedSpaceOrderAndWindowSelection) {
+   auto* first = spaces::SpaceModel::From(browser());
+   ASSERT_TRUE(first);

@@ -1,0 +1,346 @@
+diff --git a/chrome/browser/ui/toolbar/chrome_location_bar_model_delegate.cc b/chrome/browser/ui/toolbar/chrome_location_bar_model_delegate.cc
+index 24a4e1f..669603e 100644
+--- a/chrome/browser/ui/toolbar/chrome_location_bar_model_delegate.cc
++++ b/chrome/browser/ui/toolbar/chrome_location_bar_model_delegate.cc
+@@ -81,31 +81,25 @@ bool ChromeLocationBarModelDelegate::GetURL(GURL* url) const {
+ }
+ 
+ bool ChromeLocationBarModelDelegate::ShouldPreventElision() {
+-  Profile* const profile = GetProfile();
+-  if (profile &&
+-      profile->GetPrefs()->GetBoolean(omnibox::kPreventUrlElisionsInOmnibox)) {
+-    return true;
+-  }
+-  return net::IsCertStatusError(GetVisibleSecurityState()->cert_status);
++  return !ShouldTrimDisplayUrlAfterHostName();
+ }
+ 
+ bool ChromeLocationBarModelDelegate::ShouldTrimDisplayUrlAfterHostName() const {
+-  // With "Always show full URLs" off, Stedding shows the bare host in the
+-  // steady state, as Arc does; see docs/UI-SPEC.md. The full URL, including
+-  // scheme and path, comes back once the user types or moves in the omnibox.
+-  // Stedding registers the preference on (toolbar T28), so this is the path of
+-  // a user who turned it off.
+-  //
+-  // This repeats the body of `ShouldPreventElision()` rather than calling it,
+-  // because that override is non-const. Keep the two in step: whenever the user
+-  // has asked to always see the full URL, or the certificate is bad, the host
+-  // alone is not enough to judge the page by and nothing may be trimmed.
+   Profile* const profile = GetProfile();
+   if (profile && profile->GetPrefs()->GetBoolean(
+                      omnibox::kPreventUrlElisionsInOmnibox)) {
+     return false;
+   }
+-  return !net::IsCertStatusError(GetVisibleSecurityState()->cert_status);
++  GURL url;
++  if (!GetURL(&url) || !url.is_valid() || !url.SchemeIs(url::kHttpsScheme) ||
++      url.has_username() || url.has_password() || url.has_port() ||
++      url.HostIsIPAddress() || url.host().find('.') == std::string::npos ||
++      url.host().starts_with("xn--") ||
++      url.host().find(".xn--") != std::string::npos) {
++    return false;
++  }
++  return GetSecurityLevel() == security_state::SECURE &&
++         !net::IsCertStatusError(GetVisibleSecurityState()->cert_status);
+ }
+ 
+ bool ChromeLocationBarModelDelegate::ShouldDisplayURL() const {
+@@ -330,9 +324,5 @@ TemplateURLService* ChromeLocationBarModelDelegate::GetTemplateURLService() {
+ // static
+ void ChromeLocationBarModelDelegate::RegisterProfilePrefs(
+     user_prefs::PrefRegistrySyncable* registry) {
+-  // Stedding (docs/features/toolbar.md T28): the address bar shows the whole
+-  // address, scheme and path included, from the first launch. Chromium
+-  // registers "Always show full URLs" off. The address bar's context menu
+-  // still turns it off, and a policy can still set it either way.
+-  registry->RegisterBooleanPref(omnibox::kPreventUrlElisionsInOmnibox, true);
++  registry->RegisterBooleanPref(omnibox::kPreventUrlElisionsInOmnibox, false);
+ }
+diff --git a/chrome/browser/ui/toolbar/chrome_location_bar_model_delegate_browsertest.cc b/chrome/browser/ui/toolbar/chrome_location_bar_model_delegate_browsertest.cc
+index 212cf5d..2600084 100644
+--- a/chrome/browser/ui/toolbar/chrome_location_bar_model_delegate_browsertest.cc
++++ b/chrome/browser/ui/toolbar/chrome_location_bar_model_delegate_browsertest.cc
+@@ -17,6 +17,7 @@
+ #include "chrome/common/url_constants.h"
+ #include "chrome/test/base/in_process_browser_test.h"
+ #include "chrome/test/base/search_test_utils.h"
++#include "components/omnibox/browser/location_bar_model_impl.h"
+ #include "components/omnibox/browser/omnibox_pref_names.h"
+ #include "components/prefs/pref_service.h"
+ #include "components/search_engines/template_url_service.h"
+@@ -48,6 +49,24 @@ class TestChromeLocationBarModelDelegate
+     return state;
+   }
+ 
++  void SetVisibleLocation(const GURL& url, security_state::SecurityLevel level) {
++    url_override_ = url;
++    level_ = level;
++  }
++  bool GetURL(GURL* url) const override {
++    if (url_override_.is_valid()) {
++      *url = url_override_;
++      return true;
++    }
++    return ChromeLocationBarModelDelegate::GetURL(url);
++  }
++  bool ShouldDisplayURL() const override {
++    return url_override_.is_valid() || ChromeLocationBarModelDelegate::ShouldDisplayURL();
++  }
++  security_state::SecurityLevel GetSecurityLevel() const override {
++    return url_override_.is_valid() ? level_ : ChromeLocationBarModelDelegate::GetSecurityLevel();
++  }
++
+   void set_cert_status(net::CertStatus cert_status) {
+     cert_status_ = cert_status;
+   }
+@@ -55,6 +74,8 @@ class TestChromeLocationBarModelDelegate
+  private:
+   const raw_ptr<BrowserWindowInterface, DanglingUntriaged> browser_;
+   net::CertStatus cert_status_ = 0;
++  GURL url_override_;
++  security_state::SecurityLevel level_ = security_state::NONE;
+ };
+ 
+ class ChromeLocationBarModelDelegateTest : public InProcessBrowserTest {
+@@ -149,11 +170,36 @@ IN_PROC_BROWSER_TEST_F(ChromeLocationBarModelDelegateTest,
+ 
+ IN_PROC_BROWSER_TEST_F(ChromeLocationBarModelDelegateTest,
+                        CertErrorPreventsElision) {
+-  // Stedding registers "Always show full URLs" on (docs/features/toolbar.md
+-  // T28); this test is about the certificate alone.
+-  browser()->GetProfile()->GetPrefs()->SetBoolean(
+-      omnibox::kPreventUrlElisionsInOmnibox, false);
++  delegate()->SetVisibleLocation(GURL("https://example.org/valid"), security_state::SECURE);
+   EXPECT_FALSE(delegate()->ShouldPreventElision());
+   delegate()->set_cert_status(net::CERT_STATUS_REVOKED);
+   EXPECT_TRUE(delegate()->ShouldPreventElision());
+ }
++
++IN_PROC_BROWSER_TEST_F(ChromeLocationBarModelDelegateTest, CompactSecureHost) {
++  LocationBarModelImpl model(delegate(), 2048);
++  delegate()->SetVisibleLocation(GURL("https://www.example.org/one?two=3#four"),
++                                 security_state::SECURE);
++  EXPECT_EQ(u"www.example.org", model.GetURLForDisplay());
++  EXPECT_EQ(u"https://www.example.org/one?two=3#four", model.GetFormattedFullURL());
++  browser()->GetProfile()->GetPrefs()->SetBoolean(
++      omnibox::kPreventUrlElisionsInOmnibox, true);
++  EXPECT_EQ(model.GetFormattedFullURL(), model.GetURLForDisplay());
++}
++
++IN_PROC_BROWSER_TEST_F(ChromeLocationBarModelDelegateTest, PreserveVisibleIdentity) {
++  LocationBarModelImpl model(delegate(), 2048);
++  for (const char* spec : {"http://example.org/path", "https://example.org:8443/path",
++                           "https://alias@example.org/path", "https://intranet/path",
++                           "https://127.0.0.1/path", "https://xn--bcher-kva.example/path",
++                           "file:///C:/local.txt", "view-source:https://example.org/path"}) {
++    delegate()->SetVisibleLocation(GURL(spec), security_state::SECURE);
++    EXPECT_TRUE(delegate()->ShouldPreventElision()) << spec;
++    EXPECT_EQ(model.GetFormattedFullURL(), model.GetURLForDisplay()) << spec;
++  }
++  for (auto level : {security_state::WARNING, security_state::DANGEROUS}) {
++    delegate()->SetVisibleLocation(GURL("https://example.org/path"), level);
++    EXPECT_TRUE(delegate()->ShouldPreventElision());
++    EXPECT_EQ(model.GetFormattedFullURL(), model.GetURLForDisplay());
++  }
++}
+diff --git a/chrome/browser/ui/views/commandbar/command_bar_view.cc b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+index d312156..a0d5442 100644
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.cc
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/ui/views/commandbar/command_bar_view.h"
++#include "components/url_formatter/url_formatter.h"
+ 
+ #include "content/public/browser/web_contents.h"
+ 
+@@ -101,7 +102,9 @@ void CommandBarView::Show(BrowserWindowInterface* browser, bool edit_location) {
+   bar->edit_location_ = edit_location;
+   if (edit_location) {
+     if (auto* contents = browser->GetTabStripModel()->GetActiveWebContents()) {
+-      auto url = base::UTF8ToUTF16(contents->GetVisibleURL().spec());
++      const std::u16string url = url_formatter::FormatUrl(
++          contents->GetVisibleURL(), url_formatter::kFormatUrlOmitUsernamePassword,
++          base::UnescapeRule::NONE, nullptr, nullptr, nullptr);
+       bar->field_->SetText(url);
+       bar->UpdateResults(url);
+       bar->field_->SelectAll(false);
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+index 4c8ba30..6456535 100644
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -146,6 +146,7 @@
+ #include "ui/gfx/geometry/skia_conversions.h"
+ #include "ui/gfx/image/image.h"
+ #include "ui/gfx/paint_vector_icon.h"
++#include "ui/gfx/color_utils.h"
+ #include "ui/gfx/text_utils.h"
+ #include "ui/gfx/vector_icon_types.h"
+ #include "ui/menus/simple_menu_model.h"
+@@ -1485,6 +1486,29 @@ void LocationBarView::RefreshBackground() {
+     background_color_ = gfx::Tween::ColorValueBetween(opacity, normal, hovered);
+   }
+ 
++  int compact_width = 0;
++  if (page_action_container_ && browser_ && !is_popup_mode_ &&
++      !IsFocusWithin() && !is_caret_visible &&
++      !input_in_progress && !high_contrast &&
++      GetNativeTheme()->forced_colors() == ui::ColorProviderKey::ForcedColors::kNone &&
++      GetLocationBarModel()->ShouldDisplayURL() &&
++      !GetLocationBarModel()->ShouldPreventElision()) {
++    const int text_width = gfx::GetStringWidth(
++        omnibox_view_->GetText(), omnibox_view_->GetFontList());
++    compact_width = text_width + GetMinimumLeadingWidth() +
++                    GetMinimumTrailingWidth() + 2 * GetLayoutConstant(
++                        LayoutConstant::kLocationBarHeight);
++    const SkColor frame = color_provider->GetColor(kColorToolbar);
++    background_color_ = gfx::Tween::ColorValueBetween(
++        opacity, frame, color_utils::AlphaBlend(
++                            color_utils::GetColorWithMaxContrast(frame),
++                            frame, 0.09f));
++  }
++  if (compact_width != compact_address_width_) {
++    compact_address_width_ = compact_width;
++    PreferredSizeChanged();
++  }
++
+   SkColor border_color = SK_ColorTRANSPARENT;
+   if (high_contrast) {
+     // High contrast schemes get a border stroke even on a rounded omnibox.
+@@ -2253,7 +2277,7 @@ void LocationBarView::OpenOmniboxPopup(bool query_zps) {
+   if (is_full_webui_omnibox_ && !in_popup_state_transition_) {
+     if (auto* popup_view = GetOmniboxPopupView()) {
+       popup_view->OnFocus(query_zps, /*select_all=*/false,
+-                          /*show_full_url=*/false);
++                          /*show_full_url=*/query_zps);
+     }
+   }
+ }
+@@ -2446,7 +2470,8 @@ void LocationBarView::OnLocationIconDragged(const ui::MouseEvent& event) {
+ 
+ SkColor LocationBarView::GetSecurityChipColor(
+     security_state::SecurityLevel security_level) const {
+-  ui::ColorId id = kColorOmniboxText;
++  ui::ColorId id = compact_address_width_ && security_level == security_state::SECURE
++                       ? kColorToolbarText : kColorOmniboxText;
+   if (security_level == security_state::DANGEROUS) {
+     id = kColorOmniboxSecurityChipDangerous;
+   }
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.h b/chrome/browser/ui/views/location_bar/location_bar_view.h
+index 93970b8..83640c2 100644
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.h
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.h
+@@ -219,6 +219,7 @@ class LocationBarView
+   bool IsFullscreen() const override;
+   bool IsMouseHovered() const override;
+   bool IsFocusWithin() const override;
++  int compact_address_width() const { return compact_address_width_; }
+   void InvalidateLayout() override;
+   gfx::Rect Bounds() const override;
+   gfx::Rect BoundsInScreen() const override;
+@@ -649,6 +650,7 @@ class LocationBarView
+   // intermediate `OnChanged()` calls before the final `OnChangedImpl()` call.
+   bool in_update_ = false;
+ 
++  int compact_address_width_ = 0;
+   SkColor background_color_ = gfx::kPlaceholderColor;
+ 
+   // The focus manager associated with this view. The focus manager is expected
+diff --git a/chrome/browser/ui/views/omnibox/omnibox_view_views.cc b/chrome/browser/ui/views/omnibox/omnibox_view_views.cc
+index bc9c020..8abcd6a 100644
+--- a/chrome/browser/ui/views/omnibox/omnibox_view_views.cc
++++ b/chrome/browser/ui/views/omnibox/omnibox_view_views.cc
+@@ -46,6 +46,7 @@
+ #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
++#include "components/omnibox/browser/location_bar_model.h"
+ #include "chrome/browser/ui/immersive/immersive_mode_controller.h"
+ #include "chrome/browser/ui/omnibox/clipboard_utils.h"
+ #include "chrome/browser/ui/omnibox/omnibox_controller.h"
+@@ -558,7 +559,7 @@ void OmniboxViewViews::SetFocus(bool is_user_initiated) {
+     // popup view to open and focus the WebUI searchbox input.
+     if (auto* popup_view = location_bar_view_->GetOmniboxPopupView()) {
+       popup_view->OnFocus(/*query_zps=*/is_user_initiated, select_all,
+-                          /*show_full_url=*/false);
++                          /*show_full_url=*/is_user_initiated);
+     }
+   } else {
+     // On browser startup while WebUI is still initializing asynchronously,
+@@ -1403,7 +1404,9 @@ int OmniboxViewViews::GetOmniboxTextLength() const {
+ 
+ void OmniboxViewViews::SetEmphasis(bool emphasize, const gfx::Range& range) {
+   const SkColor color = GetColorProvider()->GetColor(
+-      emphasize ? kColorOmniboxText : kColorOmniboxTextDimmed);
++      location_bar_view_ && location_bar_view_->compact_address_width() && !HasFocus()
++          ? kColorToolbarText
++          : (emphasize ? kColorOmniboxText : kColorOmniboxTextDimmed));
+   if (range.IsValid()) {
+     ApplyColor(color, range);
+   } else {
+@@ -1843,6 +1846,11 @@ void OmniboxViewViews::OnFocus() {
+       GetFocusManager()->focus_change_reason() ==
+           views::FocusManager::FocusChangeReason::kFocusTraversal;
+ 
++  if (location_bar_view_ && !IsFullWebUIOmniboxReady() &&
++      !location_bar_view_->GetLocationBarModel()->ShouldPreventElision()) {
++    controller()->edit_model()->Unelide();
++  }
++
+   // Restore the selection we saved in OnBlur() if it's still valid. If focus
+   // was acquired via tab traversal under full WebUI popup, select all instead
+   // of restoring stale selection.
+@@ -2646,7 +2654,7 @@ void OmniboxViewViews::OpenFullWebUIOmniboxPopup(bool query_zps,
+       popup_view->SyncNativeStateToWebUIPreservingMatches();
+     } else {
+       popup_view->SyncNativeStateToWebUI(/*query_zps=*/false,
+-                                         /*show_full_url=*/false);
++                                         /*show_full_url=*/query_zps);
+     }
+   }
+ }
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+index 6a58f9d..53b6dd4 100644
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -1661,8 +1661,11 @@ void ToolbarView::InitLayout() {
+               base::BindRepeating(
+                   [](const views::View* view, const views::SizeBounds& bounds) {
+                     gfx::Size size = view->GetPreferredSize(bounds);
+-                    size.set_width(std::min(
+-                        size.width(), stedding::kLocationBarWidth.Get()));
++                    const auto* bar = static_cast<const LocationBarView*>(view);
++                    const int cap = stedding::kLocationBarWidth.Get();
++                    const int width = bar->compact_address_width();
++                    size.set_width(std::min(size.width(),
++                                            width > 0 ? std::min(width, cap) : cap));
+                     return size;
+                   }))
+               .WithOrder(location_bar_flex_order));
+diff --git a/components/omnibox/browser/location_bar_model_impl.cc b/components/omnibox/browser/location_bar_model_impl.cc
+index 2222edd..8f212db 100644
+--- a/components/omnibox/browser/location_bar_model_impl.cc
++++ b/components/omnibox/browser/location_bar_model_impl.cc
+@@ -73,7 +73,8 @@ std::u16string LocationBarModelImpl::GetURLForDisplay() const {
+ 
+   url_formatter::FormatUrlTypes format_types =
+       url_formatter::kFormatUrlOmitDefaults;
+-  if (delegate_->ShouldTrimDisplayUrlAfterHostName()) {
++  const bool host_only = delegate_->ShouldTrimDisplayUrlAfterHostName();
++  if (host_only) {
+     format_types |= url_formatter::kFormatUrlTrimAfterHost;
+   }
+ 
+@@ -82,7 +83,10 @@ std::u16string LocationBarModelImpl::GetURLForDisplay() const {
+ #endif
+ 
+   format_types |= url_formatter::kFormatUrlOmitHTTPS;
+-  format_types |= url_formatter::kFormatUrlOmitTrivialSubdomains;
++  // Keep the complete hostname when it is the only part of the identity shown.
++  if (!host_only) {
++    format_types |= url_formatter::kFormatUrlOmitTrivialSubdomains;
++  }
+ 
+ #if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+   // On desktop, the File chip makes the scheme redundant in the steady state.

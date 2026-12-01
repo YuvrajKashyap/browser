@@ -1,0 +1,88 @@
+diff --git a/chrome/browser/ui/spaces/space_model.h b/chrome/browser/ui/spaces/space_model.h
+--- a/chrome/browser/ui/spaces/space_model.h
++++ b/chrome/browser/ui/spaces/space_model.h
+@@ -218,6 +218,7 @@
+   // is, opening a new tab when the Space has none (B3, B4). No-op without a
+   // tab strip, while the window is closing, or when the strip is empty.
+   void EnsureActiveSpaceHasAVisibleTab();
++  void SelectVisibleTabForActiveSpace(bool switching_spaces);
+ 
+   std::vector<std::unique_ptr<Space>> spaces_;
+   SpaceId active_id_;
+diff --git a/chrome/browser/ui/spaces/space_model.cc b/chrome/browser/ui/spaces/space_model.cc
+--- a/chrome/browser/ui/spaces/space_model.cc
++++ b/chrome/browser/ui/spaces/space_model.cc
+@@ -417,11 +417,17 @@
+   }
+   CancelCycle();
+   const SpaceId previous = active_id_;
++  if (tab_strip_model_) {
++    if (auto* selected = tab_strip_model_->GetActiveTab();
++        selected && IsTabInActiveSpace(selected)) {
++      last_active_.insert_or_assign(previous, selected->GetHandle());
++    }
++  }
+   active_id_ = id;
+   // The content pane must follow the sidebar: settle the active tab before any
+   // observer hides the old one, so there is never a frame where the active tab
+   // is one the user cannot see (B3).
+-  EnsureActiveSpaceHasAVisibleTab();
++  SelectVisibleTabForActiveSpace(true);
+   observers_.Notify(&Observer::OnActiveSpaceChanged, previous, active_id_);
+   SaveToSession();
+ }
+@@ -573,12 +579,17 @@
+ }
+ 
+ void SpaceModel::EnsureActiveSpaceHasAVisibleTab() {
++  SelectVisibleTabForActiveSpace(false);
++}
++
++void SpaceModel::SelectVisibleTabForActiveSpace(bool switching_spaces) {
+   if (!tab_strip_model_ || tab_strip_model_->closing_all() ||
+       tab_strip_model_->empty()) {
+     return;
+   }
+   if (const tabs::TabInterface* const active = tab_strip_model_->GetActiveTab();
+-      active && IsTabInActiveSpace(active)) {
++      active && IsTabInActiveSpace(active) &&
++      (!switching_spaces || !active->IsPinned())) {
+     return;
+   }
+ 
+@@ -615,7 +626,7 @@
+                TabStripUserGestureDetails::GestureType::kOther));
+     return;
+   }
+-  if (essentials != TabStripModel::kNoTab) {
++  if (!switching_spaces && essentials != TabStripModel::kNoTab) {
+     tab_strip_model_->ActivateTabAt(
+         essentials, TabStripUserGestureDetails(
+                         TabStripUserGestureDetails::GestureType::kOther));
+diff --git a/chrome/browser/ui/spaces/space_model_window_unittest.cc b/chrome/browser/ui/spaces/space_model_window_unittest.cc
+--- a/chrome/browser/ui/spaces/space_model_window_unittest.cc
++++ b/chrome/browser/ui/spaces/space_model_window_unittest.cc
+@@ -220,14 +220,21 @@
+ 
+ // B6
+ TEST_F(SpaceWindowTest, EssentialsTabsAreInEverySpace) {
++  const SpaceId home = model().active_id();
+   tabs::TabInterface* const essential = OpenTab();
+   tabs().SetTabPinned(tabs().GetIndexOfTab(essential), true);
+   Space* const work = model().AddSpace("Work", kBlue);
+   model().SetActiveSpace(work->id());
+ 
+   EXPECT_TRUE(model().IsTabInActiveSpace(essential));
+-  EXPECT_EQ(1, tabs().count())
+-      << "an essentials tab counts as visible, so no new tab is needed";
++  EXPECT_EQ(2, tabs().count());
++  auto* const work_tab = tabs().GetActiveTab();
++  EXPECT_NE(essential, work_tab);
++  model().SetActiveSpace(home);
++  EXPECT_EQ(essential, tabs().GetActiveTab());
++  model().SetActiveSpace(work->id());
++  EXPECT_EQ(work_tab, tabs().GetActiveTab());
++  model().SetActiveSpace(home);
+   EXPECT_EQ(essential, tabs().GetActiveTab());
+ }
+ 

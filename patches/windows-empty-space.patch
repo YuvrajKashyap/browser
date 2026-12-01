@@ -1,0 +1,276 @@
+diff --git a/chrome/browser/resources/new_tab_page/BUILD.gn b/chrome/browser/resources/new_tab_page/BUILD.gn
+index 616e30b..ad11795 100644
+--- a/chrome/browser/resources/new_tab_page/BUILD.gn
++++ b/chrome/browser/resources/new_tab_page/BUILD.gn
+@@ -16,6 +16,7 @@ build_webui("build") {
+   icons_html_files = ntp_icons_html_files
+ 
+   static_files = [
++    "browsr-empty.html",
+     "new_tab_page.html",
+     "shared_vars.css",
+   ]
+@@ -34,7 +35,7 @@ build_webui("build") {
+   ]
+ 
+   web_component_files = all_web_component_files
+-  ts_files = all_ts_files
++  ts_files = all_ts_files + [ "browsr-empty.ts" ]
+   css_files = all_css_files
+ 
+   mojo_files_deps = ntp_mojo_files_deps
+@@ -58,6 +59,7 @@ build_webui("build") {
+     extra_grdp_files += [ "$target_gen_dir/eager_resources.grdp" ]
+     optimize_webui_host = "new-tab-page"
+     optimize_webui_in_files = [
++      "browsr-empty.js",
+       "new_tab_page.js",
+       "lazy_load.js",
+     ]
+diff --git a/chrome/browser/resources/new_tab_page/browsr-empty.html b/chrome/browser/resources/new_tab_page/browsr-empty.html
+new file mode 100644
+index 0000000..869ba9b
+--- /dev/null
++++ b/chrome/browser/resources/new_tab_page/browsr-empty.html
+@@ -0,0 +1,15 @@
++<!doctype html>
++<html dir="$i18n{textdirection}" lang="$i18n{language}">
++<meta charset="utf-8">
++<title>$i18n{title}</title>
++<link rel="stylesheet" href="chrome://theme/colors.css?sets=chrome">
++<style>
++  :root { background: var(--color-toolbar, Canvas); }
++  @media (forced-colors: active) {
++    :root { background: Canvas; }
++  }
++</style>
++<body>
++<script type="module" src="browsr-empty.js"></script>
++</body>
++</html>
+diff --git a/chrome/browser/resources/new_tab_page/browsr-empty.ts b/chrome/browser/resources/new_tab_page/browsr-empty.ts
+new file mode 100644
+index 0000000..e831687
+--- /dev/null
++++ b/chrome/browser/resources/new_tab_page/browsr-empty.ts
+@@ -0,0 +1,5 @@
++// Copyright 2026 The Browsr Authors
++// SPDX-License-Identifier: GPL-3.0-only
++import {ColorChangeUpdater} from 'chrome://resources/cr_components/color_change_listener/colors_css_updater.js';
++
++ColorChangeUpdater.forDocument().start();
+diff --git a/chrome/browser/ui/spaces/space_model.cc b/chrome/browser/ui/spaces/space_model.cc
+index b5555b9..099c9c1 100644
+--- a/chrome/browser/ui/spaces/space_model.cc
++++ b/chrome/browser/ui/spaces/space_model.cc
+@@ -58,6 +58,7 @@ namespace {
+ // caller has to handle. It is deliberately unnamed: a single unnamed Space is
+ // indistinguishable from an ordinary window, which is what a user who has never
+ // heard of Spaces should see.
++constexpr char kEmptySpaceURL[] = "chrome://new-tab-page/browsr-empty.html";
+ constexpr SkColor kDefaultSpaceColor = SkColorSetRGB(0x5B, 0x6B, 0x8C);
+ 
+ std::vector<std::unique_ptr<Space>> DecodeDefinitions(const base::ListValue& list) {
+@@ -151,7 +152,7 @@ SpaceModel::SpaceModel(BrowserWindowInterface& browser) : SpaceModel() {
+   // it otherwise.
+   tab_strip_model_->SetHiddenTabPredicate(base::BindRepeating(
+       [](SpaceModel* model, const tabs::TabInterface* tab) {
+-        return !model->IsTabInActiveSpace(tab);
++        return !model->IsTabInActiveSpace(tab) || IsEmptySpaceSurface(tab);
+       },
+       base::Unretained(this)));
+ 
+@@ -482,7 +483,7 @@ SpaceModel::Cycle& SpaceModel::Cycle::operator=(Cycle&& other) = default;
+ SpaceModel::Cycle::~Cycle() = default;
+ 
+ void SpaceModel::RecordActivation(tabs::TabInterface* tab) {
+-  if (!tab || cycle_ || !IsTabInActiveSpace(tab)) {
++  if (!tab || cycle_ || !IsTabInActiveSpace(tab) || IsEmptySpaceSurface(tab)) {
+     return;
+   }
+   std::vector<tabs::TabHandle>& history = history_[active_id_];
+@@ -503,6 +504,9 @@ std::vector<tabs::TabInterface*> SpaceModel::RecentTabs(const SpaceId& id,
+   // Still in this Space, or an essential, which is in every Space; a split
+   // counts once.
+   const auto take = [&](tabs::TabInterface* tab) {
++    if (IsEmptySpaceSurface(tab)) {
++      return false;
++    }
+     if (!tab->IsPinned()) {
+       const auto member = tab_spaces_.find(tab->GetHandle());
+       if (member == tab_spaces_.end() || member->second != id) {
+@@ -626,7 +630,7 @@ void SpaceModel::SelectVisibleTabForActiveSpace(bool switching_spaces) {
+     return;
+   }
+   if (const tabs::TabInterface* const active = tab_strip_model_->GetActiveTab();
+-      active && IsTabInActiveSpace(active) &&
++      active && IsTabInActiveSpace(active) && !IsEmptySpaceSurface(active) &&
+       (!switching_spaces || !active->IsPinned())) {
+     return;
+   }
+@@ -647,10 +651,18 @@ void SpaceModel::SelectVisibleTabForActiveSpace(bool switching_spaces) {
+ 
+   // A tab that belongs to the Space beats an essentials tab, which is visible
+   // everywhere and so tells the user nothing about where they are.
++  int surface = TabStripModel::kNoTab;
+   int essentials = TabStripModel::kNoTab;
+   for (int i = 0; i < tab_strip_model_->count(); ++i) {
+     tabs::TabInterface* const tab = tab_strip_model_->GetTabAtIndex(i);
+-    if (!IsTabInActiveSpace(tab) || tab_strip_model_->IsTabHidden(i)) {
++    if (!IsTabInActiveSpace(tab)) {
++      continue;
++    }
++    if (IsEmptySpaceSurface(tab)) {
++      surface = i;
++      continue;
++    }
++    if (tab_strip_model_->IsTabHidden(i)) {
+       continue;
+     }
+     if (tab->IsPinned()) {
+@@ -671,11 +683,18 @@ void SpaceModel::SelectVisibleTabForActiveSpace(bool switching_spaces) {
+     return;
+   }
+ 
+-  // Nothing to show: the Space is empty. A window cannot have no active tab,
+-  // and Arc's answer is the same -- an empty Space opens on a new tab. The
+-  // insertion observer files it under the active Space.
++  // Keep a backing page available on repeat visits. Explicitly opening a new
++  // tab still uses the command bar and configured home page.
++  if (surface != TabStripModel::kNoTab) {
++    if (surface != tab_strip_model_->active_index()) {
++      tab_strip_model_->ActivateTabAt(surface);
++    }
++    return;
++  }
+   if (TabStripModelDelegate* const delegate = tab_strip_model_->delegate()) {
+-    delegate->AddTabAt(GURL(chrome::kChromeUINewTabURL), /*index=*/-1,
++    const bool private_profile = tab_strip_model_->profile()->IsOffTheRecord();
++    delegate->AddTabAt(GURL(private_profile ? chrome::kChromeUINewTabURL
++                                            : kEmptySpaceURL), /*index=*/-1,
+                        /*foreground=*/true);
+   }
+ }
+@@ -871,6 +890,11 @@ void SpaceModel::SetSpaceForTab(tabs::TabInterface* tab, const SpaceId& id) {
+   observers_.Notify(&Observer::OnTabSpaceChanged, tab);
+ }
+ 
++bool SpaceModel::IsEmptySpaceSurface(const tabs::TabInterface* tab) {
++  return tab && tab->GetContents() &&
++         tab->GetContents()->GetVisibleURL() == kEmptySpaceURL;
++}
++
+ bool SpaceModel::IsTabInActiveSpace(const tabs::TabInterface* tab) const {
+   if (!tab) {
+     return true;
+diff --git a/chrome/browser/ui/spaces/space_model.h b/chrome/browser/ui/spaces/space_model.h
+index 8244620..d630164 100644
+--- a/chrome/browser/ui/spaces/space_model.h
++++ b/chrome/browser/ui/spaces/space_model.h
+@@ -190,6 +190,9 @@ class SpaceModel : public TabStripModelObserver {
+   // (Chromium-pinned) tabs are in every Space (B6). Tabs this model has never
+   // seen count as visible: a window whose tabs predate Spaces must not blink
+   // out of existence.
++  // The internal backing page for an empty Space has no sidebar or MRU row.
++  static bool IsEmptySpaceSurface(const tabs::TabInterface* tab);
++
+   bool IsTabInActiveSpace(const tabs::TabInterface* tab) const;
+ 
+   // TabStripModelObserver:
+diff --git a/chrome/browser/ui/spaces/space_model_window_unittest.cc b/chrome/browser/ui/spaces/space_model_window_unittest.cc
+index cf793e0..2e15b19 100644
+--- a/chrome/browser/ui/spaces/space_model_window_unittest.cc
++++ b/chrome/browser/ui/spaces/space_model_window_unittest.cc
+@@ -171,6 +171,23 @@ TEST_F(SpaceWindowTest, SwitchingToAnEmptySpaceOpensANewTabThere) {
+   EXPECT_NE(a, active);
+   EXPECT_EQ(work->id(), model().SpaceForTab(active));
+   EXPECT_TRUE(model().IsTabInActiveSpace(active));
++  EXPECT_TRUE(SpaceModel::IsEmptySpaceSurface(active));
++  EXPECT_TRUE(tabs().IsTabHidden(tabs().active_index()));
++  EXPECT_TRUE(model().RecentTabs(work->id(), 5).empty());
++
++  const SpaceId home = model().SpaceForTab(a);
++  model().SetActiveSpace(home);
++  model().SetActiveSpace(work->id());
++  EXPECT_EQ(2, tabs().count());
++  EXPECT_EQ(active, tabs().GetActiveTab());
++
++  auto* real = OpenTab();
++  EXPECT_FALSE(SpaceModel::IsEmptySpaceSurface(real));
++  model().SetActiveSpace(home);
++  model().SetActiveSpace(work->id());
++  EXPECT_EQ(real, tabs().GetActiveTab());
++  EXPECT_EQ((std::vector<tabs::TabInterface*>{real}),
++            model().RecentTabs(work->id(), 5));
+ }
+ 
+ // B4
+diff --git a/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc b/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc
+index 4891f26..d0cfc13 100644
+--- a/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc
++++ b/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc
+@@ -101,6 +101,7 @@ void SpaceTabVisibilityController::UpdateSpaceHeading() {
+ 
+ void SpaceTabVisibilityController::UpdateTabVisibility() {
+   UpdateSpaceHeading();
++  empty_surfaces_.clear();
+   UpdateSubtree(*tab_strip_root_);
+ }
+ 
+@@ -111,6 +112,11 @@ void SpaceTabVisibilityController::UpdateSubtree(views::View& parent) {
+       if (!tab) {
+         continue;
+       }
++      if (SpaceModel::IsEmptySpaceSurface(tab)) {
++        empty_surfaces_.insert(tab->GetHandle());
++        tab_view->SetVisible(false);
++        continue;
++      }
+       if (!model_->IsTabInActiveSpace(tab)) {
+         tab_view->SetVisible(false);
+         continue;
+@@ -154,6 +160,15 @@ void SpaceTabVisibilityController::OnTabSpaceChanged(tabs::TabInterface* tab) {
+   }
+ }
+ 
++void SpaceTabVisibilityController::OnTabChangedAt(tabs::TabInterface* tab,
++                                                 TabChangeType type) {
++  // Typing a URL on the surface creates a real entry. Back can hide it again.
++  if (empty_surfaces_.contains(tab->GetHandle()) !=
++      SpaceModel::IsEmptySpaceSurface(tab)) {
++    UpdateTabVisibility();
++  }
++}
++
+ void SpaceTabVisibilityController::OnTabStripModelChanged(
+     TabStripModel* tab_strip_model,
+     const TabStripModelChange& change,
+diff --git a/chrome/browser/ui/views/spaces/space_tab_visibility_controller.h b/chrome/browser/ui/views/spaces/space_tab_visibility_controller.h
+index 4f5d547..4b8eaab 100644
+--- a/chrome/browser/ui/views/spaces/space_tab_visibility_controller.h
++++ b/chrome/browser/ui/views/spaces/space_tab_visibility_controller.h
+@@ -5,6 +5,8 @@
+ #ifndef CHROME_BROWSER_UI_VIEWS_SPACES_SPACE_TAB_VISIBILITY_CONTROLLER_H_
+ #define CHROME_BROWSER_UI_VIEWS_SPACES_SPACE_TAB_VISIBILITY_CONTROLLER_H_
+ 
++#include <set>
++
+ #include "base/memory/raw_ref.h"
+ #include "base/memory/weak_ptr.h"
+ #include "base/scoped_observation.h"
+@@ -55,6 +57,7 @@ class SpaceTabVisibilityController : public SpaceModel::Observer,
+   void OnTabSpaceChanged(tabs::TabInterface* tab) override;
+ 
+   // TabStripModelObserver:
++  void OnTabChangedAt(tabs::TabInterface* tab, TabChangeType type) override;
+   void OnTabStripModelChanged(
+       TabStripModel* tab_strip_model,
+       const TabStripModelChange& change,
+@@ -71,6 +74,7 @@ class SpaceTabVisibilityController : public SpaceModel::Observer,
+   // Dev affordance; see stedding::kPinTabsForTesting.
+   void PinTabsForTesting();
+ 
++  std::set<tabs::TabHandle> empty_surfaces_;
+   const raw_ref<SpaceModel> model_;
+   const raw_ref<TabStripModel> tab_strip_model_;
+   const raw_ref<views::View> tab_strip_root_;

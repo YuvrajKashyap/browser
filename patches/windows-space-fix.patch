@@ -1,0 +1,340 @@
+diff --git a/chrome/browser/ui/actions/chrome_action_id.h b/chrome/browser/ui/actions/chrome_action_id.h
+index 04e3111..53f4a24 100644
+--- a/chrome/browser/ui/actions/chrome_action_id.h
++++ b/chrome/browser/ui/actions/chrome_action_id.h
+@@ -307,7 +307,18 @@
+ #define CHROME_PLATFORM_SPECIFIC_ACTION_IDS \
+   E(kRestoreWindow, IDC_RESTORE_WINDOW) \
+   E(kActionMoveWindow, IDC_MOVE_WINDOW) \
+-  E(kActionSizeWindow, IDC_SIZE_WINDOW)
++  E(kActionSizeWindow, IDC_SIZE_WINDOW) \
++  E(kActionBrowsrPreviousSpace, IDC_BROWSR_PREVIOUS_SPACE) \
++  E(kActionBrowsrNextSpace, IDC_BROWSR_NEXT_SPACE) \
++  E(kActionBrowsrSpace1, IDC_BROWSR_SPACE_1) \
++  E(kActionBrowsrSpace2, IDC_BROWSR_SPACE_2) \
++  E(kActionBrowsrSpace3, IDC_BROWSR_SPACE_3) \
++  E(kActionBrowsrSpace4, IDC_BROWSR_SPACE_4) \
++  E(kActionBrowsrSpace5, IDC_BROWSR_SPACE_5) \
++  E(kActionBrowsrSpace6, IDC_BROWSR_SPACE_6) \
++  E(kActionBrowsrSpace7, IDC_BROWSR_SPACE_7) \
++  E(kActionBrowsrSpace8, IDC_BROWSR_SPACE_8) \
++  E(kActionBrowsrSpace9, IDC_BROWSR_SPACE_9)
+ #elif BUILDFLAG(IS_ANDROID)
+ #define CHROME_PLATFORM_SPECIFIC_ACTION_IDS \
+   E(kActionToggleMultiselect, IDC_TOGGLE_MULTISELECT) \
+diff --git a/chrome/browser/ui/browser_actions.cc b/chrome/browser/ui/browser_actions.cc
+index 66af63a..cf5bb36 100644
+--- a/chrome/browser/ui/browser_actions.cc
++++ b/chrome/browser/ui/browser_actions.cc
+@@ -98,6 +98,7 @@
+ #include "chrome/browser/ttc/core/ttc_keyed_service.h"
+ #include "chrome/browser/ui/actions/actions_util.h"
+ #include "chrome/browser/ui/actions/chrome_action_id.h"
++#include "chrome/browser/ui/actions/command_id_to_action_id.h"
+ #include "chrome/browser/ui/actions/chrome_action_properties.h"
+ #include "chrome/browser/ui/actions/chrome_actions.h"
+ #include "chrome/browser/ui/ai_overlay_dialog/ai_overlay_dialog_controller.h"
+@@ -1424,6 +1425,10 @@ void BrowserActions::InitializeChromeMenuActions() {
+           base::BindRepeating(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
++                if (chrome::BrowserCommandController::From(bwi)
++                        ->MaybeHandleWorkspaceCommand(IDC_NEW_TAB)) {
++                  return;
++                }
+                 const NewTabTypes new_tab_type =
+                     context.GetProperty(chrome::kActionInvocationSourceKey) ==
+                             chrome::ActionInvocationSource::kViewButton
+@@ -2059,6 +2064,22 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+   BrowserWindowInterface* const bwi = base::to_address(bwi_);
+   TabStripModel* const tab_strip_model = bwi_->GetTabStripModel();
+ 
++#if BUILDFLAG(IS_WIN)
++  for (int command = IDC_BROWSR_PREVIOUS_SPACE; command <= IDC_BROWSR_SPACE_9;
++       ++command) {
++    root_action_item_->AddChild(
++        actions::ActionItem::Builder(base::BindRepeating(
++            [](BrowserWindowInterface* browser, int id, actions::ActionItem*,
++               actions::ActionInvocationContext) {
++              chrome::BrowserCommandController::From(browser)
++                  ->MaybeHandleWorkspaceCommand(id);
++            },
++            bwi, command))
++            .SetActionId(chrome::GetActionIdForCommandId(command).value())
++            .Build());
++  }
++#endif
++
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+           base::BindRepeating(
+@@ -3214,6 +3235,10 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+           base::BindRepeating(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
++                if (chrome::BrowserCommandController::From(bwi)
++                        ->MaybeHandleWorkspaceCommand(IDC_CYCLE_TO_NEXT_TAB)) {
++                  return;
++                }
+                 if (chrome::IsCtrlTabMruEnabled(bwi)) {
+                   base::RecordAction(
+                       base::UserMetricsAction("Accel_CycleToNextTab"));
+@@ -3233,6 +3258,10 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+           base::BindRepeating(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
++                if (chrome::BrowserCommandController::From(bwi)
++                        ->MaybeHandleWorkspaceCommand(IDC_CYCLE_TO_PREV_TAB)) {
++                  return;
++                }
+                 if (chrome::IsCtrlTabMruEnabled(bwi)) {
+                   base::RecordAction(
+                       base::UserMetricsAction("Accel_CycleToPrevTab"));
+@@ -3711,6 +3740,10 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+           base::BindRepeating(
+               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                  actions::ActionInvocationContext context) {
++                if (chrome::BrowserCommandController::From(bwi)
++                        ->MaybeHandleWorkspaceCommand(IDC_FOCUS_LOCATION)) {
++                  return;
++                }
+                 if (!BrowserWindow::FromBrowser(bwi)->IsLocationBarVisible()) {
+                   return;
+                 }
+diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
+index e56643a..ee3497e 100644
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -710,12 +710,62 @@ bool BrowserCommandController::ExecuteCommandWithDispositionAndContext(
+       id, disposition, std::move(context), time_stamp);
+ }
+ 
++bool BrowserCommandController::MaybeHandleWorkspaceCommand(int id) {
++  if (browser_->GetType() != BrowserWindowInterface::Type::TYPE_NORMAL) {
++    return false;
++  }
++  if ((id == IDC_NEW_TAB || id == IDC_FOCUS_LOCATION) &&
++      base::FeatureList::IsEnabled(stedding::kArcStyleWindow)) {
++    stedding::CommandBarView::Show(browser_, id == IDC_FOCUS_LOCATION);
++    return true;
++  }
++#if BUILDFLAG(IS_WIN)
++  auto* model = spaces::SpaceModel::From(browser_);
++  if (!model) {
++    return false;
++  }
++  if (id == IDC_CYCLE_TO_NEXT_TAB || id == IDC_CYCLE_TO_PREV_TAB) {
++    if (!IsCtrlTabMruEnabled(browser_)) {
++      return false;
++    }
++    model->CycleRecent(id == IDC_CYCLE_TO_NEXT_TAB ? 1 : -1);
++    stedding::RecentTabsSwitcherView::Show(browser_);
++    return true;
++  }
++  if (id >= IDC_BROWSR_PREVIOUS_SPACE && id <= IDC_BROWSR_SPACE_9) {
++    const auto& spaces = model->spaces();
++    size_t index;
++    if (id == IDC_BROWSR_PREVIOUS_SPACE || id == IDC_BROWSR_NEXT_SPACE) {
++      const auto current = std::ranges::find_if(spaces, [&](const auto& space) {
++        return space->id() == model->active_id();
++      });
++      if (current == spaces.end()) {
++        return false;
++      }
++      const size_t step = id == IDC_BROWSR_NEXT_SPACE ? 1 : spaces.size() - 1;
++      index = (current - spaces.begin() + step) % spaces.size();
++    } else {
++      index = id - IDC_BROWSR_SPACE_1;
++    }
++    if (index < spaces.size()) {
++      model->SetActiveSpace(spaces[index]->id());
++    }
++    return true;
++  }
++#endif
++  return false;
++}
++
+ void BrowserCommandController::HandleCommandWithDisposition(
+     int id,
+     ui::mojom::WindowOpenDisposition disposition,
+     base::TimeTicks time_stamp) {
+   DCHECK(IsCommandEnabled(id)) << "Invalid/disabled command " << id;
+ 
++  if (MaybeHandleWorkspaceCommand(id)) {
++    return;
++  }
++
+   // LINT.IfChange
+   // ===========================================================================
+   // When adding a new command below, you MUST also create a corresponding
+@@ -813,15 +863,6 @@ void BrowserCommandController::HandleCommandWithDisposition(
+       CloseWindow(browser_);
+       break;
+     case IDC_NEW_TAB: {
+-      // Stedding opens the command bar here rather than a blank tab: the bar
+-      // searches every Space and can still open a URL, so it is a superset of
+-      // what a new tab offers. Only normal windows, and only when the Arc-style
+-      // window is on.
+-      if (base::FeatureList::IsEnabled(stedding::kArcStyleWindow) &&
+-          browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL) {
+-        stedding::CommandBarView::Show(browser_);
+-        break;
+-      }
+       NewTab(browser_, NewTabTypes::kNewTabCommand);
+       break;
+     }
+@@ -849,13 +890,6 @@ void BrowserCommandController::HandleCommandWithDisposition(
+       break;
+     case IDC_CYCLE_TO_NEXT_TAB:
+       if (IsCtrlTabMruEnabled(browser_)) {
+-#if BUILDFLAG(IS_WIN)
+-        if (auto* model = spaces::SpaceModel::From(browser_)) {
+-          model->CycleRecent(1);
+-          stedding::RecentTabsSwitcherView::Show(browser_);
+-          break;
+-        }
+-#endif
+         base::RecordAction(base::UserMetricsAction("Accel_CycleToNextTab"));
+         CycleToMruTab(browser_,
+                       TabStripUserGestureDetails(
+@@ -871,13 +905,6 @@ void BrowserCommandController::HandleCommandWithDisposition(
+       break;
+     case IDC_CYCLE_TO_PREV_TAB:
+       if (IsCtrlTabMruEnabled(browser_)) {
+-#if BUILDFLAG(IS_WIN)
+-        if (auto* model = spaces::SpaceModel::From(browser_)) {
+-          model->CycleRecent(-1);
+-          stedding::RecentTabsSwitcherView::Show(browser_);
+-          break;
+-        }
+-#endif
+         base::RecordAction(base::UserMetricsAction("Accel_CycleToPrevTab"));
+         CycleToMruTab(browser_,
+                       TabStripUserGestureDetails(
+@@ -897,36 +924,6 @@ void BrowserCommandController::HandleCommandWithDisposition(
+     case IDC_MOVE_TAB_PREVIOUS:
+       MoveTabPrevious(browser_);
+       break;
+-#if BUILDFLAG(IS_WIN)
+-    case IDC_BROWSR_PREVIOUS_SPACE:
+-    case IDC_BROWSR_NEXT_SPACE:
+-    case IDC_BROWSR_SPACE_1:
+-    case IDC_BROWSR_SPACE_2:
+-    case IDC_BROWSR_SPACE_3:
+-    case IDC_BROWSR_SPACE_4:
+-    case IDC_BROWSR_SPACE_5:
+-    case IDC_BROWSR_SPACE_6:
+-    case IDC_BROWSR_SPACE_7:
+-    case IDC_BROWSR_SPACE_8:
+-    case IDC_BROWSR_SPACE_9: {
+-      if (auto* model = spaces::SpaceModel::From(browser_)) {
+-        const auto& spaces = model->spaces();
+-        size_t index;
+-        if (id == IDC_BROWSR_NEXT_SPACE || id == IDC_BROWSR_PREVIOUS_SPACE) {
+-          auto current = std::ranges::find_if(spaces, [&](const auto& space) {
+-            return space->id() == model->active_id();
+-          });
+-          if (current == spaces.end()) break;
+-          index = current - spaces.begin();
+-          index = (index + (id == IDC_BROWSR_NEXT_SPACE ? 1 : spaces.size() - 1)) % spaces.size();
+-        } else {
+-          index = id - IDC_BROWSR_SPACE_1;
+-        }
+-        if (index < spaces.size()) model->SetActiveSpace(spaces[index]->id());
+-      }
+-      break;
+-    }
+-#endif
+     case IDC_SELECT_TAB_0:
+     case IDC_SELECT_TAB_1:
+     case IDC_SELECT_TAB_2:
+@@ -1231,11 +1228,6 @@ void BrowserCommandController::HandleCommandWithDisposition(
+       FocusToolbar(browser_);
+       break;
+     case IDC_FOCUS_LOCATION:
+-      if (base::FeatureList::IsEnabled(stedding::kArcStyleWindow) &&
+-          browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL) {
+-        stedding::CommandBarView::Show(browser_, true);
+-        break;
+-      }
+       if (!window()->IsLocationBarVisible()) {
+         break;
+       }
+diff --git a/chrome/browser/ui/browser_command_controller.h b/chrome/browser/ui/browser_command_controller.h
+index 927639a..39b40be 100644
+--- a/chrome/browser/ui/browser_command_controller.h
++++ b/chrome/browser/ui/browser_command_controller.h
+@@ -72,6 +72,9 @@ class BrowserCommandController : public CommandUpdater,
+   bool IsReservedCommandOrKey(int command_id,
+                               const input::NativeWebKeyboardEvent& event);
+ 
++  // Shared by Chromium action items and the legacy command dispatcher.
++  bool MaybeHandleWorkspaceCommand(int id);
++
+   // Notifies the controller that state has changed in one of the following
+   // areas and it should update command states.
+   void TabStateChanged();
+diff --git a/chrome/browser/ui/spaces/space_model.cc b/chrome/browser/ui/spaces/space_model.cc
+index bba9057..088e4ca 100644
+--- a/chrome/browser/ui/spaces/space_model.cc
++++ b/chrome/browser/ui/spaces/space_model.cc
+@@ -559,11 +559,14 @@ void SpaceModel::SetSpaceIcon(const SpaceId& id, std::string icon) {
+ 
+ const SpaceId& SpaceModel::SpaceForTab(tabs::TabInterface* tab) {
+   CHECK(tab);
+-  const auto [it, inserted] = tab_spaces_.try_emplace(tab->GetHandle(),
+-                                                      SpaceIdForNewTab(tab));
+-  if (inserted) {
+-    SaveTabToSession(tab, it->second);
+-  }
++  const auto handle = tab->GetHandle();
++  if (const auto it = tab_spaces_.find(handle); it != tab_spaces_.end()) {
++    return it->second;
++  }
++  // Restore metadata only on first insertion. Later lookups must respect a
++  // user's edits to the live pin and its home.
++  const auto it = tab_spaces_.emplace(handle, SpaceIdForNewTab(tab)).first;
++  SaveTabToSession(tab, it->second);
+   return it->second;
+ }
+ 
+diff --git a/chrome/browser/ui/spaces/space_model_window_unittest.cc b/chrome/browser/ui/spaces/space_model_window_unittest.cc
+index c867b08..8f6e067 100644
+--- a/chrome/browser/ui/spaces/space_model_window_unittest.cc
++++ b/chrome/browser/ui/spaces/space_model_window_unittest.cc
+@@ -48,12 +48,13 @@ class SpaceWindowTest : public BrowserWithTestWindowTest {
+   // Inserts a tab that carries session restore data, as a restored tab does.
+   // TabModel's constructor attaches the tab helpers, the same as in the real
+   // restore path.
+-  tabs::TabInterface* RestoreTab(const std::string& space_id) {
++  tabs::TabInterface* RestoreTab(const std::string& space_id,
++                                 std::string pin_home = {}) {
+     std::unique_ptr<content::WebContents> contents =
+         content::WebContents::Create(
+             content::WebContents::CreateParams(profile()));
+     TabSpaceRestoreData::CreateForWebContents(contents.get(), space_id,
+-                                              /*space_pinned=*/false);
++                                              !pin_home.empty(), pin_home);
+     tabs().AppendTab(
+         std::make_unique<tabs::TabModel>(std::move(contents), &tabs()),
+         /*foreground=*/true);
+@@ -113,6 +114,18 @@ TEST_F(SpaceWindowTest, RestoredTabReturnsToItsSpace) {
+   EXPECT_EQ(work->id(), model().SpaceForTab(restored));
+ }
+ 
++TEST_F(SpaceWindowTest, LookingUpAnUnpinnedRestoredTabKeepsItUnpinned) {
++  const SpaceId space = model().active_id();
++  const GURL home("https://example.com/original");
++  auto* tab = RestoreTab(space.ToString(), home.spec());
++  ASSERT_TRUE(model().IsSpacePinned(tab));
++  ASSERT_EQ(home, model().PinHome(tab));
++  model().SetSpacePinned(tab, false);
++  EXPECT_EQ(space, model().SpaceForTab(tab));
++  EXPECT_FALSE(model().IsSpacePinned(tab));
++  EXPECT_TRUE(model().PinHome(tab).is_empty());
++}
++
+ // B2
+ TEST_F(SpaceWindowTest, RestoredTabWhoseSpaceIsGoneJoinsTheActiveSpace) {
+   const SpaceId home = model().active_id();
