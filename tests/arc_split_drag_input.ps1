@@ -1,5 +1,6 @@
 param([int]$BrowserProcessId,[ValidateSet('left','right','drag','close')][string]$Action)
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'focus_fixture_window.ps1')
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 Add-Type @"
 using System;
@@ -14,7 +15,7 @@ public static class SplitInput {
 "@
 [SplitInput]::SetThreadDpiAwarenessContext([IntPtr](-4))|Out-Null
 $handle=(Get-Process -Id $BrowserProcessId).MainWindowHandle
-[SplitInput]::SetForegroundWindow($handle)|Out-Null
+if (-not [BrowsrFixtureFocus]::Select($handle, $BrowserProcessId)) { throw 'Split fixture lost foreground' }
 $window=[System.Windows.Automation.AutomationElement]::FromHandle($handle)
 $all=$window.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
 $slider=$all | Where-Object {$_.Current.Name -eq 'Split View Resize Handle (draggable)'} | Select-Object -First 1

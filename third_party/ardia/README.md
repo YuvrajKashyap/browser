@@ -27,3 +27,22 @@ The blank-profile default follows the system’s light or dark appearance. Perso
 3. Copy the upstream day fallback `apps/site/src/assets/hero/morning-wide-1280.webp` byte-for-byte as `meadow-day.webp`. Its SHA-256 is `9bbe921dd83a7d3d3fd2b9a049c19bb6c8f07ddeb41e1be6ed5ec9cb68413eec`.
 4. The upstream desktop poster set has dawn and morning variants. Browsr generated its night poster by rendering the original HTML with `#night`, a 1280×720 viewport, device scale factor 1, and reduced motion. Wait for `[data-meadow="ready"]`, capture the viewport and save the RGB result as WebP with Pillow quality 90, method 6. The shipped night image SHA-256 is `62535f0e975e89dd8699c82640d5cfc24308c162c458e6fcc934c0322087481c`. GPU and browser versions can affect regenerated pixels.
 5. Update the resources and binary diff in `patches/windows-ardia-meadow.patch`, rerun the installed browser tests, and refresh these hashes. The original landscape and shaders retain the [upstream notice](NOTICE) and [Apache-2.0 license](LICENSE.Apache-2.0).
+
+### Wind, grass brush and wet paint
+
+On December 1, 2026, the Windows release `7eeeef4e8824a795` and the pinned original Ardia HTML both ran at 640 × 480, device scale 1, in the same headless Chromium executable with SwiftShader. The test moved the pointer across 13 points in the lower field, then into clear sky. No mouse button was pressed. It observed the wind-enabled grass draws and sampled the two textures the renderer uploaded to WebGL. [Reproducible test](../../tests/arc_meadow_brush_smoke.mjs)
+
+| Observed signal | Installed Browsr | Original Ardia |
+| --- | ---: | ---: |
+| Grass shader wind clock across four draws with no input | 2.900 → 3.300 s | 2.546 → 2.883 s |
+| Grass bend and paint displacement before input | Both zero | Both zero |
+| Peak absolute grass bend during the sweep (84 × 30 texture) | 1.345 | 1.333 |
+| Peak wet-paint displacement during the sweep (64 × 40 texture, normalized coordinates) | 0.0450 | 0.0450 |
+| Grass bend after lifting the brush into the sky | 0.117 | 0.098 |
+| Wet-paint displacement after lifting the brush | 0.0090 | 0.0088 |
+
+The screenshot sequence shows the blades bending along the pointer path, a dark streak through the paint, and the grass recovering. With the pointer still outside the field, 57.5% of Browsr’s 480 × 140 foreground crop changed by at least eight RGB levels in one channel between idle captures. Ardia measured 55.0%. The shader clock and zero brush readings establish that the scene animated before any interaction. Each renderer advances on its own frame schedule, so individual frames and moving animals can differ.
+
+The left column is Browsr and the right column is Ardia. The rows show the field before the sweep, during the stroke and after recovery began.
+
+![Browsr and Ardia foreground grass before brushing, during the stroke, and after recovery](meadow-brush-comparison.webp)

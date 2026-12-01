@@ -23,7 +23,11 @@ function Wait-For([scriptblock]$probe, [string]$message) {
 $before = @(Read-Choices)
 $cap = (Get-ItemProperty -LiteralPath 'HKCU:/Software/RegisteredApplications').Browsr
 if ($cap -ne 'Software\Clients\StartMenuInternet\Browsr\Capabilities') { throw 'Canonical Browsr registration is required' }
-$priorWindows = @(Get-Process SystemSettings -ErrorAction SilentlyContinue | Where-Object MainWindowHandle | ForEach-Object Id)
+function Get-SettingsWindows {
+    Get-Process SystemSettings,ApplicationFrameHost -ErrorAction SilentlyContinue |
+        Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero -and $_.MainWindowTitle -eq 'Settings' }
+}
+$priorWindows = @(Get-SettingsWindows | ForEach-Object MainWindowHandle)
 $folder = New-Item -ItemType Directory (Join-Path $env:TEMP ('browsr-default-settings-' + [guid]::NewGuid()))
 $page = Join-Path $folder.FullName 'test.html'
 '<title>Browsr Default Apps QA</title>' | Set-Content -LiteralPath $page
@@ -42,9 +46,9 @@ try {
             if ($item) { return $item }
         }
     } 'Native menu command missing'
-    [Windows.Forms.SendKeys]::SendWait('{HOME}{ENTER}')
+    $item.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
     $settings = Wait-For {
-        foreach ($candidate in Get-Process SystemSettings -ErrorAction SilentlyContinue) {
+        foreach ($candidate in Get-SettingsWindows) {
             $handle = $candidate.MainWindowHandle
             if ($handle -eq [IntPtr]::Zero) { continue }
             try { $win = $uia::FromHandle($handle) }
@@ -58,7 +62,7 @@ try {
     } 'Windows did not display the Browsr-specific Default Apps page'
     if ((@(Read-Choices) -join '|') -ne ($before -join '|')) { throw 'HTTP or HTTPS default changed' }
     Write-Output 'PASS Browsr menu opened its Windows Default Apps page and preserved HTTP and HTTPS choices.'
-    if ($priorWindows -notcontains $settings.Id) { [void]$settings.CloseMainWindow() }
+    if ($priorWindows -notcontains $settings.MainWindowHandle) { [void]$settings.CloseMainWindow() }
 } finally {
     if (!$p.HasExited) { [void]$p.CloseMainWindow(); [void]$p.WaitForExit(20000) }
 }

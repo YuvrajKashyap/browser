@@ -6,7 +6,7 @@ $scope=[System.Windows.Automation.TreeScope]::Descendants
 $prop=[System.Windows.Automation.AutomationElement]::ProcessIdProperty
 $condition=[System.Windows.Automation.PropertyCondition]::new($prop,$BrowserProcessId)
 $handle=(Get-Process -Id $BrowserProcessId).MainWindowHandle
-if (!$handle) { throw 'Fixture window not found' }
+if ($handle -eq [IntPtr]::Zero) { throw 'Fixture window not found' }
 $window=[System.Windows.Automation.AutomationElement]::FromHandle($handle)
 function items { return $window.FindAll($scope,[System.Windows.Automation.Condition]::TrueCondition) }
 $button=$null
@@ -34,10 +34,15 @@ $graphics=[System.Drawing.Graphics]::FromImage($bitmap)
 $graphics.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size)
 $bitmap.Save((Join-Path $EvidenceDirectory ('menu-' + $Direction + '.png')))
 $graphics.Dispose();$bitmap.Dispose()
-$menu=$root.FindAll($scope,[System.Windows.Automation.Condition]::TrueCondition)
+$owned=$root.FindAll([System.Windows.Automation.TreeScope]::Children,$condition)
 $wanted = "Add $Direction Split"
 foreach($label in @('Add Right Split','Add Left Split','Add Top Split','Add Bottom Split')) {
-  $element = $menu | Where-Object {$_.Current.Name -eq $label} | Select-Object -First 1
+  $named=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$label)
+  $element=$null
+  foreach($surface in $owned) {
+    $element=$surface.FindFirst($scope,$named)
+    if ($element) { break }
+  }
   if (-not $element) { throw "Missing menu item: $label" }
   if ($label -eq $wanted) { $choice = $element }
 }
