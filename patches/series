@@ -107,3 +107,5 @@ windows-split-menu-anchor.patch
 windows-meadow-label-contrast.patch
 windows-home-saved-photo-choice.patch
 windows-default-app-settings.patch
+windows-open-browsr-home.patch
+windows-command-home-footer.patch

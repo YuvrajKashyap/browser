@@ -115,6 +115,12 @@ $visibleRows = @(Elements $types::Button | Where-Object {
         $mid -gt $fieldBox.Bottom -and $mid -lt $panelBox.Bottom
 })
 if ($visibleRows.Count -ne 5) { throw "Expected five visible command rows. Found $($visibleRows.Count)." }
+$orderedRows = @($visibleRows | Sort-Object { $_.Current.BoundingRectangle.Top })
+if ($orderedRows[0].Current.Name -notlike 'AnchorHome*' -or
+    $orderedRows[4].Current.Name -notmatch '^Browsr Home.+Open$' -or
+    @($orderedRows[0..3] | Where-Object { $_.Current.Name -match '(Archived|History|Bookmark|Command|Open)$' }).Count) {
+    throw "The populated blank palette lost its four tabs or Home footer: $($orderedRows.Current.Name -join ', ')"
+}
 $offset=($panelBox.Left+$panelBox.Width/2)-($windowBox.Left+$windowBox.Width/2)
 Write-Output "Command field '$($uia::FocusedElement.Current.Name)' at $fieldBox in window $windowBox (horizontal center offset $offset px)"
 if ($CommandCapture) {

@@ -40,7 +40,7 @@ function Assert-Menu([string]$Mode) {
     $null = Wait-Until { @(Get-MenuNames) -match '^Settings' } "Settings missing in $Mode menu"
     $names = @(Get-MenuNames)
     if ($EvidenceDirectory) { $names | Set-Content (Join-Path $EvidenceDirectory "$Mode.txt") }
-    foreach ($label in @('Spaces','Tabs','Extensions','Developer','Help','Print','Close')) {
+    foreach ($label in @('Set Browsr as Default Browser','Spaces','Tabs','Extensions','Developer','Help','Print','Close')) {
         if (!($names -match "^$label\b")) { throw "Missing $label in $Mode menu: $($names -join ', ')" }
     }
 }

@@ -1,0 +1,138 @@
+diff --git a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
+--- a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
++++ b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
+@@ -60,7 +60,8 @@
+ constexpr int kDefaultBrowserSettings = kSpacesMenu + 1;
+ constexpr int kImportMenu = kDefaultBrowserSettings + 1;
+ constexpr int kImportArc = kImportMenu + 1;
+-constexpr int kFirstSpace = kImportArc + 1;
++constexpr int kOpenBrowsrHome = kImportArc + 1;
++constexpr int kFirstSpace = kOpenBrowsrHome + 1;
+ }  // namespace
+ 
+ DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(
+@@ -511,7 +512,7 @@
+     menu.AddSubMenu(id, title, submenu.get());
+     return app_submenus_.emplace_back(std::move(submenu)).get();
+   };
+-  menu.AddItem(kDefaultBrowserSettings, u"Default Browser Settings");
++  menu.AddItem(kDefaultBrowserSettings, u"Set Browsr as Default Browser");
+   group(kImportMenu, u"Import from Another Browser",
+         {{kImportArc, u"Arc Workspace…"}, {IDC_IMPORT_SETTINGS, u"Other Browsers…"}});
+   menu.AddSeparator(ui::NORMAL_SEPARATOR);
+@@ -531,7 +532,8 @@
+     }
+   }
+   group(IDC_TAB_MENU, u"Tabs",
+-        {{IDC_BROWSR_TOGGLE_SPACE_PIN, u"Pin or Unpin Tab"},
++        {{kOpenBrowsrHome, u"Open Browsr Home"},
++         {IDC_BROWSR_TOGGLE_SPACE_PIN, u"Pin or Unpin Tab"},
+          {IDC_DUPLICATE_TAB, u"Duplicate Tab"}, {IDC_RESTORE_TAB, u"Reopen Closed Tab"},
+          {IDC_SHOW_HISTORY, u"History"}, {IDC_SHOW_BOOKMARK_MANAGER, u"Bookmarks"},
+          {IDC_FIND, u"Find in Page"}, {IDC_SHOW_DOWNLOADS, u"Downloads"}});
+@@ -654,7 +656,7 @@
+     return model && model->GetSpace(menu_space_ids_[index]);
+   }
+ #endif
+-  if (command_id == kImportMenu || command_id == kImportArc ||
++  if (command_id == kOpenBrowsrHome || command_id == kImportMenu || command_id == kImportArc ||
+       command_id == kDefaultBrowserSettings || command_id == kSpacesMenu || command_id == IDC_TAB_MENU ||
+       command_id == IDC_EXTENSIONS_SUBMENU || command_id == IDC_DEVELOPER_MENU ||
+       command_id == IDC_HELP_MENU || command_id == IDC_TOGGLE_VERTICAL_TABS_EXPAND_ON_HOVER) {
+@@ -666,6 +668,10 @@
+ void VerticalTabStripTopContainer::ExecuteCommand(int command_id,
+                                                   int event_flags) {
+ #if BUILDFLAG(IS_WIN)
++  if (command_id == kOpenBrowsrHome) {
++    chrome::NewTab(browser_, NewTabTypes::kNewTabCommand);
++    return;
++  }
+   if (command_id == kImportArc) {
+     base::FilePath browser_exe;
+     if (base::PathService::Get(base::FILE_EXE, &browser_exe)) {
+@@ -693,7 +699,7 @@
+       return;
+     }
+     chrome::ShowWarningMessageBoxAsync(GetWidget()->GetNativeWindow(),
+-        u"Default Browser Settings", u"Open Windows Settings, then Apps and Default apps to choose a browser.");
++        u"Set Browsr as Default Browser", u"Open Windows Settings, then Apps and Default apps to choose a browser.");
+     return;
+   }
+   if (command_id >= kFirstSpace) {
+diff --git a/chrome/browser/ui/views/commandbar/command_bar_view.cc b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.cc
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+@@ -32,6 +32,7 @@
+ #include "components/bookmarks/browser/bookmark_utils.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/browser_command_controller.h"
++#include "chrome/browser/ui/browser_commands.h"
+ #include "chrome/browser/autocomplete/autocomplete_classifier_factory.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/navigator/browser_navigator.h"
+@@ -537,10 +538,24 @@
+   shown_urls_.clear();
+   results_.clear();
+   const bool actions = !edit_location_ && query.starts_with(u">");
++  const auto folded = base::i18n::FoldCase(query);
++  const bool home_query = !edit_location_ &&
++      (folded == u"home" || folded == u"meadow" || folded == u"browsr home" ||
++       folded == u"open browsr home");
++  const auto add_home = [this] {
++    Result home{{}, u"Open Browsr Home", u"Command"};
++    home.opens_home = true;
++    results_.push_back(std::move(home));
++  };
+   if (actions) {
+     const size_t first = query.find_first_not_of(u' ', 1);
+-    FindCommands(first == std::u16string::npos ? std::u16string() : query.substr(first));
++    const auto term = first == std::u16string::npos ? std::u16string() : query.substr(first);
++    FindCommands(term);
++    if (Matches(u"Open Browsr Home Meadow", base::i18n::FoldCase(term))) {
++      add_home();
++    }
+   } else {
++    if (home_query) add_home();
+     FindTabs(query);
+     FindArchived(query);
+     FindProfilePages(query);
+@@ -584,12 +599,14 @@
+         ui::ImageModel::FromVectorIcon(search ? vector_icons::kSearchIcon
+                                              : vector_icons::kGlobeIcon,
+                                        ui::kColorLabelForeground, 18));
+-    StyleRow(open_row.get(), true);
++    if (home_query) selected_row_ = 1;
++    StyleRow(open_row.get(), selected_row_ == 0);
+     contents->AddChildView(std::move(open_row));
+   }
+ 
+   for (const Result& result : results_) {
+-    AddResultRow(result, !typed_destination_.is_valid() && &result == &results_.front());
++    AddResultRow(result, (!typed_destination_.is_valid() || home_query) &&
++                 &result == &results_.front());
+   }
+   contents->InvalidateLayout();
+   UpdateBounds();
+@@ -653,6 +670,11 @@
+ }
+ 
+ void CommandBarView::GoTo(const Result& result) {
++  if (result.opens_home) {
++    Close();
++    chrome::NewTab(browser_, NewTabTypes::kNewTabCommand);
++    return;
++  }
+   if (result.destination.is_valid()) {
+     auto* profile = browser_->GetProfile();
+     if (profile->IsOffTheRecord() || !IsStoredPage(result.destination)) return;
+diff --git a/chrome/browser/ui/views/commandbar/command_bar_view.h b/chrome/browser/ui/views/commandbar/command_bar_view.h
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.h
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.h
+@@ -105,6 +105,7 @@
+     int64_t archive_id = 0;
+     GURL destination = GURL();
+     int64_t bookmark_id = 0;
++    bool opens_home = false;
+   };
+ 
+   // Builds the field and the list.

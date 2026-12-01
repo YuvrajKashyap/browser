@@ -39,7 +39,7 @@ try {
     if (![BrowsrFixtureFocus]::Select($handle,$p.Id)) { throw 'Could not focus the fixture' }
     [Windows.Forms.SendKeys]::SendWait('%f')
     $owned = New-Object Windows.Automation.PropertyCondition($uia::ProcessIdProperty,$p.Id)
-    $named = New-Object Windows.Automation.PropertyCondition($uia::NameProperty,'Default Browser Settings')
+    $named = New-Object Windows.Automation.PropertyCondition($uia::NameProperty,'Set Browsr as Default Browser')
     $item = Wait-For {
         foreach ($window in $uia::RootElement.FindAll($scope::Children,$owned)) {
             $item = $window.FindFirst($scope::Descendants,$named)

@@ -1,0 +1,83 @@
+diff --git a/chrome/browser/ui/views/commandbar/command_bar_view.cc b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.cc
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+@@ -75,6 +75,7 @@
+ constexpr int kPanelInset = 4;
+ constexpr int kFontSizeDelta = 1;
+ constexpr size_t kMaxResults = 8;
++constexpr size_t kBlankRegularLimit = 4;
+ 
+ // Let the command field take Tab before the focus manager moves to a result.
+ // An address edit and an ordinary nonempty search keep normal Tab traversal.
+@@ -475,14 +476,23 @@
+     const auto title = entry.title().empty() ? url_formatter::FormatUrl(entry.url()) : entry.title();
+     const bool first = results_.empty() && !typed_destination_.is_valid();
+     Result result{{}, title, u"History", 0, 0, entry.url()};
+-    if (query.empty() && !added && results_.size() >= 5 &&
+-        std::ranges::all_of(base::span(results_).first<5>(), [](const Result& r) { return r.tab.Get() != nullptr; })) {
+-      // Preserve the chosen row and native focus when async history arrives.
+-      results_.insert(results_.begin() + 4, result);
+-      if (selected_row_ >= 4) ++selected_row_;
+-      AddResultRow(result, false);
++    if (query.empty()) {
++      // The last blank-field row always opens Home. Insert any late history
++      // before it only while space remains; do not displace a visible result.
++      CHECK(!results_.empty() && results_.back().opens_home);
++      const size_t home_index = results_.size() - 1;
++      if (home_index == kBlankRegularLimit) break;
++      const bool select_first = home_index == 0 && field_->HasFocus();
++      if (!select_first && selected_row_ == home_index) ++selected_row_;
+       auto* rows = list_->contents();
+-      rows->ReorderChildView(rows->children().back(), 4);
++      if (select_first) {
++        auto* home_row = static_cast<ResultRow*>(rows->children().back());
++        home_row->SetBackground(nullptr);
++        StyleRow(home_row, false);
++      }
++      results_.insert(results_.end() - 1, result);
++      AddResultRow(result, select_first);
++      rows->ReorderChildView(rows->children().back(), home_index);
+     } else {
+       results_.push_back(result);
+       AddResultRow(result, first);
+@@ -542,8 +552,9 @@
+   const bool home_query = !edit_location_ &&
+       (folded == u"home" || folded == u"meadow" || folded == u"browsr home" ||
+        folded == u"open browsr home");
+-  const auto add_home = [this] {
+-    Result home{{}, u"Open Browsr Home", u"Command"};
++  const auto add_home = [this](bool footer = false) {
++    Result home{{}, footer ? u"Browsr Home" : u"Open Browsr Home",
++                    footer ? u"Open" : u"Command"};
+     home.opens_home = true;
+     results_.push_back(std::move(home));
+   };
+@@ -559,13 +570,11 @@
+     FindTabs(query);
+     FindArchived(query);
+     FindProfilePages(query);
+-    if (query.empty() && results_.size() > 4) {
+-      auto first_saved = std::ranges::find_if(results_, [](const Result& r) {
+-        return r.archive_id || r.destination.is_valid();
+-      });
+-      if (first_saved != results_.end() && first_saved > results_.begin() + 4) {
+-        std::rotate(results_.begin() + 4, first_saved, first_saved + 1);
++    if (query.empty()) {
++      if (results_.size() > kBlankRegularLimit) {
++        results_.resize(kBlankRegularLimit);
+       }
++      add_home(/*footer=*/true);
+     }
+   }
+   views::View* const contents = list_->contents();
+@@ -619,6 +628,10 @@
+         (result.archive_id || (result.destination.is_valid() && !result.bookmark_id))
+             ? vector_icons::kHistoryIcon : vector_icons::kGlobeIcon,
+         ui::kColorRefNeutral90, 18);
++    if (result.opens_home) {
++      icon = ui::ImageModel::FromVectorIcon(vector_icons::kHomeIcon,
++                                            ui::kColorLabelForeground, 18);
++    }
+     if (auto* tab = result.tab.Get()) {
+       if (auto* driver = favicon::ContentFaviconDriver::FromWebContents(tab->GetContents())) {
+         const gfx::Image favicon = driver->GetFavicon();

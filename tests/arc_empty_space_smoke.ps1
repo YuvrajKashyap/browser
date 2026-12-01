@@ -9,7 +9,13 @@ using System;
 using System.Runtime.InteropServices;
 public static class EmptySpaceWindow {
  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+ [StructLayout(LayoutKind.Sequential)] public struct Point { public int X; public int Y; }
+ [DllImport("user32.dll")] public static extern bool GetCursorPos(out Point p);
+ [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
+ [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Point p);
+ [DllImport("user32.dll")] public static extern void mouse_event(uint flags,uint dx,uint dy,uint data,UIntPtr extra);
  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
 }
 "@
@@ -55,6 +61,55 @@ function Test-BlankPage {
     if ($LASTEXITCODE -ne 0) { throw 'The renderer blank-page check failed.' }
     return $target[0].id
 }
+function Find-HomeAction {
+    $owned = New-Object System.Windows.Automation.PropertyCondition($uia::ProcessIdProperty,$process.Id)
+    foreach ($win in $uia::RootElement.FindAll($scope::Children,$owned)) {
+        foreach ($element in $win.FindAll($scope::Descendants,[Windows.Automation.Condition]::TrueCondition)) {
+            if (!$element.Current.IsOffscreen -and $element.Current.Name -like 'Open Browsr Home*') { return $true }
+        }
+    }
+    return $false
+}
+function Get-PaletteRows {
+    $window = $uia::FromHandle($handle)
+    $name = New-Object System.Windows.Automation.PropertyCondition($uia::NameProperty,'Command bar')
+    $panel = $window.FindFirst($scope::Descendants,$name)
+    if (!$panel) { return }
+    $buttons = New-Object System.Windows.Automation.PropertyCondition($uia::ControlTypeProperty,
+        [Windows.Automation.ControlType]::Button)
+    $panel.FindAll($scope::Descendants,$buttons) | Sort-Object { $_.Current.BoundingRectangle.Top }
+}
+function Assert-HomeFooter([int]$ExpectedRows) {
+    Wait-For {
+        $rows = @(Get-PaletteRows)
+        $rows.Count -eq $ExpectedRows -and $rows[-1].Current.Name -match '^Browsr Home.+Open$'
+    } 'last Home suggestion'
+    # Let the profile's async history merge into the popup, then inspect all rows.
+    Start-Sleep -Milliseconds 350
+    $rows = @(Get-PaletteRows)
+    if ($rows.Count -ne $ExpectedRows -or $rows[-1].Current.IsOffscreen -or
+        $rows[-1].Current.Name -notmatch '^Browsr Home.+Open$' -or
+        @($rows | Where-Object { $_.Current.Name -like 'Browsr Home*' }).Count -ne 1) {
+        throw "Incorrect Home footer after history lookup: $($rows.Current.Name -join ', ')"
+    }
+    return $rows[-1]
+}
+function Click-HomeFooter($Footer) {
+    $bounds = $Footer.Current.BoundingRectangle
+    $saved = New-Object EmptySpaceWindow+Point
+    [void][EmptySpaceWindow]::GetCursorPos([ref]$saved)
+    $target = New-Object EmptySpaceWindow+Point
+    $target.X = [int]($bounds.Left + $bounds.Width / 2)
+    $target.Y = [int]($bounds.Top + $bounds.Height / 2)
+    [uint32]$owner = 0
+    [void][EmptySpaceWindow]::GetWindowThreadProcessId([EmptySpaceWindow]::WindowFromPoint($target),[ref]$owner)
+    if ($owner -ne $process.Id) { throw 'The fixture Home row is obscured.' }
+    try {
+        [void][EmptySpaceWindow]::SetCursorPos($target.X,$target.Y)
+        [EmptySpaceWindow]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+        [EmptySpaceWindow]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+    } finally { [void][EmptySpaceWindow]::SetCursorPos($saved.X,$saved.Y) }
+}
 function Wait-Home {
     Wait-For { $process.Refresh(); $process.MainWindowTitle.StartsWith('Empty Space fixture home') -and
         @(Get-TabRows | Where-Object { $_ -like 'Empty Space fixture home*' }).Count -eq 1 } 'first Space and its visible row'
@@ -63,6 +118,7 @@ function Wait-Empty {
     Wait-For { $process.Refresh(); !$process.MainWindowTitle.StartsWith('Empty Space fixture home') -and
         @(Get-Pages | Where-Object url -eq $surface).Count -eq 1 -and @(Get-TabRows).Count -eq 0 } 'empty Space without a sidebar tab'
 }
+$previousDpi = [EmptySpaceWindow]::SetThreadDpiAwarenessContext([IntPtr](-4))
 $previous = [EmptySpaceWindow]::GetForegroundWindow()
 $process = $null
 try {
@@ -75,6 +131,20 @@ try {
     $port = [int](Get-Content -LiteralPath (Join-Path $profile 'DevToolsActivePort'))[0]
     [void][BrowsrFixtureFocus]::Select($handle, $process.Id)
     Wait-Home
+    Send-FixtureKeys '^l'
+    Send-FixtureKeys '^a{BACKSPACE}'
+    $footer = Assert-HomeFooter 2
+    Send-FixtureKeys '{ESC}'
+    Wait-Home
+    $freshCount = @(Get-Pages).Count
+    Send-FixtureKeys '^t'
+    $footer = Assert-HomeFooter 2
+    Click-HomeFooter $footer
+    Wait-For { @(Get-Pages).Count -eq $freshCount + 1 -and
+        @(Get-Pages | Where-Object { $_.url -match '^chrome://(newtab|new-tab-page|new-tab-page-third-party)/([?#].*)?$' }).Count -eq 1 } 'fresh Home from the clicked footer'
+    Send-FixtureKeys '^w'
+    Wait-Home
+    Wait-For { @(Get-Pages).Count -eq $freshCount } 'fresh Home closed'
     Send-FixtureKeys '%2'
     Wait-Empty
     $first = @(Test-BlankPage)[-1]
@@ -97,7 +167,8 @@ try {
     Wait-For { $focus = $uia::FocusedElement
         $focus -and $focus.Current.ProcessId -eq $process.Id -and
         $focus.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit } 'second command-bar input'
-    Send-FixtureKeys 'chrome://newtab/'
+    Send-FixtureKeys 'Meadow'
+    Wait-For { Find-HomeAction } 'Meadow command result'
     Send-FixtureKeys '{ENTER}'
     Wait-For { @(Get-Pages).Count -eq $count + 1 -and @(Get-TabRows).Count -eq 1 -and
         @(Get-Pages | Where-Object { $_.url -match '^chrome://(newtab|new-tab-page|new-tab-page-third-party)/([?#].*)?$' }).Count -eq 1 } 'explicit home page with exactly one sidebar entry'
@@ -105,11 +176,35 @@ try {
     Wait-Home
     Send-FixtureKeys '%2'
     Wait-For { @(Get-TabRows | Where-Object { $_ -like 'New Tab*' }).Count -eq 1 } 'selected home tab after revisiting its Space'
-    Write-Output 'PASS empty Space color, contents, hidden backing, revisit, command-bar cancel and explicit home'
+    Send-FixtureKeys '^t'
+    Send-FixtureKeys '{TAB}Home'
+    Wait-For { Find-HomeAction } 'Home in the command list'
+    Send-FixtureKeys '{ENTER}'
+    Wait-For { @(Get-TabRows).Count -eq 2 } 'second Home created by the command list'
+    Send-FixtureKeys '%f'
+    Send-FixtureKeys '{HOME}{DOWN 6}{RIGHT}'
+    Wait-For { Find-HomeAction } 'Tabs menu Home action'
+    Send-FixtureKeys '{ENTER}'
+    Wait-For { @(Get-TabRows).Count -eq 3 -and
+        @(Get-Pages | Where-Object { $_.url -match '^chrome://(newtab|new-tab-page|new-tab-page-third-party)/([?#].*)?$' }).Count -eq 3 } 'three independent Home tabs'
+    $prior = @(Get-Pages).Count
+    Send-FixtureKeys '^t'
+    $footer = Assert-HomeFooter 5
+    # The active suggestion stays first, so Up wraps to Home.
+    Send-FixtureKeys '{UP}{ENTER}'
+    Wait-For { @(Get-Pages).Count -eq $prior + 1 -and @(Get-TabRows).Count -eq 4 } 'one new tab from the keyboard footer'
+    Send-FixtureKeys '^t'
+    $footer = Assert-HomeFooter 5
+    Click-HomeFooter $footer
+    Wait-For { @(Get-Pages).Count -eq $prior + 2 -and @(Get-TabRows).Count -eq 5 -and
+        @(Get-Pages | Where-Object { $_.url -match '^chrome://(newtab|new-tab-page|new-tab-page-third-party)/([?#].*)?$' }).Count -eq 5 } 'one new home tab from the clicked footer'
+    Write-Output 'PASS home footer in a fresh cleared Ctrl+L and populated Ctrl+T by keyboard and mouse'
+    Write-Output 'PASS empty Space and Ctrl+T dismissal, Meadow search, Home command, and Tabs menu fresh Home tabs'
 } finally {
     if ($process -and !$process.HasExited) {
         [void]$process.CloseMainWindow()
         if (!$process.WaitForExit(12000)) { $process.Kill(); $process.WaitForExit() }
     }
+    if ($previousDpi -ne [IntPtr]::Zero) { [void][EmptySpaceWindow]::SetThreadDpiAwarenessContext($previousDpi) }
     if ($previous -ne [IntPtr]::Zero) { [void][EmptySpaceWindow]::SetForegroundWindow($previous) }
 }

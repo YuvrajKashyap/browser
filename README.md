@@ -4,6 +4,10 @@ A Windows-first browser in development on a direct Chromium desktop base. Browsr
 
 The [Windows acceptance checklist](WINDOWS_ACCEPTANCE.md) records Arc comparisons, tested interactions, migration coverage and outstanding verification.
 
+## Meadow home
+
+Open the upper-left browser menu and choose **Tabs → Open Browsr Home**, or press **Ctrl+T** and choose **Browsr Home**, the last suggestion when the field is empty. You can also type **Meadow** and press **Enter**. Drag the sun toward the hills to bring out the moon, or brush the foreground grass. Personalize lets you choose automatic daylight and night, a fixed scene, one of nine painted palettes or your own photo. Windows reduced motion displays a still scene. Switching to an empty Space keeps the Space clear.
+
 ## Chromium development checkout
 
 Use a dedicated checkout following the [Chromium Windows build instructions](https://chromium.googlesource.com/chromium/src/+/main/docs/windows_build_instructions.md). From its src directory, with depot_tools configured, run the following in PowerShell. Set $browsr to this repository's absolute path.
