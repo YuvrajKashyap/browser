@@ -90,8 +90,63 @@ function Read-Cards([string]$Expected) {
         throw "Wrong recent cards. Visible page $(Window-Title). Text nodes $($snapshot -join ' | '). Expected $Expected"
     }
 }
+function Chord([int]$Key) {
+    try { Press 17 $true; Tap $Key } finally { [NativeTestInput]::keybd_event(17,0,2,[UIntPtr]::Zero) }
+}
+Chord 76
+[void](Wait-Until { $uia::FocusedElement.Current.ControlType -eq $types::Edit } 'Ctrl+L did not focus an address field')
+$value=$uia::FocusedElement.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+if ($value -notmatch '/AnchorHome$') { throw 'Ctrl+L did not prefill the current address' }
+Tap 27
+Expect-Page 'AnchorHome'
+Chord 84
+[void](Wait-Until { $uia::FocusedElement.Current.ControlType -eq $types::Edit } 'Ctrl+T did not focus the command field')
+$fieldBox=$uia::FocusedElement.Current.BoundingRectangle
+$windowBox=$window.Current.BoundingRectangle
+$offset=($fieldBox.Left+$fieldBox.Width/2)-($windowBox.Left+$windowBox.Width/2)
+if ([Math]::Abs($offset) -gt 35) { throw "Command field center differs from the window center by $offset physical pixels" }
+foreach ($letter in 'QUASARUNSEEN'.ToCharArray()) { Tap ([int]$letter) }
+[void](Wait-Until { Elements $types::Button | Where-Object {$_.Current.Name -match '^quasarunseen\s+.*Search$'} } 'An unfamiliar single word should use the profile search engine')
+Chord 65
+Tap 8
+Tap 9
+[void](Wait-Until { Elements $types::Button | Where-Object {$_.Current.Name -match '^Downloads\s+.*Command$'} } 'Tab in an empty command bar did not list available commands')
+foreach ($letter in 'DOWNLOAD'.ToCharArray()) { Tap ([int]$letter) }
+[void](Wait-Until { Elements $types::Button | Where-Object {$_.Current.Name -match '^Downloads\s+.*Command$'} } 'Could not filter the available commands')
+Tap 27
+[void](Wait-Until { $uia::FocusedElement.Current.ControlType -eq $types::Edit -and !$uia::FocusedElement.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value } 'Escape did not return from actions to the empty command bar')
+foreach ($letter in 'CATALOGUECODE'.ToCharArray()) { Tap ([int]$letter) }
+[void](Wait-Until { Elements $types::Button | Where-Object {$_.Current.Name -match '^Recent7\s+.*Switch to Tab$'} } 'Command search failed to match the open tab by its address')
+Expect-Page 'AnchorHome'
+Tap 40
+Tap 13
+Expect-Page 'Recent7'
+if ((@(Tabs)).Count -ne 9) {throw 'Switch to an address match duplicated an open tab'}
+Chord 84
+[void](Wait-Until { $uia::FocusedElement.Current.ControlType -eq $types::Edit } 'Command field did not reopen')
+Tap 9
+foreach ($letter in 'HISTORY'.ToCharArray()) { Tap ([int]$letter) }
+[void](Wait-Until { Elements $types::Button | Where-Object {$_.Current.Name -match '^History\s+.*Command$'} } 'History command was missing')
+Tap 13
+[void](Wait-Until { (Window-Title) -match '^History -' } 'Selected command did not open native history')
+Chord 87
+Expect-Page 'Recent7'
+(Tabs | Where-Object { $_.Current.Name.StartsWith('AnchorHome') } | Select-Object -First 1).GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+Expect-Page 'AnchorHome'
+Write-Output 'PASS Ctrl+L prefilled the address; Ctrl+T matched a URL fragment and switched to its existing tab'
+Chord 84
+[void](Wait-Until { $uia::FocusedElement.Current.ControlType -eq $types::Edit } 'Command field did not open for archive search')
+foreach ($letter in 'ARCHIVEDFIXTURE'.ToCharArray()) { Tap ([int]$letter) }
+[void](Wait-Until { Elements $types::Button | Where-Object {$_.Current.Name -match '^ArchivedFixture\s+.*Archived$'} } 'Command bar did not return a matching Library archive entry')
+Expect-Page 'AnchorHome'
+Tap 40
+Tap 13
+Expect-Page 'ArchivedFixture'
+Chord 87
+Expect-Page 'AnchorHome'
+Write-Output 'PASS command search restored the selected archive entry into its Space'
 $anchor=Tabs | Where-Object { $_.Current.Name.StartsWith('AnchorHome') } | Select-Object -First 1
-$link=Elements $types::Hyperlink | Where-Object {$_.Current.Name -eq 'Navigate inside this pin'} | Select-Object -First 1
+$link=Wait-Until { Elements $types::Hyperlink | Where-Object {$_.Current.Name -eq 'Navigate inside this pin'} | Select-Object -First 1 } 'Synthetic pin navigation link did not appear'
 if(!$anchor -or !$link){throw 'Missing synthetic pin or same-host link'}
 $link.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 Expect-Page 'AnchorAway'
@@ -145,3 +200,4 @@ Start-Sleep -Milliseconds 350
 try { Press 17 $true; Tap 9 } finally { [NativeTestInput]::keybd_event(17,0,2,[UIntPtr]::Zero) }
 Expect-Page 'Recent8'
 Write-Output 'PASS Escape canceled without changing tab or recency; a quick Ctrl+Tab returned to the previous tab'
+$window.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()

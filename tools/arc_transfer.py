@@ -117,6 +117,15 @@ def window_transfers(source_windows, spaces, tabs):
             visible_pair = [mapped_panes[p] for p in pane_ids]
         windows.append({"visible_pair": visible_pair, "source": window["id"], "active": active, "selected": selected,
                         "sidebar": sidebar, "today": []})
+        metrics = window.get("metrics")
+        if isinstance(metrics, dict):
+            maximized = metrics.get("isMaximized")
+            if type(maximized) is bool:
+                windows[-1]["maximized"] = maximized
+            size = metrics.get("lastLogicalSize")
+            if isinstance(size, dict) and all(type(size.get(k)) in (int, float) and
+                    100 <= size[k] <= 16384 for k in ("width", "height")):
+                windows[-1]["size"] = {k: round(size[k]) for k in ("width", "height")}
     counts = {"inferred": 0, "shared_views": 0}
     if windows:
         for tab in tabs:

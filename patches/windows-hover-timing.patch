@@ -19,7 +19,7 @@ index b2ad73a..0831d9c 100644
 +  // normal duration and all motions honor the native reduced-motion setting.
 +#if BUILDFLAG(IS_WIN)
 +  constexpr int kHoverShowMs = 125;
-+  constexpr int kHoverHideMs = 130;
++  constexpr int kHoverHideMs = 225;
 +#else
 +  constexpr int kHoverShowMs = browser_animations::kShortExpandShowMs;
 +  constexpr int kHoverHideMs = browser_animations::kShortExpandHideMs;

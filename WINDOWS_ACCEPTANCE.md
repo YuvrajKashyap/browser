@@ -11,6 +11,7 @@ Use the same Windows display scale and window bounds for each reference pair. Re
 - [x] Measure Arc with its sidebar open and a Favorite selected, open with an audible Today tab selected, and closed. Use the page boundary as the reference for measuring the browser.
 - [x] Compare the running browser with the open Arc reference. The first measured frame placed content at (344,65). The revised frame placed it at (333,44) against (333,45) in the second reference.
 - [x] Measure the four Favorites row tops at 47, 127, 206 and 286 physical pixels on the revised open frame. Verify the normal green tile and Space background colors.
+- [x] Inspect complete anchored, folded, hover and reopened frames on installed build 825ab9d2 at 144 DPI. With the sidebar folded, the page insets were 9 px left, 48 px top, 6 px right and 3 px bottom. Each corner inset was 5 px on its first solid scanline. Revealing the overlay retained the 2550-DIP page width. The split button appeared beside Reload and requires a follow-up comparison.
 - [ ] Compare all four viewport corners, the left and right gutters, the bottom mat and any separator stroke in both sidebar states.
 - [ ] Check the temporary Arc menu glyph against the supplied screenshot. Keep it independently replaceable with the owner's future Browsr artwork.
 - [ ] Measure menu, sidebar toggle, Back, Forward and Reload separately. Check normal, disabled, hovered, pressed and keyboard-focused appearance. Click both top-left controls with the sidebar closed.
@@ -27,6 +28,7 @@ Use the same Windows display scale and window bounds for each reference pair. Re
 - [ ] Match the closed outline to the closed reference. Confirm that only the edge remains beside the page and the top controls remain available. Compare reveal and dismissal timings on the same machine.
 - [x] Exercise direct numbered Space switching, both directions of keyboard wraparound, and independent selected tabs in two windows.
 - [ ] Verify Ctrl+Tab scope, five-card order, reverse traversal, cancellation and activation on modifier release against the recorded sequence.
+- [x] On installed build b2adb24e, visit eight pages, cycle six steps while holding Ctrl, verify the underlying page remains selected, release to switch, cancel with Ctrl+Escape and use a quick Ctrl+Tab to return. Favicon click also returned a navigated pin to its original home.
 - [ ] Exercise Ctrl+T and Ctrl+L, command search, existing-tab suggestions, paste, Escape and focus return from the web page, sidebar and fullscreen.
 - [ ] Verify pin/unpin placement, rename, reset home after navigation, double-click a Favorite, duplicate, drag between sections/windows, close/reopen and undo without merging same-URL entries.
 - [ ] Verify Space creation, renaming, theme, reorder, removal, per-window selection and profiles sharing or isolating cookies as intended.
@@ -45,10 +47,17 @@ Use the same Windows display scale and window bounds for each reference pair. Re
 - [x] Manually close a Today tab with Ctrl+W, open the native Library, restore it, switch away and back, and check the selected page and original Space.
 - [ ] Exercise timed archiving at each interval and across sleep/restart. Check selected, pinned and playing pages, clean shutdown and exact archive counts.
 - [x] Verify private transfer of supported Chromium history and download records; inventory on-disk extensions. Preserve source backup checksums and report exceptions.
-- [ ] Open the owner's staged workspace on the installed candidate and validate the native result and real rendering. Keep this separate from disposable fixture results.
+- [x] Open the owner's staged workspace on installed build 68be2c65. The native verifier confirmed all ordered Space and tab identities, pin homes and selection in one window. Independently matched all 1,750 archive identifiers against the saved bookmark library. Inspecting the rendered window exposed Favorite icons changing on signed-out redirects and a Chromium startup banner.
+- [x] Export a used, cleanly closed Windows fixture with native clear and encrypted session journals. Restore to a fresh directory, open in installed build b2adb24e, verify the live pin and Today URL exactly once and find the original archived entry.
 - [ ] Round-trip a used Browsr profile including its pin catalog, native sessions, folder state, archive settings and bookmarks. Recheck on the installed final build.
 
 ## Extras, distribution and everyday use
+
+- [x] On installed build 8d84c28c, identify a unique loopback website notification in Windows notification history under Browsr's registered app ID.
+- [x] Restore two Windows browser windows, including a two-pane split. Inspect the full-window capture and measure both rendered page colors. The first pane occupied 60.1% of the combined page area against the 60% source ratio.
+
+- [ ] Inspect the entire installed window in split view with each pane focused. Compare divider position, pane borders and corners, pane actions, focus indication, resizing and return to a single pane against the Windows reference.
+- [ ] Verify Browsr identity in the Start menu, taskbar, title, About, Settings, first run, permission prompts and Windows notifications. Check a real disposable notification for Browsr attribution and the originating website. Retain engine attribution in credits and use the temporary menu glyph until replacement artwork is supplied.
 
 - [ ] Verify the Ardia-inspired home background on both new-tab paths, user wallpaper settings, reduced motion and contrast. Verify the difference between an empty Space and explicitly opening home.
 - [ ] Check media controls, picture-in-picture, downloads, extensions and their popups, passwords/autofill, printing/PDF, find, zoom, DevTools, notifications and private browsing through the new frame.
@@ -60,3 +69,5 @@ Use the same Windows display scale and window bounds for each reference pair. Re
 ## Evidence
 
 The private Arc behavior recordings and frame references are indexed in the local project notes. The synthetic acceptance runner is in [tools/verify_windows.ps1](tools/verify_windows.ps1). The direct Chromium revision and ordered changes are in [CHROMIUM_REVISION](CHROMIUM_REVISION) and [patches/series](patches/series).
+
+The comparison notes trace [frame behavior](docs/stedding-frame.md), [workspace behavior](docs/stedding-workspace.md) and [keyboard commands](docs/stedding-commands.md) to the inspected Stedding revision.

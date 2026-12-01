@@ -67,7 +67,7 @@ def verify(receipt, scratch):
                     }
                 """, BROWSR_PID=browser.pid, BROWSR_DLL=chrome_dll, BROWSR_EXE=exe,
                       BROWSR_SHORTCUT=shortcut, BROWSR_PROFILE=receipt["profile"],
-                      BROWSR_IMPORT_ARGS=" --browsr-import-workspace --browsr-import-launcher" if receipt.get("import_pending") else "")
+                      BROWSR_IMPORT_ARGS=" --no-first-run --browsr-import-workspace --browsr-import-launcher" if receipt.get("import_pending") else "")
                 shell("[void][Diagnostics.Process]::GetProcessById([int]$env:BROWSR_PID).CloseMainWindow()",
                       BROWSR_PID=browser.pid)
                 browser.wait(timeout=20)

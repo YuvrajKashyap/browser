@@ -1,0 +1,101 @@
+diff --git a/chrome/browser/ui/views/peek/peek_navigation_throttle.cc b/chrome/browser/ui/views/peek/peek_navigation_throttle.cc
+--- a/chrome/browser/ui/views/peek/peek_navigation_throttle.cc
++++ b/chrome/browser/ui/views/peek/peek_navigation_throttle.cc
+@@ -4,10 +4,14 @@
+ 
+ #include "chrome/browser/ui/views/peek/peek_navigation_throttle.h"
+ 
++#include <algorithm>
+ #include <memory>
++#include <string_view>
+ #include <utility>
+ 
+ #include "base/functional/bind.h"
++#include "base/strings/string_split.h"
++#include "base/strings/string_util.h"
+ #include "base/task/single_thread_task_runner.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/spaces/space_model.h"
+@@ -26,31 +30,69 @@
+ namespace stedding {
+ namespace {
+ 
++// Stedding's P16 rule keeps a sign-in journey in its original tab, even
++// when an authorization service redirects to a differently named callback.
++bool IsSignInStep(const GURL& address) {
++  const std::string_view host = address.host();
++  for (std::string_view prefix : {"login.", "logon.", "signin.", "auth.",
++                                  "accounts.", "account.", "sso.", "idp.", "oauth."}) {
++    if (host.starts_with(prefix)) return true;
++  }
++  bool first = true;
++  for (std::string_view part : base::SplitStringPiece(
++           address.path(), "/", base::KEEP_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
++    if (first && base::EqualsCaseInsensitiveASCII(part, "auth")) return true;
++    first = false;
++    for (std::string_view name : {"login", "logon", "signin", "sign_in", "sign-in",
++                                  "oauth", "oauth2", "sso", "authorize", "saml"}) {
++      if (base::EqualsCaseInsensitiveASCII(part, name)) return true;
++    }
++  }
++  return false;
++}
++
+ class PeekThrottle : public content::NavigationThrottle {
+  public:
+   using NavigationThrottle::NavigationThrottle;
+ 
+   ThrottleCheckResult WillStartRequest() override {
+     auto& handle = *navigation_handle();
++    eligible_link_ = handle.WasInitiatedByLinkClick() && handle.HasUserGesture() &&
++                     handle.GetRequestMethod() == "GET";
++    return PeekIfLeavingPin();
++  }
++
++  ThrottleCheckResult WillRedirectRequest() override { return PeekIfLeavingPin(); }
++
++  const char* GetNameForLogging() override { return "BrowsrPeek"; }
++
++ private:
++  bool eligible_link_ = false;
++
++  ThrottleCheckResult PeekIfLeavingPin() {
++    auto& handle = *navigation_handle();
+     auto* contents = handle.GetWebContents();
+     auto* frame = contents->GetPrimaryMainFrame();
+     auto* tab = tabs::TabInterface::MaybeGetFromContents(contents);
+     const GURL& from = contents->GetLastCommittedURL();
+     if (!tab || !tab->IsActivated() || !tab->CanShowModalUI() ||
+-        !handle.WasInitiatedByLinkClick() || !handle.HasUserGesture() ||
++        !eligible_link_ || std::ranges::any_of(handle.GetRedirectChain(), IsSignInStep) ||
+         handle.GetRequestMethod() != "GET" || !from.SchemeIsHTTPOrHTTPS() ||
+         !handle.GetURL().SchemeIsHTTPOrHTTPS() ||
+         !handle.GetInitiatorFrameToken() || *handle.GetInitiatorFrameToken() != frame->GetFrameToken() ||
+         frame->IsSandboxed(network::mojom::WebSandboxFlags::kAll) ||
+-        !handle.GetInitiatorOrigin() || *handle.GetInitiatorOrigin() != frame->GetLastCommittedOrigin() ||
+-        net::registry_controlled_domains::SameDomainOrHost(
+-            from, handle.GetURL(), net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES))
++        !handle.GetInitiatorOrigin() || *handle.GetInitiatorOrigin() != frame->GetLastCommittedOrigin())
+       return PROCEED;
+     auto* browser = tab->GetBrowserWindowInterface();
+     if (!browser || browser->GetType() != BrowserWindowInterface::TYPE_NORMAL)
+       return PROCEED;
+     auto* spaces = spaces::SpaceModel::From(browser);
+     if (!tab->IsPinned() && (!spaces || !spaces->IsSpacePinned(tab)))
++      return PROCEED;
++    const GURL home = spaces ? spaces->PinHome(tab) : GURL();
++    if (net::registry_controlled_domains::SameDomainOrHost(
++            home.SchemeIsHTTPOrHTTPS() ? home : from, handle.GetURL(),
++            net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES))
+       return PROCEED;
+     auto params = content::OpenURLParams::FromNavigationHandle(&handle);
+     params.initiator_frame_token = handle.GetInitiatorFrameToken();
+@@ -67,8 +109,6 @@
+         }, tab->GetWeakPtr(), frame->GetWeakDocumentPtr(), std::move(params)));
+     return CANCEL_AND_IGNORE;
+   }
+-
+-  const char* GetNameForLogging() override { return "BrowsrPeek"; }
+ };
+ 
+ }  // namespace

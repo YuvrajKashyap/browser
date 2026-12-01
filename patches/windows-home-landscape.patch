@@ -1,0 +1,127 @@
+diff --git a/ui/webui/resources/css/browsr_home_scene.css b/ui/webui/resources/css/browsr_home_scene.css
+new file mode 100644
+--- /dev/null
++++ b/ui/webui/resources/css/browsr_home_scene.css
+@@ -0,0 +1,58 @@
++/* Original Browsr sunrise. All three layers inherit the browser theme. */
++.browsr-home-scene {
++  --hills: var(--color-sys-primary, #4b826b);
++  position: relative;
++  width: 106px;
++  height: 78px;
++  flex: none;
++  margin: 0 auto 18px;
++  overflow: hidden;
++  pointer-events: none;
++  isolation: isolate;
++}
++.browsr-home-scene > i {
++  position: absolute;
++  display: block;
++  inset: auto;
++}
++.browsr-home-scene > .sun {
++  width: 29px;
++  height: 29px;
++  border-radius: 50%;
++  top: 9px;
++  left: 59px;
++  background: radial-gradient(circle at 36% 30%, #fff0b7, #efa868 90%);
++}
++.browsr-home-scene > .far,
++.browsr-home-scene > .near {
++  bottom: 4px;
++  width: 79px;
++  height: 39px;
++  background: linear-gradient(160deg, color-mix(in srgb, var(--hills), white 45%), var(--hills));
++  border-radius: 75% 95% 30% 25% / 95% 100% 16% 12%;
++}
++.browsr-home-scene > .far {
++  left: 25px;
++  bottom: 11px;
++  transform: rotate(7deg);
++}
++.browsr-home-scene > .near {
++  left: 2px;
++  background: linear-gradient(160deg, var(--hills), color-mix(in srgb, var(--hills), #172d32 48%));
++  transform: rotate(-5deg);
++}
++@media (prefers-reduced-motion: no-preference) {
++  .browsr-home-scene > i {
++    animation: browsr-landscape-rise 660ms cubic-bezier(.18,.79,.28,1) backwards;
++  }
++  .browsr-home-scene > .near { animation-delay: 70ms; }
++  .browsr-home-scene > .far { animation-delay: 140ms; }
++  .browsr-home-scene > .sun { animation-delay: 210ms; --drift: 6px; }
++}
++@keyframes browsr-landscape-rise {
++  from { opacity: 0; translate: var(--drift, 0) 40px; }
++  to { opacity: 1; translate: 0 0; }
++}
++@media (forced-colors: active) {
++  .browsr-home-scene { display: none; }
++}
+diff --git a/ui/webui/resources/css/BUILD.gn b/ui/webui/resources/css/BUILD.gn
+--- a/ui/webui/resources/css/BUILD.gn
++++ b/ui/webui/resources/css/BUILD.gn
+@@ -25,6 +25,7 @@
+   out_manifest = "$target_gen_dir/$preprocess_manifest"
+   in_files = [
+     "action_link.css",
++    "browsr_home_scene.css",
+     "chrome_shared.css",
+     "spinner.css",
+     "text_defaults_md.css",
+diff --git a/chrome/browser/resources/new_tab_page/app.html b/chrome/browser/resources/new_tab_page/app.html
+--- a/chrome/browser/resources/new_tab_page/app.html
++++ b/chrome/browser/resources/new_tab_page/app.html
+@@ -1,6 +1,7 @@
+ <!-- #html_wrapper_imports_start
+ import {SubmitButtonIconType} from 'chrome://resources/cr_components/composebox/common.js';
+ #html_wrapper_imports_end -->
++<link rel="stylesheet" href="chrome://resources/css/browsr_home_scene.css">
+ <div id="content">
+   ${this.enableThreadsRail_ ? html`
+     <cr-left-hand-side id="lhsWrapper"
+@@ -37,6 +38,7 @@
+           be nicer to use Lit's conditional rendering. However, that breaks
+           StartupBrowserCreatorPickerNoParamsTest.ShowPickerWhenAlreadyLaunched on
+           the msan builder. See crbug.com/40743659. -->
++      <div class="browsr-home-scene" aria-hidden="true"><i class="sun"></i><i class="far"></i><i class="near"></i></div>
+       <ntp-logo id="logo" ?single-colored="${this.singleColoredLogo_}"
+           .theme="${this.theme_}" ?hidden="${!this.logoEnabled_}">
+       </ntp-logo>
+diff --git a/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.html b/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.html
+--- a/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.html
++++ b/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.html
+@@ -47,6 +47,9 @@
+         margin: 0;
+       }
+ 
++      body { flex-direction: column; }
++      html[has-custom-background] .browsr-home-scene { display: none; }
++
+       cr-most-visited {
+         --most-visited-focus-shadow: 0 0 0 2px var(--ntp-focus-shadow-color);
+         --most-visited-text-color: var(--ntp-theme-text-color);
+@@ -60,6 +63,8 @@
+   </head>
+   <body>
+     <script type="module" src="strings.m.js"></script>
++    <link rel="stylesheet" href="chrome://resources/css/browsr_home_scene.css">
++    <div class="browsr-home-scene" aria-hidden="true"><i class="sun"></i><i class="far"></i><i class="near"></i></div>
+     <cr-most-visited></cr-most-visited>
+     <script type="module" src="new_tab_page_third_party.js"></script>
+     <link rel="stylesheet" href="chrome://resources/css/text_defaults_md.css">
+diff --git a/chrome/browser/resources/new_tab_page/app.css b/chrome/browser/resources/new_tab_page/app.css
+--- a/chrome/browser/resources/new_tab_page/app.css
++++ b/chrome/browser/resources/new_tab_page/app.css
+@@ -181,6 +181,8 @@
+   z-index: 2;
+ }
+ 
++:host([show-background-image_]) .browsr-home-scene { display: none; }
++
+ #searchboxContainer {
+   --cr-focus-outline-color: var(--color-searchbox-results-icon-focused-outline);
+   display: inherit;

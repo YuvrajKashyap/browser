@@ -13,7 +13,8 @@ const splits = process.argv.includes('--split-pairs');
 assert.ok(browserExe && scratch);
 const server = createServer((req, res) => {
   res.writeHead(200, {'Content-Type': 'text/html'});
-  res.end('<title>' + req.url.slice(1) + '</title>');
+  const color = req.url === '/left' ? '#307888' : req.url === '/first-fallback' ? '#b5794b' : '#eceae7';
+  res.end('<title>' + req.url.slice(1) + '</title><style>html{background:'+color+'}</style>');
 });
 server.listen(0, '127.0.0.1');
 await once(server, 'listening');
@@ -110,6 +111,9 @@ try {
   await delay(1200);
   await checkWindows();
   console.log('PASS two windows, selection and active Space, shared Favorites/pins, distinct Today tabs after reconciliation');
+  if (splits) {
+    execFileSync('python', ['-m','tests.arc_split_frame',String(proc.pid),root], {stdio:'inherit'});
+  }
 } finally {
   if (socket?.readyState === WebSocket.OPEN) await send('Browser.close').catch(() => {});
   const timeout = setTimeout(() => proc.kill(),5000);

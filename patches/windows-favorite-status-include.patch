@@ -1,0 +1,11 @@
+diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
+--- a/chrome/browser/ui/views/tabs/common/tab_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
+@@ -10,6 +10,7 @@
+ #include "chrome/browser/ui/spaces/tab_space_restore_data.h"
+ #include "chrome/browser/ui/tabs/tab_strip_prefs.h"
+ #include "components/prefs/pref_service.h"
++#include "content/public/browser/favicon_status.h"
+ #include "content/public/browser/navigation_entry.h"
+ #include "services/data_decoder/public/cpp/decode_image.h"
+ #include "url/origin.h"

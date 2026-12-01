@@ -10,7 +10,9 @@ import {setTimeout as delay} from 'node:timers/promises';
 
 const [, , exe, scratch] = process.argv;
 assert.ok(exe && scratch);
+const redirectsOnly = process.argv.includes('--redirect-only');
 let visits = 0;
+let redirects = 0;
 const away = createServer((req, res) => {
   if (req.url === '/away') visits++;
   res.setHeader('Content-Type', 'text/html');
@@ -20,8 +22,15 @@ away.listen(0, '127.0.0.2');
 await once(away, 'listening');
 const otherUrl = 'http://127.0.0.2:' + away.address().port + '/away';
 const home = createServer((req, res) => {
+  if (req.url === '/bounce' || req.url === '/Login') {
+    redirects++;
+    res.writeHead(302, {Location: req.url === '/Login' ? otherUrl.replace('/away','/signed') : otherUrl});
+    res.end();
+    return;
+  }
   res.setHeader('Content-Type', 'text/html');
   res.end('<title>Peek home pin</title><a id="same" href="/same">Same host</a> ' +
+          '<a id="login" href="/Login">Sign in</a> <a id="bounce" href="/bounce">Redirect</a> ' +
           '<a id="other" href="' + otherUrl + '">Other host</a>');
 });
 home.listen(0, '127.0.0.1');
@@ -39,6 +48,7 @@ await writeFile(path.join(source, 'StorableSidebar.json'), JSON.stringify({sideb
 }]}}));
 execFileSync('python', ['-m', 'tools.arc_transfer', source, profile]);
 const child = spawn(path.resolve(exe), ['--user-data-dir=' + profile, '--remote-debugging-port=0',
+  ...(redirectsOnly ? ['--headless'] : []),
   '--no-first-run', '--disable-background-mode', '--no-default-browser-check', '--force-renderer-accessibility', '--browsr-import-workspace', '--browsr-import-launcher', 'about:blank'],
   {stdio: 'ignore'});
 const closed = once(child, 'exit');
@@ -114,6 +124,18 @@ try {
   }
   await click('same');
   await until(pinStayed);
+  if (redirectsOnly) {
+    await click('login');
+    await until(async () => assert.equal((await page('Runtime.evaluate', {expression:'location.href'})).result.value,
+      otherUrl.replace('/away','/signed')));
+    await page('Page.navigate', {url:base+'/same'});
+    await click('bounce');
+    await until(async () => assert.equal(visits, 1));
+    await delay(350);
+    await pinStayed();
+    assert.equal(redirects, 2, 'A redirect link was requested twice');
+    console.log('PASS sign-in redirect stays in the pin and other-site redirect opens a live Peek once');
+  } else {
   await click('other');
   await until(async () => assert.equal(visits, 1));
   await pinStayed();
@@ -126,6 +148,7 @@ try {
   await pinStayed();
   assert.equal(visits, 2, 'Promotion reloaded the live document');
   console.log('PASS same-site navigation, cross-host Peek, Escape, preserved pin and promotion without reloading');
+  }
 } finally {
   if (browser) await browser('Browser.close').catch(() => {});
   const timer = setTimeout(() => child.kill(), 45000);

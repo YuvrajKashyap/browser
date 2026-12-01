@@ -1,0 +1,49 @@
+diff --git a/ui/webui/resources/css/browsr_home_scene.css b/ui/webui/resources/css/browsr_home_scene.css
+--- a/ui/webui/resources/css/browsr_home_scene.css
++++ b/ui/webui/resources/css/browsr_home_scene.css
+@@ -56,3 +56,11 @@
+ @media (forced-colors: active) {
+   .browsr-home-scene { display: none; }
+ }
++
++.browsr-home-name {
++  color: inherit;
++  font: 600 clamp(32px, 4vw, 48px)/1.1 system-ui, sans-serif;
++  letter-spacing: -.045em;
++  margin: 0 0 28px;
++  text-align: center;
++}
+diff --git a/chrome/browser/resources/new_tab_page/app.html b/chrome/browser/resources/new_tab_page/app.html
+--- a/chrome/browser/resources/new_tab_page/app.html
++++ b/chrome/browser/resources/new_tab_page/app.html
+@@ -39,6 +39,7 @@
+           StartupBrowserCreatorPickerNoParamsTest.ShowPickerWhenAlreadyLaunched on
+           the msan builder. See crbug.com/40743659. -->
+       <div class="browsr-home-scene" aria-hidden="true"><i class="sun"></i><i class="far"></i><i class="near"></i></div>
++      <h1 class="browsr-home-name" dir="ltr">Browsr</h1>
+       <ntp-logo id="logo" ?single-colored="${this.singleColoredLogo_}"
+           .theme="${this.theme_}" ?hidden="${!this.logoEnabled_}">
+       </ntp-logo>
+diff --git a/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.html b/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.html
+--- a/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.html
++++ b/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.html
+@@ -65,6 +65,7 @@
+     <script type="module" src="strings.m.js"></script>
+     <link rel="stylesheet" href="chrome://resources/css/browsr_home_scene.css">
+     <div class="browsr-home-scene" aria-hidden="true"><i class="sun"></i><i class="far"></i><i class="near"></i></div>
++    <h1 class="browsr-home-name" dir="ltr">Browsr</h1>
+     <cr-most-visited></cr-most-visited>
+     <script type="module" src="new_tab_page_third_party.js"></script>
+     <link rel="stylesheet" href="chrome://resources/css/text_defaults_md.css">
+diff --git a/chrome/browser/resources/new_tab_page/app.css b/chrome/browser/resources/new_tab_page/app.css
+--- a/chrome/browser/resources/new_tab_page/app.css
++++ b/chrome/browser/resources/new_tab_page/app.css
+@@ -172,7 +172,7 @@
+ }
+ 
+ #logo {
+-  margin-bottom: var(--ntp-logo-margin-bottom, 38px);
++  display: none;
+ }
+ 
+ :host([show-composebox_]) #logo,

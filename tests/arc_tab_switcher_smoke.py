@@ -10,8 +10,15 @@ import threading
 
 
 class Page(BaseHTTPRequestHandler):
+    def handle(self):
+        try:
+            super().handle()
+        except ConnectionResetError:
+            # Closing an isolated fixture can reset a spare keep-alive socket.
+            pass
+
     def do_GET(self):
-        name = self.path.strip("/")
+        name = self.path.partition("?")[0].strip("/")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=UTF-8")
         self.end_headers()
@@ -39,8 +46,12 @@ def main():
         names = ["AnchorHome"] + [f"Recent{i}" for i in range(1, 9)]
         tabs = [dict(source=name, kind="pin" if i == 0 else "today", space=space, title=name,
                      url=base+name, home=base+name if i == 0 else "") for i, name in enumerate(names)]
-        transfer = dict(version=1, spaces=[dict(id=space, name="QA", icon="", color=-1)],
-                        active=space, selected=names[0], tabs=tabs, sidebar={})
+        tabs[7]["url"] += "?cataloguecode"
+        transfer = dict(version=1, spaces=[dict(id=space, source="fixture-space", name="QA", icon="", color=-1)],
+                        active=space, selected=names[0], tabs=tabs,
+                        sidebar={}, hierarchy=dict(sections=[], items={}),
+                        archive=[dict(source="archived-id", space="fixture-space", title="ArchivedFixture",
+                                      url=base+"ArchivedFixture", reason="manual")])
         (root / "Browsr import.json").write_text(json.dumps(transfer), encoding="utf-8")
         proc = subprocess.Popen([str(args.executable), "--user-data-dir="+str(root),
                                  "--force-renderer-accessibility", "--no-first-run", "--no-default-browser-check",
@@ -52,6 +63,7 @@ def main():
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             print(result.stdout, flush=True)
             result.check_returncode()
+            proc.wait(timeout=20)
         finally:
             if proc.poll() is None:
                 proc.terminate()

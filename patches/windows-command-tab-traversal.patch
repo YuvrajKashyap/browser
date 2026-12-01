@@ -1,0 +1,43 @@
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.cc
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+@@ -58,6 +58,26 @@
+ constexpr int kFontSizeDelta = 3;
+ constexpr size_t kMaxResults = 8;
+ 
++// Let the command field take Tab before the focus manager moves to a result.
++// An address edit and an ordinary nonempty search keep normal Tab traversal.
++class CommandField : public views::Textfield {
++  METADATA_HEADER(CommandField, views::Textfield)
++
++ public:
++  explicit CommandField(base::RepeatingCallback<bool()> takes_tab)
++      : takes_tab_(std::move(takes_tab)) {}
++  bool SkipDefaultKeyEventProcessing(const ui::KeyEvent& event) override {
++    return (views::FocusManager::IsTabTraversalKeyEvent(event) && takes_tab_.Run()) ||
++           views::Textfield::SkipDefaultKeyEventProcessing(event);
++  }
++
++ private:
++  base::RepeatingCallback<bool()> takes_tab_;
++};
++
++BEGIN_METADATA(CommandField)
++END_METADATA
++
+ // The overlay is its own surface floating over the page, so it takes the
+ // dialog colours of the current theme (light panel in light mode, dark in
+ // dark), never the toolbar's. The chosen row is a quiet tint of the text
+@@ -146,7 +166,12 @@
+   SetLayoutManager(std::make_unique<views::BoxLayout>(
+       views::BoxLayout::Orientation::kVertical, gfx::Insets(), 8));
+ 
+-  auto field = std::make_unique<views::Textfield>();
++  auto field = std::make_unique<CommandField>(base::BindRepeating(
++      [](CommandBarView* bar) {
++        return !bar->edit_location_ && (bar->field_->GetText().empty() ||
++                                        bar->field_->GetText().starts_with(u">"));
++      },
++      base::Unretained(this)));
+   field->set_controller(this);
+   field->SetPlaceholderText(u"Search or Enter URL...");
+   field->SetPreferredSize(gfx::Size(kBarWidth, kFieldHeight));

@@ -1,0 +1,88 @@
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.cc
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+@@ -13,6 +13,7 @@
+ #include <utility>
+ 
+ #include "base/functional/bind.h"
++#include "base/i18n/case_conversion.h"
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/memory/ptr_util.h"
+ #include "base/strings/utf_string_conversions.h"
+@@ -61,11 +62,11 @@
+ // colour, the way a menu highlights, rather than a block of accent colour.
+ constexpr SkAlpha kSelectedRowAlpha = 0x1F;
+ 
+-bool Matches(const std::u16string& haystack, const std::u16string& needle) {
+-  if (needle.empty()) {
++bool Matches(const std::u16string& haystack, const std::u16string& folded_query) {
++  if (folded_query.empty()) {
+     return true;
+   }
+-  return base::ToLowerASCII(haystack).find(base::ToLowerASCII(needle)) !=
++  return base::i18n::FoldCase(haystack).find(folded_query) !=
+          std::u16string::npos;
+ }
+ 
+@@ -242,14 +243,21 @@
+   TabStripModel* const tabs = browser_->GetTabStripModel();
+   spaces::SpaceModel* const spaces = spaces::SpaceModel::From(browser_);
+ 
++  const std::u16string folded_query = base::i18n::FoldCase(query);
+   for (int i = 0; i < tabs->count() && results_.size() < kMaxResults; ++i) {
+     tabs::TabInterface* const tab = tabs->GetTabAtIndex(i);
+     if (spaces::SpaceModel::IsEmptySpaceSurface(tab)) {
+       continue;
+     }
+     const std::u16string title(tab->GetTitle());
+-    if (!Matches(title, query)) {
+-      continue;
++    if (!Matches(title, folded_query)) {
++      const auto address = url_formatter::FormatUrl(
++          tab->GetContents()->GetVisibleURL(),
++          url_formatter::kFormatUrlOmitUsernamePassword,
++          base::UnescapeRule::NORMAL, nullptr, nullptr, nullptr);
++      if (!Matches(address, folded_query)) {
++        continue;
++      }
+     }
+     // Name the Space only when it is not the one the user is looking at, so
+     // the common case stays uncluttered.
+--- a/chrome/browser/ui/views/commandbar/BUILD.gn
++++ b/chrome/browser/ui/views/commandbar/BUILD.gn
+@@ -13,6 +13,7 @@
+   ]
+ 
+   deps = [
++    "//base:i18n",
+     "//chrome/browser/profiles:profile",
+     "//chrome/browser/search_engines",
+     "//chrome/browser/ui/navigator",
+--- a/chrome/browser/ui/views/commandbar/command_bar_view_unittest.cc
++++ b/chrome/browser/ui/views/commandbar/command_bar_view_unittest.cc
+@@ -11,6 +11,8 @@
+ #include "chrome/browser/ui/spaces/space_model.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/test/base/browser_with_test_window_test.h"
++#include "content/public/browser/navigation_controller.h"
++#include "content/public/browser/web_contents.h"
+ #include "testing/gtest/include/gtest/gtest.h"
+ #include "ui/views/controls/textfield/textfield.h"
+ #include "url/gurl.h"
+@@ -58,5 +60,17 @@
+   EXPECT_EQ(0u, bar->result_count_for_testing());
+ }
+ 
++TEST_F(CommandBarViewTest, MatchesTabAddressAndUnicodeTitle) {
++  AddTab(browser(), GURL("https://example.com/cataloguecode"));
++  tabs().GetActiveWebContents()->UpdateTitleForEntry(
++      tabs().GetActiveWebContents()->GetController().GetLastCommittedEntry(),
++      u"Straße");
++  auto bar = std::make_unique<CommandBarView>(browser());
++  bar->ContentsChanged(bar->field_for_testing(), u"cataloguecode");
++  EXPECT_EQ(1u, bar->result_count_for_testing());
++  bar->ContentsChanged(bar->field_for_testing(), u"STRASSE");
++  EXPECT_EQ(1u, bar->result_count_for_testing());
++}
++
+ }  // namespace
+ }  // namespace stedding

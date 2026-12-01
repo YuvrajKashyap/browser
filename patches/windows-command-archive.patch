@@ -1,0 +1,142 @@
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.cc
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+@@ -9,6 +9,7 @@
+ 
+ #include <algorithm>
+ #include <memory>
++#include <set>
+ #include <string>
+ #include <utility>
+ 
+@@ -17,6 +18,10 @@
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/memory/ptr_util.h"
+ #include "chrome/app/chrome_command_ids.h"
++#include "chrome/browser/bookmarks/bookmark_model_factory.h"
++#include "chrome/browser/ui/spaces/browsr_live_archive.h"
++#include "components/bookmarks/browser/bookmark_model.h"
++#include "components/bookmarks/browser/bookmark_utils.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/browser_command_controller.h"
+ #include "chrome/browser/autocomplete/autocomplete_classifier_factory.h"
+@@ -91,6 +96,24 @@
+          std::u16string::npos;
+ }
+ 
++// Reading command suggestions must not create Library folders or expose
++// regular-profile bookmarks to private windows.
++const bookmarks::BookmarkNode* ArchiveFolder(Profile* profile) {
++  auto library = browsr::LibraryNodeId(profile);
++  if (!library) return nullptr;
++  auto* model = BookmarkModelFactory::GetForBrowserContext(profile);
++  const auto* node = bookmarks::GetBookmarkNodeByID(model, *library);
++  if (!node) return nullptr;
++  for (const auto& child : node->children()) {
++    std::string marker;
++    if (child->is_folder() && child->GetMetaInfo("browsr.archive.folder", &marker) &&
++        marker == "1") {
++      return child.get();
++    }
++  }
++  return nullptr;
++}
++
+ }  // namespace
+ 
+ // A result row: a LabelButton whose label is reachable, so the bar can set
+@@ -295,6 +318,45 @@
+     results_.push_back({tab->GetHandle(), title, space_name});
+   }
+ 
++}
++
++void CommandBarView::FindArchived(const std::u16string& query) {
++  const auto* archive = ArchiveFolder(browser_->GetProfile());
++  if (!archive) return;
++  std::set<GURL> open;
++  auto* strip = browser_->GetTabStripModel();
++  for (int i = 0; i < strip->count(); ++i)
++    open.insert(strip->GetWebContentsAt(i)->GetVisibleURL());
++  const auto folded = base::i18n::FoldCase(query);
++  size_t remaining = 3;
++  for (const auto& entry : archive->children()) {
++    if (!entry->is_url() || open.contains(entry->url()) ||
++        (!Matches(entry->GetTitle(), folded) &&
++         !Matches(url_formatter::FormatUrl(entry->url()), folded))) continue;
++    results_.push_back({{}, entry->GetTitle(), u"Archived", 0, entry->id()});
++    if (--remaining == 0) break;
++  }
++}
++
++void CommandBarView::OpenArchived(int64_t id) {
++  auto* profile = browser_->GetProfile();
++  const auto* archive = ArchiveFolder(profile);
++  if (!archive) return;
++  auto* model = BookmarkModelFactory::GetForBrowserContext(profile);
++  const auto* entry = bookmarks::GetBookmarkNodeByID(model, id);
++  if (!entry || entry->parent() != archive || !entry->is_url() ||
++      (!entry->url().SchemeIsHTTPOrHTTPS() && !entry->url().SchemeIs("chrome"))) {
++    UpdateResults(std::u16string(field_->GetText()));
++    return;
++  }
++  std::string space;
++  entry->GetMetaInfo("browsr.archive.space", &space);
++  NavigateParams params(browser_, entry->url(), ui::PAGE_TRANSITION_AUTO_BOOKMARK);
++  params.disposition = WindowOpenDisposition::kNewForegroundTab;
++  Navigate(&params);
++  if (params.navigated_or_inserted_contents && !space.empty())
++    browsr::RestoreSpace(params.navigated_or_inserted_contents, space, true);
++  Close();
+ }
+ 
+ void CommandBarView::FindCommands(const std::u16string& query) {
+@@ -343,6 +405,7 @@
+     FindCommands(first == std::u16string::npos ? std::u16string() : query.substr(first));
+   } else {
+     FindTabs(query);
++    FindArchived(query);
+   }
+   views::View* const contents = list_->contents();
+   contents->RemoveAllChildViews();
+@@ -419,6 +482,10 @@
+ }
+ 
+ void CommandBarView::GoTo(const Result& result) {
++  if (result.archive_id) {
++    OpenArchived(result.archive_id);
++    return;
++  }
+   if (result.command) {
+     const int id = result.command;
+     auto* controller = chrome::BrowserCommandController::From(browser_);
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.h
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.h
+@@ -97,6 +97,7 @@
+     // The Space this tab is in, shown only when it is not the active one.
+     std::u16string space;
+     int command = 0;
++    int64_t archive_id = 0;
+   };
+ 
+   // Builds the field and the list.
+@@ -108,6 +109,8 @@
+   // Rebuilds the result list for `query`.
+   void UpdateResults(const std::u16string& query);
+   void FindTabs(const std::u16string& query);
++  void FindArchived(const std::u16string& query);
++  void OpenArchived(int64_t id);
+   void FindCommands(const std::u16string& query);
+   void SetActionQuery(bool show);
+ 
+--- a/chrome/browser/ui/views/commandbar/BUILD.gn
++++ b/chrome/browser/ui/views/commandbar/BUILD.gn
+@@ -19,6 +19,9 @@
+     "//chrome/browser/ui:browser_command_controller",
+     "//chrome/browser/profiles:profile",
+     "//chrome/browser/autocomplete",
++    "//chrome/browser/bookmarks",
++    "//chrome/browser/ui/spaces:browsr_archive",
++    "//components/bookmarks/browser",
+     "//chrome/browser/ui/navigator",
+     "//chrome/browser/ui/spaces",
+     "//chrome/browser/ui/tabs:tab_strip",

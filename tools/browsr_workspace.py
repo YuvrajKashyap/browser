@@ -71,7 +71,7 @@ def _preferences(value):
     browsr = value.get("browsr", {})
     if not isinstance(browsr, dict):
         raise ValueError("Invalid Browsr preferences")
-    for family, keys in (("spaces", ("catalog",)), ("pins", ("catalog",)),
+    for family, keys in (("spaces", ("catalog",)), ("pins", ("catalog",)), ("favorites", ("home_icons",)),
                          ("sidebar", ("folder_rows", "folder_expanded"))):
         group = browsr.get(family, {})
         if not isinstance(group, dict):
@@ -118,12 +118,37 @@ def _session(path):
         return marker
 
 
+def _journal_shape(path, version):
+    # Chromium writes a 16-bit clear length and a 32-bit ciphertext length.
+    # Check the record boundaries without decoding any encrypted payload.
+    _plain(path)
+    width = 2 if version == 3 else 4
+    lengths = hashlib.sha256()
+    end = path.stat().st_size
+    with path.open("rb") as stream:
+        if stream.read(8) != b"SNSS" + struct.pack("<I", version):
+            raise ValueError("Unrecognized session journal format")
+        while stream.tell() < end:
+            raw = stream.read(width)
+            length = int.from_bytes(raw, "little")
+            # Windows OSCrypt v10 uses a 3-byte prefix, a 12-byte nonce
+            # and a 16-byte tag for each encrypted command.
+            plain_length = length if version == 3 else length - 31
+            if len(raw) != width or not 0 < plain_length <= 65535 or length > end - stream.tell():
+                raise ValueError("Incomplete or unsupported session journal")
+            lengths.update(struct.pack("<H", plain_length))
+            if version == 5:
+                if stream.read(3) not in (b"v10", b"v20"):
+                    raise ValueError("Unsupported Windows session encryption format")
+                length -= 3
+            stream.seek(length, os.SEEK_CUR)
+    return lengths.digest()
+
+
 def _session_paths(profile):
     for name in ("Sessions", "Sessions_Encrypted"):
         _plain(profile / name)
     encrypted = profile / "Sessions_Encrypted"
-    if encrypted.is_dir() and any(encrypted.iterdir()):
-        raise ValueError("This profile contains machine-encrypted sessions which cannot be portably restored.")
     sessions = profile / "Sessions"
     if not sessions.is_dir():
         raise ValueError("No native Browsr session directory")
@@ -135,6 +160,16 @@ def _session_paths(profile):
             paths[name] = entry
     if not any(name.startswith("Sessions/Session_") for name in paths):
         raise ValueError("No native Browsr window session to restore")
+    if encrypted.is_dir():
+        for kind in ("Session", "Tabs"):
+            twins = sorted(encrypted.glob(kind + "_*"), key=lambda p: p.name)
+            if not twins:
+                continue
+            clear = sorted((p for p in paths.values() if p.name.startswith(kind + "_")), key=lambda p: p.name)
+            if len(twins) != len(clear) or any(
+                _journal_shape(a, 3) != _journal_shape(b, 5) for a, b in zip(clear, twins)
+            ):
+                raise ValueError("The encrypted session has no matching portable journal")
     return paths
 
 

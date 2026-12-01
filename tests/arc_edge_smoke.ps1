@@ -81,8 +81,36 @@ public static class BrowsrEdgeWindow {
 "@
 function Assert-TestForeground {
     if ([BrowsrEdgeWindow]::GetForegroundWindow() -ne $handle) {
-        throw 'Focus left the test window. Stopping desktop input.'
+        $activeHandle = [BrowsrEdgeWindow]::GetForegroundWindow()
+        $element = [System.Windows.Automation.AutomationElement]::FromHandle($activeHandle)
+        throw "Focus left the test window ($handle). Foreground HWND $activeHandle (PID $($element.Current.ProcessId)). Stage $stageName."
     }
+}
+function Select-TestForeground {
+    $deadline = (Get-Date).AddSeconds(8)
+    do {
+        [void]$activator.AppActivate($process.Id)
+        [void][BrowsrFixtureFocus]::Select($handle, $process.Id)
+        if ([BrowsrEdgeWindow]::GetForegroundWindow() -ne $handle) {
+            # Windows Search can retain foreground permission. Click only a
+            # verified, unobscured, empty part of our own fixture title bar.
+            $activation = New-Object BrowsrEdgeWindow+Pt
+            $client = New-Object BrowsrEdgeWindow+Rect
+            if ([BrowsrEdgeWindow]::GetClientRect($handle, [ref]$client)) {
+                $activation.x = [int]($client.r * .35)
+                $activation.y = 16
+                if ([BrowsrEdgeWindow]::ClientToScreen($handle, [ref]$activation) -and
+                    [BrowsrEdgeWindow]::GetAncestor([BrowsrEdgeWindow]::WindowFromPoint($activation), 2) -eq $handle) {
+                    [void][BrowsrEdgeWindow]::SetCursorPos($activation.x,$activation.y)
+                    [BrowsrEdgeWindow]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+                    [BrowsrEdgeWindow]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+                }
+            }
+        }
+        Start-Sleep -Milliseconds 200
+        if ([BrowsrEdgeWindow]::GetForegroundWindow() -eq $handle) { break }
+    } while ((Get-Date) -lt $deadline)
+    Assert-TestForeground
 }
 function Get-FrameControl([string]$Pattern) {
     $uia = [System.Windows.Automation.AutomationElement]
@@ -119,10 +147,17 @@ function Save-Frame([string]$Stage) {
     $job = Start-Process (Get-Command python).Source -WindowStyle Hidden -PassThru -Wait -ArgumentList @(
         '-m', 'tests.arc_folded_capture', $process.Id, $handle.ToInt64(), ('"' + $capturePath + '"'))
     if ($job.ExitCode -ne 0) { throw "The $Stage capture failed." }
+    Select-TestForeground
 }
 function Check-FramePair([string]$TogglePattern) {
     [void](Get-FrameControl '^Browsr menu$')
     [void](Get-FrameControl $TogglePattern)
+    $split = (Get-FrameControl '^Open tab in split view$').Current.BoundingRectangle
+    $window = [System.Windows.Automation.AutomationElement]::FromHandle($handle).Current.BoundingRectangle
+    if (($split.Left + $split.Width / 2 - $window.Left) / $window.Width -lt .65 -or
+        ($split.Top - $window.Top) -gt 60 * $scale) {
+        throw "Split control appeared outside the trailing toolbar in state $stageName at $split."
+    }
 }
 function Read-Viewport {
     $process.Refresh()
@@ -187,13 +222,9 @@ try {
     $anchored = Read-Viewport
     $handle = $process.MainWindowHandle
     if (!$anchored -or !$handle.ToInt64()) { throw 'Could not identify the disposable test window.' }
-    $deadline = (Get-Date).AddSeconds(5)
-    do {
-        [void][BrowsrFixtureFocus]::Select($handle, $process.Id)
-        Start-Sleep -Milliseconds 200
-        if ([BrowsrEdgeWindow]::GetForegroundWindow() -eq $handle) { break }
-    } while ((Get-Date) -lt $deadline)
-    Assert-TestForeground
+    $stageName = 'initial focus'
+    $activator = New-Object -ComObject WScript.Shell
+    Select-TestForeground
     $scale = [BrowsrEdgeWindow]::GetDpiForWindow($handle) / 96.0
     $origin = New-Object BrowsrEdgeWindow+Pt
     $rect = New-Object BrowsrEdgeWindow+Rect
@@ -207,10 +238,12 @@ try {
     [void][BrowsrEdgeWindow]::SetCursorPos($awayX, $probeY)
     $screenDc = [BrowsrEdgeWindow]::GetDC([IntPtr]::Zero)
     if ((Read-IsPage)) { throw 'The probe expected an anchored sidebar before toggling.' }
+    $stageName = 'anchored'
     Check-FramePair '^Collapse (vertical )?tabs'
     Save-Frame 'anchored'
     [System.Windows.Forms.SendKeys]::SendWait('^s')
     Start-Sleep -Milliseconds 800
+    $stageName = 'folded'
     Check-FramePair '^Expand (vertical )?tabs'
     $paintWait = (Get-Date).AddSeconds(3)
     do {

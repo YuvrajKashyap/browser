@@ -3,7 +3,9 @@
 Usage: python -m tools.install_windows --build E:\\chromium\\src\\out\\Browsr
 """
 import argparse
+import base64
 import csv
+import contextlib
 import ctypes
 from ctypes import wintypes
 import hashlib
@@ -125,7 +127,7 @@ def make_shortcut(link, exe, profile, destination, import_pending):
         $link = $shell.CreateShortcut($env:BROWSR_LNK)
         $link.TargetPath = $env:BROWSR_BIN
         $link.Arguments = '--user-data-dir="' + $env:BROWSR_PROFILE + '" --no-default-browser-check'
-        if ($env:BROWSR_PENDING -eq "1") { $link.Arguments += " --browsr-import-workspace --browsr-import-launcher" }
+          if ($env:BROWSR_PENDING -eq "1") { $link.Arguments += " --no-first-run --browsr-import-workspace --browsr-import-launcher" }
         $link.WorkingDirectory = [IO.Path]::GetDirectoryName($env:BROWSR_BIN)
         $link.IconLocation = $env:BROWSR_BIN + ',0'
         $link.Description = 'Browsr web browser'
@@ -136,9 +138,62 @@ def make_shortcut(link, exe, profile, destination, import_pending):
         }
     """, BROWSR_EXISTING=link, BROWSR_DEST=destination, BROWSR_LNK=temp_link,
           BROWSR_BIN=exe, BROWSR_PROFILE=profile, BROWSR_PENDING="1" if import_pending else "0")
+        sid = next(csv.reader([subprocess.check_output(
+            ["whoami.exe", "/user", "/fo", "csv", "/nh"], text=True).strip()]))[1]
+        app_id = "Browsr." + base64.b32encode(hashlib.md5(sid.encode("ascii")).digest()).decode("ascii").rstrip("=")
+        from tools.windows_shortcut_identity import set_identity
+        set_identity(temp_link, app_id)
         os.replace(temp_link, link)
     finally:
         temp_link.unlink(missing_ok=True)
+
+
+@contextlib.contextmanager
+def notification_registration(helper, destination, *, registry_path=None):
+    import winreg
+    from tools.windows_shortcut_identity import _CLSID
+    key_path = registry_path or (r"Software\Classes\CLSID\{" + _CLSID.upper() + r"}\LocalServer32")
+    try:
+        key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_READ | winreg.KEY_WRITE)
+        existed = True
+    except FileNotFoundError:
+        key = winreg.CreateKey(winreg.HKEY_CURRENT_USER, key_path)
+        existed = False
+    with key:
+        def read(name):
+            try: return winreg.QueryValueEx(key, name)
+            except FileNotFoundError: return None
+        old = {name: read(name) for name in ("", "ServerExecutable")}
+        if any(old.values()):
+            if not all(old.values()) or any(v[1] != winreg.REG_SZ for v in old.values()):
+                raise ValueError("Unexpected Browsr notification registration")
+            saved_path = Path(old["ServerExecutable"][0])
+            if not saved_path.is_absolute() or old[""][0] != f'"{saved_path}"':
+                raise ValueError("Unexpected Browsr notification command")
+            prior = full_path(saved_path)
+            if not prior.is_relative_to(destination) or prior.name.lower() != "notification_helper.exe":
+                raise ValueError("The notification registration belongs to another installation")
+            manifest = prior.parent / "browsr-runtime.json"
+            if not manifest.is_file() or not prior.is_file():
+                raise ValueError("The registered notification helper is missing its installation manifest")
+            entries = json.loads(manifest.read_text(encoding="utf-8"))
+            entry = entries.get("notification_helper.exe")
+            if not entry or entry.get("sha256") != digest(prior):
+                raise ValueError("The registered notification helper failed verification")
+        try:
+            winreg.SetValueEx(key, "", 0, winreg.REG_SZ, f'"{helper}"')
+            winreg.SetValueEx(key, "ServerExecutable", 0, winreg.REG_SZ, str(helper))
+            yield
+        except BaseException:
+            for name, value in old.items():
+                if value is None:
+                    try: winreg.DeleteValue(key, name)
+                    except FileNotFoundError: pass
+                else:
+                    winreg.SetValueEx(key, name, 0, value[1], value[0])
+            if not existed:
+                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key_path)
+            raise
 
 
 def runtime_acl(folder):
@@ -239,9 +294,18 @@ def install(args):
                 check_acl(stage)
                 os.rename(stage, release)
         exe = release / "chrome.exe"
+        helper = release / "notification_helper.exe"
+        if not helper.is_file():
+            raise FileNotFoundError("The notification helper is missing")
         shortcut.parent.mkdir(parents=True, exist_ok=True)
         pending = (profile / "Browsr import.json").is_file()
-        make_shortcut(shortcut, exe, profile, dest, pending)
+        # Registration is installed only for the canonical Start shortcut. A
+        # custom fixture must not redirect the current user's real activator.
+        if shortcut == full_path(shortcut_path()):
+            with notification_registration(helper, dest):
+                make_shortcut(shortcut, exe, profile, dest, pending)
+        else:
+            make_shortcut(shortcut, exe, profile, dest, pending)
         receipt = dict(executable=str(exe), profile=str(profile), shortcut=str(shortcut),
                        version=version, sha256=identity, files=len(inventory), import_pending=pending,
                        bytes=sum(i["bytes"] for i in inventory.values()))

@@ -1,0 +1,95 @@
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+index e10aa91..edf874e 100644
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -1525,7 +1525,7 @@ void LocationBarView::RefreshBackground() {
+       GetLocationBarModel()->ShouldDisplayURL() &&
+       !GetLocationBarModel()->ShouldPreventElision()) {
+     const int text_width = gfx::GetStringWidth(
+-        omnibox_view_->GetText(), omnibox_view_->GetFontList());
++        GetLocationBarModel()->GetURLForDisplay(), omnibox_view_->GetFontList());
+     compact_width = text_width + GetMinimumLeadingWidth() +
+                     GetMinimumTrailingWidth() + 2 * GetLayoutConstant(
+                         LayoutConstant::kLocationBarHeight);
+@@ -1535,6 +1535,12 @@ void LocationBarView::RefreshBackground() {
+                             color_utils::GetColorWithMaxContrast(frame),
+                             frame, 0.09f));
+   }
++  if (page_action_container_) {
++    if (auto* bookmark =
++            page_action_container_->GetPageActionView(kActionBookmarkThisTab)) {
++      bookmark->SetHiddenInCompactAddress(compact_width > 0);
++    }
++  }
+   if (compact_width != compact_address_width_) {
+     compact_address_width_ = compact_width;
+     PreferredSizeChanged();
+diff --git a/chrome/browser/ui/views/page_action/page_action_view.cc b/chrome/browser/ui/views/page_action/page_action_view.cc
+index c34fb8a..ca27f4d 100644
+--- a/chrome/browser/ui/views/page_action/page_action_view.cc
++++ b/chrome/browser/ui/views/page_action/page_action_view.cc
+@@ -206,7 +206,9 @@ void PageActionView::OnNewActiveController(PageActionController* controller) {
+ 
+ void PageActionView::OnPageActionModelChanged(
+     const PageActionModelInterface& model) {
+-  const bool visible = model.GetVisible();
++  const bool visible = model.GetVisible() &&
++                       (!hidden_in_compact_address_ || model.GetActionActive() ||
++                        model.GetActionItemIsShowingBubble());
+   const bool declared_changed = (declared_visible_ != visible);
+   declared_visible_ = visible;
+   SetEnabled(visible);
+@@ -314,6 +316,16 @@ void PageActionView::SetVisible(bool visible) {
+   IconLabelBubbleView::SetVisible(visible);
+ }
+ 
++void PageActionView::SetHiddenInCompactAddress(bool hidden) {
++  if (hidden_in_compact_address_ == hidden) {
++    return;
++  }
++  hidden_in_compact_address_ = hidden;
++  if (observation_.IsObserving()) {
++    OnPageActionModelChanged(*observation_.GetSource());
++  }
++}
++
+ bool PageActionView::GetDeclaredVisible() const {
+   return declared_visible_;
+ }
+diff --git a/chrome/browser/ui/views/page_action/page_action_view.h b/chrome/browser/ui/views/page_action/page_action_view.h
+index 23f2f81..c74a8e3 100644
+--- a/chrome/browser/ui/views/page_action/page_action_view.h
++++ b/chrome/browser/ui/views/page_action/page_action_view.h
+@@ -59,6 +59,7 @@ class PageActionView : public IconLabelBubbleView,
+   std::u16string GetTooltipText() const override;
+   std::u16string GetAccessibleName() const override;
+   void SetVisible(bool visible) override;
++  void SetHiddenInCompactAddress(bool hidden);
+ 
+   // Sets the controller for this view, and attaches this view in the
+   // controller.
+@@ -245,6 +246,7 @@ class PageActionView : public IconLabelBubbleView,
+   PageActionIconType type_;
+   bool chip_shown_metric_recorded_ = false;
+   // Logical visibility. GetVisible() can be overridden by layouts/animations.
++  bool hidden_in_compact_address_ = false;
+   bool declared_visible_ = false;
+ 
+   // Used to record click event histogram. It's initialized to base::DoNothing()
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+index 63dbfc0..5df78cb 100644
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -1676,8 +1676,10 @@ void ToolbarView::InitLayout() {
+                     const auto* bar = static_cast<const LocationBarView*>(view);
+                     const int cap = stedding::kLocationBarWidth.Get();
+                     const int width = bar->compact_address_width();
+-                    size.set_width(std::min(size.width(),
+-                                            width > 0 ? std::min(width, cap) : cap));
++                    // The native field's preferred width is based on a fixed
++                    // character count. The resting host may need more room.
++                    size.set_width(width > 0 ? bounds.width().min_of(width)
++                                             : std::min(size.width(), cap));
+                     return size;
+                   }))
+               .WithOrder(location_bar_flex_order));

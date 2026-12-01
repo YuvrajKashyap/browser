@@ -1,0 +1,64 @@
+diff --git a/chrome/browser/ui/views/spaces/space_switcher_view.cc b/chrome/browser/ui/views/spaces/space_switcher_view.cc
+index 86e612d..e59bf5b 100644
+--- a/chrome/browser/ui/views/spaces/space_switcher_view.cc
++++ b/chrome/browser/ui/views/spaces/space_switcher_view.cc
+@@ -87,7 +87,18 @@ class ShelfActionButton : public views::LabelButton {
+   METADATA_HEADER(ShelfActionButton, views::LabelButton)
+ 
+  public:
+-  using views::LabelButton::LabelButton;
++  using Hover = base::RepeatingCallback<void(views::View*, bool)>;
++  ShelfActionButton(PressedCallback pressed, Hover hover)
++      : views::LabelButton(std::move(pressed)), hover_(std::move(hover)) {}
++
++  void OnMouseEntered(const ui::MouseEvent& event) override {
++    views::LabelButton::OnMouseEntered(event);
++    hover_.Run(this, true);
++  }
++  void OnMouseExited(const ui::MouseEvent& event) override {
++    views::LabelButton::OnMouseExited(event);
++    hover_.Run(this, false);
++  }
+ 
+   void StateChanged(ButtonState old_state) override {
+     views::LabelButton::StateChanged(old_state);
+@@ -100,6 +111,8 @@ class ShelfActionButton : public views::LabelButton {
+       SetBackground(nullptr);
+     }
+   }
++ private:
++  const Hover hover_;
+ };
+ 
+ BEGIN_METADATA(ShelfActionButton)
+@@ -247,7 +260,19 @@ void SpaceSwitcherView::Rebuild() {
+   const auto make_action = [this](const std::u16string& name, bool library) {
+     auto button = std::make_unique<ShelfActionButton>(
+         base::BindRepeating(&SpaceSwitcherView::ShowActionMenu,
+-                            base::Unretained(this), library));
++                            base::Unretained(this), library),
++        base::BindRepeating(
++            [](SpaceSwitcherView* self, const std::u16string& label,
++               views::View* view, bool entered) {
++              if (!self->hover_callback_) {
++                return;
++              }
++              gfx::RectF bounds(view->GetLocalBounds());
++              views::View::ConvertRectToTarget(view, self->parent(), &bounds);
++              self->hover_callback_.Run(entered ? label : std::u16string(),
++                                        gfx::ToEnclosingRect(bounds));
++            },
++            base::Unretained(this), name));
+     const auto* colors = GetColorProvider();
+     const SkColor color = colors ? colors->GetColor(ui::kColorLabelForeground)
+                                  : SK_ColorWHITE;
+@@ -257,7 +282,8 @@ void SpaceSwitcherView::Rebuild() {
+     button->SetHorizontalAlignment(gfx::ALIGN_CENTER);
+     button->SetBorder(views::CreateEmptyBorder(0));
+     button->SetPreferredSize(gfx::Size(kActionSize, kActionSize));
+-    button->SetTooltipText(name);
++    // The system tooltip falls below this bottom-edge button on Windows.
++    // Show its accessible name above the shelf through the same Space label.
+     button->SetAccessibleName(name);
+     icon_row_->AddChildView(std::move(button));
+   };

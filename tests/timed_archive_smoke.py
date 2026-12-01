@@ -49,6 +49,7 @@ def launched(exe, root, importing=False, headless=False, extra_args=()):
             port = int((root / "DevToolsActivePort").read_text().splitlines()[0])
             with urlopen(f"http://127.0.0.1:{port}/json/list", timeout=2) as response:
                 return [p["url"] for p in json.load(response) if p["type"] == "page"]
+        pages.browser_pid = process.pid
         yield pages
     finally:
         try:

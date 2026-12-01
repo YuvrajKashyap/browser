@@ -1,0 +1,156 @@
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.cc
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+@@ -16,11 +16,10 @@
+ #include "base/i18n/case_conversion.h"
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/memory/ptr_util.h"
+-#include "base/strings/utf_string_conversions.h"
+ #include "chrome/app/chrome_command_ids.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/browser_command_controller.h"
+-#include "chrome/browser/search_engines/template_url_service_factory.h"
++#include "chrome/browser/autocomplete/autocomplete_classifier_factory.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/navigator/browser_navigator.h"
+ #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+@@ -28,9 +27,9 @@
+ #include "chrome/browser/ui/spaces/space_model.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
+-#include "components/search_engines/template_url.h"
+-#include "components/search_engines/template_url_service.h"
+-#include "components/url_formatter/url_fixer.h"
++#include "components/omnibox/browser/autocomplete_classifier.h"
++#include "components/omnibox/browser/autocomplete_match.h"
++#include "url/url_constants.h"
+ #include "ui/color/color_id.h"
+ #include "ui/color/color_provider.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+@@ -352,15 +351,27 @@
+ 
+   // What Enter does with the typed text is always shown as a row, so the bar
+   // never looks empty while the user types a URL or a search.
++  typed_destination_ = GURL();
++  bool search = false;
+   if (!actions && !query.empty()) {
+-    const GURL url =
+-        url_formatter::FixupURL(base::UTF16ToUTF8(query), std::string());
+-    const bool is_url = url.is_valid() && url.has_host() &&
+-                        query.find(u' ') == std::u16string::npos;
++    if (auto* classifier = AutocompleteClassifierFactory::GetForProfile(browser_->GetProfile())) {
++      AutocompleteMatch match;
++      classifier->Classify(query, /*in_keyword_mode=*/false,
++                           /*allow_exact_keyword_match=*/true,
++                           metrics::OmniboxEventProto::OTHER, &match, nullptr);
++      // A pasted bookmarklet is text in this field and must never execute in
++      // the current page. Do not offer an executable destination for it.
++      if (!match.destination_url.SchemeIs(url::kJavaScriptScheme)) {
++        typed_destination_ = match.destination_url;
++        search = AutocompleteMatch::IsSearchType(match.type);
++      }
++    }
++  }
++  if (typed_destination_.is_valid()) {
+     auto open_row = std::make_unique<ResultRow>(
+         base::BindRepeating(&CommandBarView::OpenTypedText,
+                             base::Unretained(this)),
+-        query + (is_url ? u"   —   Open" : u"   —   Search"));
++        query + (search ? u"   —   Search" : edit_location_ ? u"   —   Go" : u"   —   Open"));
+     StyleRow(open_row.get(), true);
+     contents->AddChildView(std::move(open_row));
+   }
+@@ -372,7 +383,7 @@
+         base::BindRepeating(&CommandBarView::GoTo, base::Unretained(this),
+                             result),
+         result.title + u"   —   " + trailing);
+-    StyleRow(row.get(), (actions || query.empty()) && &result == &results_.front());
++    StyleRow(row.get(), !typed_destination_.is_valid() && &result == &results_.front());
+     contents->AddChildView(std::move(row));
+   }
+   contents->InvalidateLayout();
+@@ -437,29 +448,10 @@
+ }
+ 
+ void CommandBarView::OpenTypedText() {
+-  const std::u16string text(field_->GetText());
+-  if (text.empty()) {
+-    return;
+-  }
+-
+-  GURL url = url_formatter::FixupURL(base::UTF16ToUTF8(text), std::string());
+-  if (!url.is_valid() || !url.has_host()) {
+-    // Not a URL, so search for it with whatever the profile's search engine is.
+-    TemplateURLService* const service =
+-        TemplateURLServiceFactory::GetForProfile(browser_->GetProfile());
+-    const TemplateURL* const provider =
+-        service ? service->GetDefaultSearchProvider() : nullptr;
+-    if (!provider) {
+-      return;
+-    }
+-    url = GURL(provider->url_ref().ReplaceSearchTerms(
+-        TemplateURLRef::SearchTermsArgs(text), service->search_terms_data()));
+-  }
+-  if (!url.is_valid()) {
+-    return;
+-  }
+-
+-  NavigateParams params(browser_, url, ui::PAGE_TRANSITION_TYPED);
++  if (!typed_destination_.is_valid()) {
++    return;
++  }
++  NavigateParams params(browser_, typed_destination_, ui::PAGE_TRANSITION_TYPED);
+   params.disposition = edit_location_ ? WindowOpenDisposition::kCurrentTab
+                                       : WindowOpenDisposition::kNewForegroundTab;
+   Navigate(&params);
+@@ -486,7 +478,7 @@
+     SetActionQuery(false);
+     return true;
+   }
+-  const bool typed = !actions && !field_->GetText().empty();
++  const bool typed = typed_destination_.is_valid();
+   const size_t count = results_.size() + (typed ? 1u : 0u);
+   if (!count) return false;
+   if (event.key_code() == ui::VKEY_UP || event.key_code() == ui::VKEY_DOWN) {
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.h
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.h
+@@ -6,6 +6,8 @@
+ #define CHROME_BROWSER_UI_VIEWS_COMMANDBAR_COMMAND_BAR_VIEW_H_
+ 
+ #include <vector>
++
++#include "url/gurl.h"
+ 
+ #include "components/tabs/public/tab_interface.h"
+ 
+@@ -125,6 +127,7 @@
+   raw_ptr<views::Textfield> field_ = nullptr;
+   raw_ptr<views::ScrollView> list_ = nullptr;
+   std::vector<Result> results_;
++  GURL typed_destination_;
+   bool closing_ = false;
+   // Set once the field has focus; focus changes before that are the bar's own.
+   size_t selected_row_ = 0;
+--- a/chrome/browser/ui/views/commandbar/BUILD.gn
++++ b/chrome/browser/ui/views/commandbar/BUILD.gn
+@@ -10,6 +10,7 @@
+     "//components/tabs:public",
+     "//base",
+     "//ui/views",
++    "//url",
+   ]
+ 
+   deps = [
+@@ -17,11 +18,11 @@
+     "//chrome/app:command_ids",
+     "//chrome/browser/ui:browser_command_controller",
+     "//chrome/browser/profiles:profile",
+-    "//chrome/browser/search_engines",
++    "//chrome/browser/autocomplete",
+     "//chrome/browser/ui/navigator",
+     "//chrome/browser/ui/spaces",
+     "//chrome/browser/ui/tabs:tab_strip",
+-    "//components/search_engines",
++    "//components/omnibox/browser",
+     "//components/url_formatter",
+   ]
+ }

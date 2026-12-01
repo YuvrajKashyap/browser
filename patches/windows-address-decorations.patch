@@ -1,0 +1,50 @@
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+index edf874e..b36a9de 100644
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -835,7 +835,7 @@ gfx::Size LocationBarView::CalculatePreferredSize(
+     preferred_width = std::max(preferred_width, min_width + omnibox_min_width);
+   }
+ 
+-  return gfx::Size(preferred_width, height);
++  return gfx::Size(std::max(compact_address_width_, preferred_width), height);
+ }
+ 
+ void LocationBarView::Layout(PassKey) {
+@@ -1518,17 +1518,30 @@ void LocationBarView::RefreshBackground() {
+   }
+ 
+   int compact_width = 0;
+-  if (page_action_container_ && browser_ && !is_popup_mode_ &&
++  auto* copy = GetViewByElementId(kBrowsrCopyPageAddress);
++  if (copy && page_action_container_ && browser_ && !is_popup_mode_ &&
+       !IsFocusWithin() && !is_caret_visible &&
+       !input_in_progress && !high_contrast &&
+       GetNativeTheme()->forced_colors() == ui::ColorProviderKey::ForcedColors::kNone &&
+       GetLocationBarModel()->ShouldDisplayURL() &&
+       !GetLocationBarModel()->ShouldPreventElision()) {
+-    const int text_width = gfx::GetStringWidth(
+-        GetLocationBarModel()->GetURLForDisplay(), omnibox_view_->GetFontList());
+-    compact_width = text_width + GetMinimumLeadingWidth() +
+-                    GetMinimumTrailingWidth() + 2 * GetLayoutConstant(
+-                        LayoutConstant::kLocationBarHeight);
++    const std::u16string host = GetLocationBarModel()->GetURLForDisplay();
++    const int text_width = std::max(
++        gfx::GetStringWidth(host, omnibox_view_->GetFontList()) +
++            omnibox_view_->GetInsets().width(),
++        omnibox_view_->GetText() == host ? omnibox_view_->GetUnelidedTextWidth()
++                                         : 0);
++    // Match the copy and site controls and all four inner/outer spacings
++    // allocated by Layout(). The site control's preferred width includes its
++    // capsule, which is wider than the ordinary leading location icon.
++    compact_width = text_width + copy->GetPreferredSize().width() +
++        location_icon_view_->GetPreferredSize().width() +
++        GetMinimumTrailingWidth() + GetInsets().width() +
++        GetLayoutConstant(LayoutConstant::kLocationBarLeadingDecorationEdgePadding) +
++        GetLayoutConstant(LayoutConstant::kLocationBarLeadingDecorationInnerPadding) +
++        GetLayoutConstant(LayoutConstant::kLocationBarTrailingDecorationEdgePadding) +
++        GetLayoutConstant(LayoutConstant::kLocationBarTrailingDecorationInnerPadding) +
++        GetLayoutConstant(LayoutConstant::kLocationBarElementPadding);
+     const SkColor frame = color_provider->GetColor(kColorToolbar);
+     background_color_ = gfx::Tween::ColorValueBetween(
+         opacity, frame, color_utils::AlphaBlend(

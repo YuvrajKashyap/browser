@@ -2,7 +2,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Executable,
-    [Parameter(Mandatory)][string]$EvidenceDirectory
+    [Parameter(Mandatory)][string]$EvidenceDirectory,
+    [switch]$IncludePublicSite
 )
 $ErrorActionPreference = 'Stop'
 $browser = (Resolve-Path -LiteralPath $Executable).Path
@@ -10,8 +11,15 @@ $root = Split-Path $PSScriptRoot
 $evidence = (New-Item -ItemType Directory -Path $EvidenceDirectory -ErrorAction Stop).FullName
 $checks = [ordered]@{
     'Offline migration and recovery' = @('python', '-m', 'unittest', 'discover', '-s', 'tests')
+    'Native workspace backup and recovery' = @('python', '-m', 'tests.arc_workspace_roundtrip', $browser, '--scratch', $evidence)
+    'Fresh migration shortcut' = @('python', '-m', 'tests.arc_shortcut_smoke', $browser, '--scratch', $evidence)
+    'Windows notification attribution' = @('python', '-m', 'tests.arc_notification_smoke', $browser, '--scratch', $evidence)
+    'New tab landscape and reduced motion' = @('node', 'tests/arc_home_smoke.mjs', $browser, $evidence)
+    'Recent tabs and pin home' = @('python', '-m', 'tests.arc_tab_switcher_smoke', $browser, $evidence)
+    'Imported tab audio and restart' = @('python', '-m', 'tests.arc_audio_smoke', $browser, '--scratch', $evidence)
     'Populated native window capture' = @('python', '-m', 'tests.arc_visual_smoke',
-        $browser, (Join-Path $evidence 'visual'))
+        $browser, (Join-Path $evidence 'visual'), '--sidebar-input')
+    'Favorite artwork across redirects' = @('python', '-m', 'tests.arc_favorite_art_smoke', $browser, '--scratch', $evidence)
     'Space switching and restart' = @('node', 'tests/arc_browser_smoke.mjs', $browser, $evidence)
     'Multi-window migration' = @('node', 'tests/arc_multiwindow_smoke.mjs', $browser, $evidence, '--split-pairs')
     'Library and archive' = @('node', 'tests/arc_library_smoke.mjs', $browser, $evidence, '--live-archive')
@@ -22,8 +30,12 @@ $checks = [ordered]@{
     'Empty Space and home' = @('powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
         'tests/arc_empty_space_smoke.ps1', '-Executable', $browser)
     'Hidden sidebar and hover' = @('powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-        'tests/arc_edge_smoke.ps1', '-Executable', $browser)
+        'tests/arc_edge_smoke.ps1', '-Executable', $browser, '-CaptureDirectory', (Join-Path $evidence 'frame'))
 
+}
+if ($IncludePublicSite) {
+    $checks['Secure address bar'] = @('powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+        'tests/arc_secure_address_smoke.ps1', '-Executable', $browser, '-CaptureDirectory', (Join-Path $evidence 'address'))
 }
 $failed = @()
 Push-Location $root

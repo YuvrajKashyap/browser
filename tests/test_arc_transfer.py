@@ -70,8 +70,13 @@ class TransferTest(unittest.TestCase):
     def test_import_keeps_focused_windows_sidebar_width(self):
         w = inspect_workspace({"sidebar": {"containers": [{"spaces": ["s", {}]}]}},
                               None, {"windows": [{"id": "w", "focusedSpaceID": "s",
-                                                   "sidebarWidth": 221.98, "sidebarMode": "anchored"}]})
+                                                   "sidebarWidth": 221.98, "sidebarMode": "anchored",
+                                                   "platformData": {"windowMetrics": {"isMaximized": True,
+                                                       "lastLogicalSize": {"width": 1450.1, "height": 900}}}}]})
         self.assertEqual(build_transfer(w, "s")["sidebar"], {"width": 222, "collapsed": False})
+        saved = build_transfer(w, "s")["windows"][0]
+        self.assertIs(saved["maximized"], True)
+        self.assertEqual(saved["size"], {"width": 1450, "height": 900})
 
     def test_import_preserves_space_emoji_and_focused_favorite(self):
         row = {"data": {"tab": {"savedURL": "https://example.org/"}}}

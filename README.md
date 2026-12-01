@@ -73,7 +73,7 @@ Close Browsr, then choose a private ZIP outside its user-data folder. Each expor
     python -m tools.browsr_workspace restore C:/Backups/workspace.zip C:/Browsr/Restored
     & E:/chromium/src/out/Browsr/chrome.exe "--user-data-dir=C:/Browsr/Restored"
 
-Restore creates a fresh user-data directory with the selected profile as Default, sets it to reopen its previous session, and verifies the files before publishing the directory. It preserves native session records, shared Space and pin catalogs, sidebar settings, and bookmarks including the Browsr Library and archive. The ZIP is unencrypted and can contain private page addresses and serialized navigation state. Password databases, cookies, sign-in tokens, encryption keys, site storage, extension files and downloaded files are excluded. Windows-encrypted native sessions are unsupported.
+Restore creates a fresh user-data directory with the selected profile as Default, sets it to reopen its previous session, and verifies the files before publishing the directory. It preserves native session records, shared Space and pin catalogs, sidebar settings, and bookmarks including the Browsr Library and archive. The ZIP is unencrypted and can contain private page addresses and serialized navigation state. Password databases, cookies, sign-in tokens, encryption keys, site storage, extension files and downloaded files are excluded. When Chromium writes both portable and encrypted session journals, export verifies matching record boundaries and copies the portable journals. Encrypted-only sessions cannot be exported.
 
 ## Change the menu mark
 

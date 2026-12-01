@@ -1,0 +1,39 @@
+diff --git a/chrome/notification_helper/notification_activator.cc b/chrome/notification_helper/notification_activator.cc
+--- a/chrome/notification_helper/notification_activator.cc
++++ b/chrome/notification_helper/notification_activator.cc
+@@ -10,10 +10,13 @@
+ 
+ #include <string>
+ 
++#include "base/base_paths_win.h"
+ #include "base/command_line.h"
+ #include "base/compiler_specific.h"
+ #include "base/metrics/histogram_macros.h"
++#include "base/path_service.h"
+ #include "base/process/process.h"
++#include "base/win/shortcut.h"
+ #include "base/win/windows_types.h"
+ #include "chrome/common/chrome_switches.h"
+ #include "chrome/notification_helper/notification_helper_util.h"
+@@ -113,6 +116,21 @@
+         static_cast<int>(NotificationActivatorSecondaryStatus::kLaunchIdEmpty);
+   }
+   base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
++  // The standalone install may use an imported workspace outside User Data.
++  // Resolve just that directory from the same shortcut Windows displays.
++  base::FilePath programs;
++  base::win::ShortcutProperties shortcut;
++  if (base::PathService::Get(base::DIR_START_MENU, &programs) &&
++      base::win::ResolveShortcutProperties(
++          programs.AppendASCII("Browsr.lnk"),
++          base::win::ShortcutProperties::PROPERTIES_TARGET |
++              base::win::ShortcutProperties::PROPERTIES_ARGUMENTS,
++          &shortcut) && shortcut.target == chrome_exe_path) {
++    const auto profile = base::CommandLine::FromString(L"browsr " + shortcut.arguments)
++                             .GetSwitchValuePath(switches::kUserDataDir);
++    if (profile.IsAbsolute() && !profile.ReferencesParent())
++      command_line.AppendSwitchPath(switches::kUserDataDir, profile);
++  }
+   command_line.AppendSwitchNative(switches::kNotificationLaunchId,
+                                   invoked_args);
+ 

@@ -1,0 +1,31 @@
+diff --git a/chrome/browser/ui/spaces/browsr_import.cc b/chrome/browser/ui/spaces/browsr_import.cc
+--- a/chrome/browser/ui/spaces/browsr_import.cc
++++ b/chrome/browser/ui/spaces/browsr_import.cc
+@@ -3,6 +3,8 @@
+ #include "chrome/browser/ui/spaces/browsr_library.h"
+ 
+ #include <algorithm>
++
++#include "ui/base/mojom/window_show_state.mojom.h"
+ #include <memory>
+ #include <map>
+ #include <cstdlib>
+@@ -207,6 +209,18 @@
+   if (!ids.contains(*active)) return nullptr;
+ 
+   auto window = std::make_unique<sessions::SessionWindow>();
++  if (auto maximized = state.FindBool("maximized")) {
++    window->show_state = *maximized ? ui::mojom::WindowShowState::kMaximized
++                                    : ui::mojom::WindowShowState::kNormal;
++  }
++  if (const auto* size = state.FindDict("size")) {
++    auto width = size->FindInt("width");
++    auto height = size->FindInt("height");
++    if (width && height && *width >= 100 && *width <= 16384 &&
++        *height >= 100 && *height <= 16384) {
++      window->bounds.set_size(gfx::Size(*width, *height));
++    }
++  }
+   if (const auto* sidebar = state.FindDict("sidebar")) {
+     if (auto width = sidebar->FindInt("width")) {
+       window->extra_data[tabs::VerticalTabStripStateController::kUncollapsedWidthKey] =

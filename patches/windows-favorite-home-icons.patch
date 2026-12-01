@@ -1,0 +1,244 @@
+diff --git a/chrome/browser/ui/tabs/tab_strip_prefs.h b/chrome/browser/ui/tabs/tab_strip_prefs.h
+--- a/chrome/browser/ui/tabs/tab_strip_prefs.h
++++ b/chrome/browser/ui/tabs/tab_strip_prefs.h
+@@ -18,6 +18,7 @@
+ inline constexpr char kBrowsrFolderExpanded[] = "browsr.sidebar.folder_expanded";
+ inline constexpr char kBrowsrAutoArchiveHours[] = "browsr.archive.inactive_hours";
+ inline constexpr int kDefaultBrowsrAutoArchiveHours = 12;
++inline constexpr char kBrowsrFavoriteIcons[] = "browsr.favorites.home_icons";
+ inline constexpr char kBrowsrSharedPins[] = "browsr.pins.catalog";
+ inline constexpr char kBrowsrSharedSpaces[] = "browsr.spaces.catalog";
+ 
+diff --git a/chrome/browser/ui/tabs/tab_strip_prefs.cc b/chrome/browser/ui/tabs/tab_strip_prefs.cc
+--- a/chrome/browser/ui/tabs/tab_strip_prefs.cc
++++ b/chrome/browser/ui/tabs/tab_strip_prefs.cc
+@@ -27,6 +27,7 @@
+   registry->RegisterBooleanPref(prefs::kTabScrollButtonsPinnedToTabstrip, true);
+   registry->RegisterDictionaryPref(kBrowsrSharedSpaces);
+   registry->RegisterDictionaryPref(kBrowsrSharedPins);
++  registry->RegisterDictionaryPref(kBrowsrFavoriteIcons);
+   registry->RegisterIntegerPref(kBrowsrAutoArchiveHours, kDefaultBrowsrAutoArchiveHours);
+   registry->RegisterDictionaryPref(kBrowsrFolderRows);
+   registry->RegisterDictionaryPref(kBrowsrFolderExpanded);
+diff --git a/chrome/browser/ui/spaces/browsr_import.cc b/chrome/browser/ui/spaces/browsr_import.cc
+--- a/chrome/browser/ui/spaces/browsr_import.cc
++++ b/chrome/browser/ui/spaces/browsr_import.cc
+@@ -346,7 +346,36 @@
+   profile->GetPrefs()->SetDict(tabs::kBrowsrFolderRows, std::move(spaces));
+ }
+ 
++// Keep original Favorite artwork by Arc identity. Two homes on the same
++// host can deliberately have different images.
++void RetainFavoriteIcons(Profile* profile, const base::ListValue& entries) {
++  auto retained = profile->GetPrefs()->GetDict(tabs::kBrowsrFavoriteIcons).Clone();
++  size_t remaining = 6 * 1024 * 1024;
++  for (const auto& value : entries) {
++    const auto* row = value.GetIfDict();
++    if (!row) continue;
++    const auto* kind = row->FindString("kind");
++    const auto* id = row->FindString("source");
++    const auto* home = row->FindString("home");
++    const auto* icon = row->FindDict("favicon");
++    if (!kind || *kind != "favorite" || !id || id->empty() || id->size() > 4096 ||
++        retained.contains(*id) || !home || !GURL(*home).SchemeIsHTTPOrHTTPS() || !icon)
++      continue;
++    const auto* png = icon->FindString("png");
++    const int w = icon->FindInt("width").value_or(0), h = icon->FindInt("height").value_or(0);
++    if (!png || png->size() > 350000 || png->size() > remaining ||
++        w < 1 || w > 512 || h < 1 || h > 512) continue;
++    remaining -= png->size();
++    base::DictValue row_icon;
++    row_icon.Set("home", *home);
++    row_icon.Set("png", *png);
++    retained.Set(*id, std::move(row_icon));
++  }
++  profile->GetPrefs()->SetDict(tabs::kBrowsrFavoriteIcons, std::move(retained));
++}
++
+ void ImportSidebarIcons(Profile* profile, const base::ListValue& tabs) {
++  RetainFavoriteIcons(profile, tabs);
+   auto* service = FaviconServiceFactory::GetForProfile(
+       profile, ServiceAccessType::EXPLICIT_ACCESS);
+   if (!service) return;
+@@ -505,8 +534,7 @@
+ 
+ void MaybeImportArcWorkspace(BrowserWindowInterface* browser) {
+   const auto* args = base::CommandLine::ForCurrentProcess();
+-  if (!args->HasSwitch("browsr-import-workspace") ||
+-      !args->HasSwitch(switches::kUserDataDir) ||
++  if (!args->HasSwitch(switches::kUserDataDir) ||
+       browser->GetType() != BrowserWindowInterface::Type::TYPE_NORMAL)
+     return;
+   Profile* profile = browser->GetProfile();
+@@ -514,6 +542,32 @@
+   if (profile->IsOffTheRecord() || !root.IsAbsolute() ||
+       root.NormalizePathSeparators().AppendASCII("Default") != profile->GetPath().NormalizePathSeparators())
+     return;
++  // Upgrade an already-used workspace from its own retained transfer. This
++  // reads artwork only. It never launches a page or re-applies workspace data.
++  static bool checked_existing_icons = false;
++  if (!checked_existing_icons && !profile->GetPrefs()->HasPrefPath(tabs::kBrowsrFavoriteIcons)) {
++    checked_existing_icons = true;
++    base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, {base::MayBlock()},
++        base::BindOnce([](base::FilePath dir) -> std::optional<base::Value> {
++          std::string text;
++          if (!base::PathExists(dir.AppendASCII("Browsr import result.txt")) ||
++              !base::ReadFileToStringWithMaxSize(dir.AppendASCII("Browsr import claimed.json"),
++                                                  &text, 32 * 1024 * 1024)) return std::nullopt;
++          return base::JSONReader::Read(text, base::JSON_PARSE_RFC);
++        }, root), base::BindOnce([](base::WeakPtr<BrowserWindowInterface> window,
++                                    base::WeakPtr<Profile> profile, std::optional<base::Value> data) {
++          if (!profile || !data || !data->is_dict()) return;
++          const auto* tabs = data->GetDict().FindList("tabs");
++          if (!tabs) return;
++          RetainFavoriteIcons(profile.get(), *tabs);
++          if (!window || window->IsDeleteScheduled()) return;
++          auto* strip = window->GetTabStripModel();
++          for (int i = 0; i < strip->count(); ++i)
++            if (strip->GetTabAtIndex(i)->IsPinned())
++              strip->GetWebContentsAt(i)->NotifyNavigationStateChanged(content::INVALIDATE_TYPE_TAB);
++        }, browser->GetWeakPtr(), profile->GetWeakPtr()));
++  }
++  if (!args->HasSwitch("browsr-import-workspace")) return;
+   static bool started = false;
+   if (started) return;
+   started = true;
+diff --git a/chrome/browser/ui/views/tabs/common/BUILD.gn b/chrome/browser/ui/views/tabs/common/BUILD.gn
+--- a/chrome/browser/ui/views/tabs/common/BUILD.gn
++++ b/chrome/browser/ui/views/tabs/common/BUILD.gn
+@@ -130,6 +130,9 @@
+     "//chrome/browser/ui/tabs:tab_menu",
+     "//chrome/browser/ui/tabs:tab_strip",
+     "//chrome/browser/ui/tabs:utils",
++    "//chrome/browser/profiles:profile",
++    "//components/prefs",
++    "//services/data_decoder/public/cpp",
+     "//chrome/browser/ui/tabs/organizer:impl",
+     "//chrome/browser/ui/tabs/saved_tab_groups",
+     "//chrome/browser/ui/user_education",
+diff --git a/chrome/browser/ui/views/tabs/common/tab_view.h b/chrome/browser/ui/views/tabs/common/tab_view.h
+--- a/chrome/browser/ui/views/tabs/common/tab_view.h
++++ b/chrome/browser/ui/views/tabs/common/tab_view.h
+@@ -22,6 +22,7 @@
+ #include "chrome/browser/ui/views/tabs/tab/tab_context_menu_controller.h"
+ #include "chrome/common/buildflags.h"
+ #include "components/performance_manager/public/freezing/freezing.h"
++#include "components/prefs/pref_change_registrar.h"
+ #include "components/tabs/public/tab_interface.h"
+ #include "third_party/skia/include/core/SkScalar.h"
+ #include "ui/base/metadata/metadata_header_macros.h"
+@@ -184,6 +185,13 @@
+   void OnTabDataChanged(TabChangeType change_type, const tabs::TabData& data);
+   void SetSelection(bool selected);
+   void UpdateTabData(const tabs::TabData& tab);
++  void ApplyFavoriteArtwork(tabs::TabInterface* tab);
++  PrefChangeRegistrar favorite_icon_prefs_;
++  std::string favorite_art_item_;
++  ui::ImageModel favorite_art_;
++  int favorite_document_ = -1;
++  GURL first_live_icon_;
++  bool live_icon_changed_ = false;
+ 
+   void UpdateTitle(std::u16string title, bool should_render_loading_title);
+   void UpdateBorder();
+diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
+--- a/chrome/browser/ui/views/tabs/common/tab_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
+@@ -4,7 +4,15 @@
+ 
+ #include "chrome/browser/ui/views/tabs/common/tab_view.h"
+ 
++#include "base/base64.h"
+ #include "base/feature_list.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/spaces/tab_space_restore_data.h"
++#include "chrome/browser/ui/tabs/tab_strip_prefs.h"
++#include "components/prefs/pref_service.h"
++#include "content/public/browser/navigation_entry.h"
++#include "services/data_decoder/public/cpp/decode_image.h"
++#include "url/origin.h"
+ #include "cc/paint/paint_flags.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/browser/ui/spaces/space_model.h"
+@@ -1295,12 +1303,81 @@
+   GetViewAccessibility().SetIsSelected(selected_);
+ }
+ 
++void TabView::ApplyFavoriteArtwork(tabs::TabInterface* tab) {
++  if (!tab->IsPinned()) return;
++  auto* contents = tab->GetContents();
++  auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
++  if (!profile || profile->IsOffTheRecord()) return;
++  const auto id = spaces::SharedPinIdentity::ArcItem(contents);
++  if (id.empty()) return;
++  const auto* prefs = profile->GetPrefs();
++  const auto* art = prefs->GetDict(tabs::kBrowsrFavoriteIcons).FindDict(id);
++  if (!art) {
++    if (!favorite_icon_prefs_.prefs()) {
++      favorite_icon_prefs_.Init(profile->GetPrefs());
++      favorite_icon_prefs_.Add(tabs::kBrowsrFavoriteIcons, base::BindRepeating(
++          [](base::WeakPtr<TabView> view) {
++            if (view && view->tab_data_observer_ && view->collection_node_)
++              view->UpdateTabData(view->tab_data_observer_->tab_data());
++          }, weak_ptr_factory_.GetWeakPtr()));
++    }
++    return;
++  }
++  const auto* home = art->FindString("home");
++  const auto* png = art->FindString("png");
++  if (!home || !png) return;
++  const auto* pins = prefs->GetDict(tabs::kBrowsrSharedPins).FindDict("records");
++  if (const auto* pin = pins ? pins->FindDict(spaces::SharedPinIdentity::Read(contents)) : nullptr) {
++    const auto* new_home = pin->FindString("home");
++    if (new_home && GURL(*new_home) != GURL(*home)) return;
++  }
++  if (favorite_art_item_ != id) {
++    favorite_art_item_ = id;
++    favorite_art_ = {};
++    first_live_icon_ = {};
++    favorite_document_ = -1;
++    live_icon_changed_ = false;
++    auto bytes = png->size() <= 350000 ? base::Base64Decode(*png) : std::nullopt;
++    if (bytes) data_decoder::DecodeImageIsolated(*bytes, data_decoder::mojom::ImageCodec::kDefault,
++        true, 1024 * 1024, gfx::Size(32, 32), base::BindOnce(
++            [](base::WeakPtr<TabView> view, std::string item, const SkBitmap& image) {
++              if (!view || view->favorite_art_item_ != item || image.drawsNothing()) return;
++              view->favorite_art_ = ui::ImageModel::FromImageSkia(gfx::ImageSkia::CreateFrom1xBitmap(image));
++              if (view->tab_data_observer_ && view->collection_node_)
++                view->UpdateTabData(view->tab_data_observer_->tab_data());
++            }, weak_ptr_factory_.GetWeakPtr(), id));
++  }
++  auto* entry = contents->GetController().GetLastCommittedEntry();
++  if (entry && entry->GetUniqueID() != favorite_document_) {
++    favorite_document_ = entry->GetUniqueID();
++    first_live_icon_ = {};
++    live_icon_changed_ = false;
++  }
++  if (entry && url::Origin::Create(GURL(*home)).IsSameOriginWith(entry->GetURL()) &&
++      entry->GetFavicon().valid && !contents->IsLoading()) {
++    const GURL& live = entry->GetFavicon().url;
++    // A document changing its favicon after load may be displaying an unread
++    // count. A signed-out marketing page's initial static icon is no such update.
++    if (live.is_valid() && !(live.SchemeIs("data") && live.spec() == "data:image/png;base64," + *png)) {
++      if (first_live_icon_.is_empty()) first_live_icon_ = live;
++      else if (first_live_icon_ != live) live_icon_changed_ = true;
++    }
++    if (live_icon_changed_) return;
++  }
++  if (!favorite_art_.IsEmpty()) {
++    tab_data_.favicon = favorite_art_;
++    tab_data_.should_themify_favicon = false;
++    tab_data_.is_monochrome_favicon = false;
++  }
++}
++
+ void TabView::UpdateTabData(const tabs::TabData& data) {
+   tabs::TabData old_data = std::move(tab_data_);
+   tab_data_ = data;
+ 
+   tabs::TabInterface* tab = const_cast<tabs::TabInterface*>(GetTabInterface());
+ 
++  ApplyFavoriteArtwork(tab);
+   if (tabs::ShouldUpdateAccessibleName(old_data, tab_data_)) {
+     UpdateAccessibleName();
+   }

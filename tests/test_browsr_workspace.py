@@ -21,6 +21,7 @@ class BrowsrWorkspaceTest(unittest.TestCase):
         self.sessions = self.profile / "Sessions"
         self.sessions.mkdir(parents=True)
         self.state = {
+            "favorites": {"home_icons": {"favorite": {"home": "https://one.test/"}}},
             "archive": {"inactive_hours": 168},
             "sidebar": {"folder_rows": {"w": [{"id": "folder"}]},
                         "folder_expanded": {"folder": True}},
@@ -62,6 +63,24 @@ class BrowsrWorkspaceTest(unittest.TestCase):
         self.assertEqual((profile / "Bookmarks").read_bytes(), (self.profile / "Bookmarks").read_bytes())
         with self.assertRaises(FileExistsError):
             restore_workspace(self.archive, self.restored)
+
+    def test_dual_written_journal_exports_only_the_complete_clear_twin(self):
+        encrypted = self.profile / "Sessions_Encrypted"
+        encrypted.mkdir()
+        twin = encrypted / "Session_13400000000000002"
+        encoded = bytearray(b"SNSS" + struct.pack("<I", 5))
+        at = 8
+        while at < len(self.native):
+            size, = struct.unpack_from("<H", self.native, at)
+            encoded.extend(struct.pack("<I", size + 31) + b"v10" + bytes(size + 28))
+            at += 2 + size
+        twin.write_bytes(encoded)
+        export_workspace(self.user, self.archive)
+        with zipfile.ZipFile(self.archive) as archive:
+            self.assertFalse(any("Encrypted" in name for name in archive.namelist()))
+        twin.write_bytes(encoded + struct.pack("<I", 32) + b"v10" + bytes(29))
+        with self.assertRaisesRegex(ValueError, "no matching portable journal"):
+            export_workspace(self.user, self.root / "different.zip")
 
     def test_history_is_opt_in(self):
         db = sqlite3.connect(self.profile / "History")

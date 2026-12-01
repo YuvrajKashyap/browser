@@ -238,7 +238,7 @@ class FixturePage(BaseHTTPRequestHandler):
         pass
 
 
-def capture(executable, output, audio_today=False):
+def capture(executable, output, audio_today=False, sidebar_input=False):
     output.mkdir()
     user32 = ctypes.windll.user32
     user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
@@ -297,6 +297,10 @@ def capture(executable, output, audio_today=False):
             image.crop((0, 0, crop_width, image.height)).save(output / "sidebar.png")
             (output / "capture.json").write_text(json.dumps({"title": title, "dpi": dpi,
                 "pixels": list(image.size), **frame_measurements(image), "space": 3, "selected": "Today media 7" if audio_today else "favorite-8"}, indent=2), encoding="utf-8")
+            if sidebar_input:
+                subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                                str(Path(__file__).with_name("arc_sidebar_input.ps1")),
+                                str(proc.pid), str(output.resolve())], check=True, timeout=80)
         finally:
             for hwnd, title in windows(proc.pid):
                 user32.PostMessageW(hwnd, 0x0010, 0, 0)
@@ -313,5 +317,6 @@ if __name__ == "__main__":
     parser.add_argument("executable", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--audio-today", action="store_true", help="Capture an actively playing Today tab with silent output")
+    parser.add_argument("--sidebar-input", action="store_true", help="Verify footer tooltip and resize the twelve imported Favorites")
     args = parser.parse_args()
-    capture(args.executable.resolve(strict=True), args.output, args.audio_today)
+    capture(args.executable.resolve(strict=True), args.output, args.audio_today, args.sidebar_input)

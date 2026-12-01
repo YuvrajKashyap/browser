@@ -209,7 +209,7 @@ def open_staged(browser, profile):
     browser = browser.resolve(strict=True)
     if not browser.is_file() or not (profile / "Browsr import.json").is_file():
         raise ValueError("Choose a Browsr executable and a staged profile awaiting its first launch.")
-    subprocess.Popen([str(browser), "--user-data-dir=" + str(profile), "--browsr-import-workspace",
+    subprocess.Popen([str(browser), "--user-data-dir=" + str(profile), "--no-first-run", "--browsr-import-workspace",
                       "--browsr-import-launcher", "about:blank"])
 
 

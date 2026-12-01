@@ -1,0 +1,178 @@
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.cc
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+@@ -17,7 +17,9 @@
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/memory/ptr_util.h"
+ #include "base/strings/utf_string_conversions.h"
++#include "chrome/app/chrome_command_ids.h"
+ #include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_command_controller.h"
+ #include "chrome/browser/search_engines/template_url_service_factory.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/navigator/browser_navigator.h"
+@@ -214,6 +216,10 @@
+ 
+ bool CommandBarView::AcceleratorPressed(const ui::Accelerator& accelerator) {
+   if (accelerator.key_code() == ui::VKEY_ESCAPE) {
++    if (!edit_location_ && field_->GetText().starts_with(u">")) {
++      SetActionQuery(false);
++      return true;
++    }
+     Close();
+     if (auto* contents = browser_->GetTabStripModel()->GetActiveWebContents()) {
+       contents->Focus();
+@@ -236,10 +242,7 @@
+   UpdateBounds();
+ }
+ 
+-void CommandBarView::UpdateResults(const std::u16string& query) {
+-  selected_row_ = 0;
+-  results_.clear();
+-
++void CommandBarView::FindTabs(const std::u16string& query) {
+   TabStripModel* const tabs = browser_->GetTabStripModel();
+   spaces::SpaceModel* const spaces = spaces::SpaceModel::From(browser_);
+ 
+@@ -268,6 +271,55 @@
+     results_.push_back({tab->GetHandle(), title, space_name});
+   }
+ 
++}
++
++void CommandBarView::FindCommands(const std::u16string& query) {
++  auto* controller = chrome::BrowserCommandController::From(browser_);
++  if (!controller) {
++    return;
++  }
++  struct Command {
++    int id;
++    const char16_t* label;
++  };
++  constexpr Command commands[] = {
++      {IDC_SHOW_DOWNLOADS, u"Downloads"},
++      {IDC_SHOW_HISTORY, u"History"},
++      {IDC_NEW_SPLIT_TAB, u"Split Tab"},
++      {IDC_RESTORE_TAB, u"Reopen Closed Tab"},
++      {IDC_MANAGE_EXTENSIONS, u"Extensions"},
++      {IDC_OPTIONS, u"Settings"},
++      {IDC_FIND, u"Find in Page"},
++      {IDC_FULLSCREEN, u"Toggle Fullscreen"},
++      {IDC_SHOW_BOOKMARK_MANAGER, u"Bookmark Manager"},
++      {IDC_PRINT, u"Print Page"},
++      {IDC_ZOOM_NORMAL, u"Reset Zoom"},
++  };
++  const auto folded = base::i18n::FoldCase(query);
++  for (const auto& command : commands) {
++    if (controller->IsCommandEnabled(command.id) && Matches(command.label, folded)) {
++      results_.push_back({{}, command.label, u"Command", command.id});
++    }
++  }
++}
++
++void CommandBarView::SetActionQuery(bool show) {
++  std::u16string text = show ? u">" : u"";
++  field_->SetText(text);
++  field_->SetSelectedRange(gfx::Range(text.size()));
++  UpdateResults(text);
++}
++
++void CommandBarView::UpdateResults(const std::u16string& query) {
++  selected_row_ = 0;
++  results_.clear();
++  const bool actions = !edit_location_ && query.starts_with(u">");
++  if (actions) {
++    const size_t first = query.find_first_not_of(u' ', 1);
++    FindCommands(first == std::u16string::npos ? std::u16string() : query.substr(first));
++  } else {
++    FindTabs(query);
++  }
+   views::View* const contents = list_->contents();
+   contents->RemoveAllChildViews();
+   contents->SetLayoutManager(std::make_unique<views::BoxLayout>(
+@@ -275,7 +327,7 @@
+ 
+   // What Enter does with the typed text is always shown as a row, so the bar
+   // never looks empty while the user types a URL or a search.
+-  if (!query.empty()) {
++  if (!actions && !query.empty()) {
+     const GURL url =
+         url_formatter::FixupURL(base::UTF16ToUTF8(query), std::string());
+     const bool is_url = url.is_valid() && url.has_host() &&
+@@ -295,10 +347,7 @@
+         base::BindRepeating(&CommandBarView::GoTo, base::Unretained(this),
+                             result),
+         result.title + u"   —   " + trailing);
+-    // The first tab result is what Enter takes, so it is the one shown as
+-    // chosen; the open row above it is what Enter takes only when no tab
+-    // matches.
+-    StyleRow(row.get(), query.empty() && &result == &results_.front());
++    StyleRow(row.get(), (actions || query.empty()) && &result == &results_.front());
+     contents->AddChildView(std::move(row));
+   }
+   contents->InvalidateLayout();
+@@ -334,6 +383,15 @@
+ }
+ 
+ void CommandBarView::GoTo(const Result& result) {
++  if (result.command) {
++    const int id = result.command;
++    auto* controller = chrome::BrowserCommandController::From(browser_);
++    Close();
++    if (controller && controller->IsCommandEnabled(id)) {
++      controller->ExecuteCommand(id);
++    }
++    return;
++  }
+   auto* strip = browser_->GetTabStripModel();
+   const auto handle = result.tab;
+   auto* tab = handle.Get();
+@@ -393,7 +451,17 @@
+   if (event.type() != ui::EventType::kKeyPressed) {
+     return false;
+   }
+-  const bool typed = !field_->GetText().empty();
++  const bool actions = !edit_location_ && field_->GetText().starts_with(u">");
++  if (!edit_location_ && event.key_code() == ui::VKEY_TAB &&
++      (actions || field_->GetText().empty())) {
++    SetActionQuery(!actions);
++    return true;
++  }
++  if (actions && event.key_code() == ui::VKEY_ESCAPE) {
++    SetActionQuery(false);
++    return true;
++  }
++  const bool typed = !actions && !field_->GetText().empty();
+   const size_t count = results_.size() + (typed ? 1u : 0u);
+   if (!count) return false;
+   if (event.key_code() == ui::VKEY_UP || event.key_code() == ui::VKEY_DOWN) {
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.h
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.h
+@@ -94,6 +94,7 @@
+     std::u16string title;
+     // The Space this tab is in, shown only when it is not the active one.
+     std::u16string space;
++    int command = 0;
+   };
+ 
+   // Builds the field and the list.
+@@ -104,6 +105,9 @@
+ 
+   // Rebuilds the result list for `query`.
+   void UpdateResults(const std::u16string& query);
++  void FindTabs(const std::u16string& query);
++  void FindCommands(const std::u16string& query);
++  void SetActionQuery(bool show);
+ 
+   // Gives a result row its type, padding and, when `chosen`, its tint.
+   class ResultRow;
+--- a/chrome/browser/ui/views/commandbar/BUILD.gn
++++ b/chrome/browser/ui/views/commandbar/BUILD.gn
+@@ -14,6 +14,8 @@
+ 
+   deps = [
+     "//base:i18n",
++    "//chrome/app:command_ids",
++    "//chrome/browser/ui:browser_command_controller",
+     "//chrome/browser/profiles:profile",
+     "//chrome/browser/search_engines",
+     "//chrome/browser/ui/navigator",

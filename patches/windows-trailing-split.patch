@@ -1,0 +1,51 @@
+diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
+index 023b78a..b5a27ad 100644
+--- a/chrome/browser/ui/BUILD.gn
++++ b/chrome/browser/ui/BUILD.gn
+@@ -1594,6 +1594,9 @@ source_set("ui_features") {
+     "//content/public/common",
+     "//ui/base:features",
+   ]
++  if (is_win) {
++    deps += [ ":stedding_ui_metrics" ]
++  }
+ }
+ 
+ if (!is_android) {
+diff --git a/chrome/browser/ui/ui_features.cc b/chrome/browser/ui/ui_features.cc
+index bf3fdc2..5ff354f 100644
+--- a/chrome/browser/ui/ui_features.cc
++++ b/chrome/browser/ui/ui_features.cc
+@@ -17,6 +17,10 @@
+ #include "extensions/buildflags/buildflags.h"
+ #include "ui/base/ui_base_features.h"
+ 
++#if BUILDFLAG(IS_WIN)
++#include "chrome/browser/ui/stedding_ui_metrics.h"
++#endif
++
+ namespace features {
+ 
+ // Enables the migration of browser commands to Action API.
+@@ -487,6 +491,12 @@ bool IsWebUIExtensionsContainerEnabled() {
+ }
+ 
+ bool IsWebUISplitTabsButtonEnabled() {
++#if BUILDFLAG(IS_WIN)
++  // The Arc frame places the native split control beside the window actions.
++  if (base::FeatureList::IsEnabled(stedding::kArcStyleWindow)) {
++    return false;
++  }
++#endif
+   return base::FeatureList::IsEnabled(features::kInitialWebUI) &&
+          (base::FeatureList::IsEnabled(features::kWebUIToolbar) ||
+           base::FeatureList::IsEnabled(features::kWebUISplitTabsButton));
+@@ -541,7 +551,7 @@ bool IsWebUIToolbarEnabled() {
+ bool IsWebUIToolbarFullyEnabled() {
+   // The first block is an optimization, and is not needed for correctness.
+   return (base::FeatureList::IsEnabled(features::kWebUIToolbar) &&
+-          base::FeatureList::IsEnabled(features::kInitialWebUI)) ||
++          IsWebUISplitTabsButtonEnabled()) ||
+          (IsWebUIReloadButtonEnabled() && IsWebUISplitTabsButtonEnabled() &&
+           IsWebUIHomeButtonEnabled() && IsWebUILocationBarEnabled() &&
+           IsWebUIBackForwardButtonEnabled() &&

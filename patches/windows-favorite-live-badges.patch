@@ -1,0 +1,49 @@
+diff --git a/chrome/browser/ui/views/tabs/common/tab_view.h b/chrome/browser/ui/views/tabs/common/tab_view.h
+--- a/chrome/browser/ui/views/tabs/common/tab_view.h
++++ b/chrome/browser/ui/views/tabs/common/tab_view.h
+@@ -27,6 +27,7 @@
+ #include "third_party/skia/include/core/SkScalar.h"
+ #include "ui/base/metadata/metadata_header_macros.h"
+ #include "ui/gfx/canvas.h"
++#include "ui/gfx/image/image.h"
+ #include "ui/views/context_menu_controller.h"
+ #include "ui/views/layout/layout_manager_base.h"
+ #include "ui/views/masked_targeter_delegate.h"
+@@ -191,6 +192,7 @@
+   ui::ImageModel favorite_art_;
+   int favorite_document_ = -1;
+   GURL first_live_icon_;
++  gfx::Image first_live_image_;
+   bool live_icon_changed_ = false;
+ 
+   void UpdateTitle(std::u16string title, bool should_render_loading_title);
+diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
+--- a/chrome/browser/ui/views/tabs/common/tab_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
+@@ -20,6 +20,7 @@
+ #include "ui/color/color_provider.h"
+ #include "ui/gfx/canvas.h"
+ #include "ui/gfx/color_utils.h"
++#include "ui/gfx/skia_util.h"
+ #include "ui/native_theme/native_theme.h"
+ #include "content/public/browser/navigation_controller.h"
+ 
+@@ -1359,8 +1360,16 @@
+     // A document changing its favicon after load may be displaying an unread
+     // count. A signed-out marketing page's initial static icon is no such update.
+     if (live.is_valid() && !(live.SchemeIs("data") && live.spec() == "data:image/png;base64," + *png)) {
+-      if (first_live_icon_.is_empty()) first_live_icon_ = live;
+-      else if (first_live_icon_ != live) live_icon_changed_ = true;
++      const auto& image = entry->GetFavicon().image;
++      if (first_live_icon_.is_empty() && !image.IsEmpty()) {
++        first_live_icon_ = live;
++        first_live_image_ = image;
++      } else if (!first_live_icon_.is_empty() && !image.IsEmpty() &&
++                 (first_live_icon_ != live ||
++                  (first_live_image_ != image && !gfx::BitmapsAreEqual(
++                       first_live_image_.AsBitmap(), image.AsBitmap())))) {
++        live_icon_changed_ = true;
++      }
+     }
+     if (live_icon_changed_) return;
+   }

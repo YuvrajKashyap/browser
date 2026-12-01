@@ -1,0 +1,7 @@
+# Visual and product-name review — December 1
+
+Comparison is provisional: `reference/arc-windows-youtube-frame.png` and `reference/sidebar-input-1238/window.png` are different pages and the latter is a synthetic fixture, so these images cannot establish identical geometry or behavior. The candidate shows the three-column Favorites, green sidebar, Space shelf and rounded page. Its address bar has a dark capsule and bookmark star, while the Arc reference shows an unboxed host with link and settings controls. The candidate shows an additional vertical-ellipsis button beside the split control. Review these observations against a matching HTTPS page and the newest build before changing the frame; the secure-host and trailing-control changes were in progress after this capture.
+
+The existing temporary upper-left glyph was retained. Anchored, hidden, hover, split, full-edge and control-state comparison on the final installed candidate remains open. In particular, no split-view reference was verified in this pass. Use only disposable profiles; keep reference screenshots private.
+
+The `windows-product-strings.patch` changes existing English source resource labels in dialogs and settings to Browsr. XML parsing and reverse-application checks passed. The current compiled output has not been checked for these changes; build, Windows notifications, translated locales and other resource files need verification. Chromium Authors credits and ChromiumOS references were retained.
