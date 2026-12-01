@@ -85,6 +85,7 @@ def main():
         (root / "Browsr import.json").write_text(json.dumps(transfer), encoding="utf-8")
         proc = subprocess.Popen([str(args.executable), "--user-data-dir="+str(root),
                                  "--force-renderer-accessibility", "--no-first-run", "--no-default-browser-check",
+                                 "--disable-background-mode", "--disable-background-networking",
                                  "--browsr-import-workspace", "--browsr-import-launcher", "about:blank"])
         try:
             result = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
@@ -94,7 +95,8 @@ def main():
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             print(result.stdout, flush=True)
             result.check_returncode()
-            proc.wait(timeout=20)
+            if proc.wait(timeout=65) != 0:
+                raise RuntimeError("The tab switcher fixture did not exit cleanly")
         finally:
             if proc.poll() is None:
                 proc.terminate()

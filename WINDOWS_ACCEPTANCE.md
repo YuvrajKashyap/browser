@@ -60,6 +60,9 @@ The latest Windows reference opens the grouped application menu below the upper-
 
 ## Extras, distribution and everyday use
 
+- [x] Installed package `ce1c260a` served the offline, selectable Meadow on both native new-tab paths. A real sun drag changed it to moonlight, and Windows reduced-motion mode showed still artwork. Drawing paused in a background tab and resumed when selected. Three labels passed measured contrast in daylight and after dragging into night.
+- [x] Upload a photo with the actual Windows file picker from each native new-tab page. Switch between that photo, Meadow and a painted palette. Both pages reflected the choice through five clean launches and both the original and cached photo retained their exact bytes.
+- [x] In a disposable profile, interrupt the browser process after opening a new tab and reopen the same profile. Its existing pages and newly opened page returned. Separately verify that an external link containing encoded spaces and punctuation opens intact in the intended workspace.
 - [x] On installed build 188b1f46, find the unique loopback test notification in Windows history under the registered Browsr app ID and verify Windows displays the originating host and port in its attribution field.
 - [x] Restore two Windows browser windows, including a two-pane split. Inspect the full-window capture and measure both rendered page colors. The first pane occupied 60.1% of the combined page area against the 60% source ratio.
 

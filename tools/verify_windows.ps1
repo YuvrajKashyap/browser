@@ -14,6 +14,7 @@ $checks = [ordered]@{
     'Native workspace backup and recovery' = @('python', '-m', 'tests.arc_workspace_roundtrip', $browser, '--scratch', $evidence)
     'Fresh migration shortcut' = @('python', '-m', 'tests.arc_shortcut_smoke', $browser, '--scratch', $evidence)
     'Windows notification attribution' = @('python', '-m', 'tests.arc_notification_smoke', $browser, '--scratch', $evidence)
+    'Everyday keyboard actions' = @('node', 'tests/arc_everyday_keys.cjs', $browser, $evidence)
     'Meadow day night and interaction' = @('node', 'tests/arc_meadow_smoke.mjs', $browser, $evidence)
     'New tab palettes and reduced motion' = @('node', 'tests/arc_home_smoke.mjs', $browser, $evidence)
     'Saved wallpaper on both home pages' = @('node', 'tests/arc_home_smoke.mjs', $browser, $evidence, '--wallpaper')
@@ -49,8 +50,17 @@ try {
         $program, $arguments = $checks[$name]
         Write-Host $name
         $log = Join-Path $evidence ($name.Replace(' ', '-') + '.log')
-        & $program @arguments *> $log
-        $code = $LASTEXITCODE
+        # Windows PowerShell 5 wraps redirected native stderr as error records.
+        # unittest prints progress there even on success. Use the process exit
+        # code and still retain both streams in the evidence log.
+        Get-Command $program -ErrorAction Stop | Out-Null
+        try {
+            $ErrorActionPreference = 'Continue'
+            & $program @arguments *> $log
+            $code = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = 'Stop'
+        }
         if ($code -ne 0) {
             $failed += $name
             Write-Warning "$name exited with $code. See $log"

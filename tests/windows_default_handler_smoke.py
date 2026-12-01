@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import threading
+import time
 import uuid
 import winreg
 
@@ -54,6 +55,7 @@ def check(exe, scratch):
                                 forwarded.check_returncode()
                             assert seen.wait(12), (received, pages())
                             wait_for(lambda: url in pages())
+                            time.sleep(1)  # Let navigation and the singleton forwarding process settle.
                             raise RollbackFixture()
                 except RollbackFixture:
                     pass
