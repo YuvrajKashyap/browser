@@ -15,7 +15,7 @@ Use a dedicated checkout following the [Chromium Windows build instructions](htt
         if ($LASTEXITCODE) { throw "Failed to apply $name" }
     }
     gn gen out/Browsr
-    autoninja -j 4 -C out/Browsr chrome
+    autoninja -j 4 -C out/Browsr chrome notification_helper
 
 The patch changes Windows product and profile names on the pinned revision. Installer and OS service registration are still under development. Use a disposable user-data directory for local development. The workspace patch integrates the Windows Space shortcuts and a five-card recent-tab switcher into Chromium keyboard dispatch. Its browser tests cover Space wraparound and delayed activation on Ctrl release. The small standalone recent-tab test exercises ordering separately.
 

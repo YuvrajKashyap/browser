@@ -1,7 +1,7 @@
 diff --git a/chrome/browser/ui/views/commandbar/command_bar_view.cc b/chrome/browser/ui/views/commandbar/command_bar_view.cc
 --- a/chrome/browser/ui/views/commandbar/command_bar_view.cc
 +++ b/chrome/browser/ui/views/commandbar/command_bar_view.cc
-@@ -220,10 +220,12 @@
+@@ -220,10 +220,14 @@
    views::View::ConvertRectToTarget(browser_view->contents_container(), window,
                                     &contents_f);
    const gfx::Rect contents = gfx::ToEnclosingRect(contents_f);
@@ -13,7 +13,9 @@ diff --git a/chrome/browser/ui/views/commandbar/command_bar_view.cc b/chrome/bro
 +  const gfx::Size preferred = GetPreferredSize();
 +  const int width = std::min(preferred.width(), std::max(0, window->width() - 24));
 +  const int top = contents.y() + contents.height() / 4;
-+  SetBoundsRect(gfx::Rect((window->width() - width) / 2, top, width,
++  const gfx::Point center = views::View::ConvertPointFromScreen(
++      window, GetWidget()->GetWindowBoundsInScreen().CenterPoint());
++  SetBoundsRect(gfx::Rect(center.x() - width / 2, top, width,
 +                          std::min(preferred.height(), std::max(0, window->height() - top))));
  }
  

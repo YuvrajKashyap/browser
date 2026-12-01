@@ -1,0 +1,114 @@
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.cc
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+@@ -39,7 +39,12 @@
+ #include "ui/color/color_provider.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/views/border.h"
+-#include "ui/views/controls/button/label_button.h"
++#include "components/favicon/content/content_favicon_driver.h"
++#include "components/vector_icons/vector_icons.h"
++#include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/controls/button/button.h"
++#include "ui/views/controls/image_view.h"
++#include "ui/views/controls/label.h"
+ #include "ui/views/controls/scroll_view.h"
+ #include "ui/views/controls/textfield/textfield.h"
+ #include "ui/views/layout/box_layout.h"
+@@ -116,14 +121,31 @@
+ 
+ }  // namespace
+ 
+-// A result row: a LabelButton whose label is reachable, so the bar can set
+-// its type. LabelButton keeps label() protected.
+-class CommandBarView::ResultRow : public views::LabelButton {
+-  METADATA_HEADER(ResultRow, views::LabelButton)
++// Keep the action hint visible when a long page title is elided.
++class CommandBarView::ResultRow : public views::Button {
++  METADATA_HEADER(ResultRow, views::Button)
+ 
+  public:
+-  using views::LabelButton::LabelButton;
+-  views::Label* row_label() { return label(); }
++  ResultRow(PressedCallback callback, const std::u16string& title,
++            const std::u16string& hint, const ui::ImageModel& image)
++      : Button(std::move(callback)) {
++    GetViewAccessibility().SetName(title + u" — " + hint);
++    SetPreferredSize(gfx::Size(kBarWidth, kRowHeight));
++    SetFocusBehavior(FocusBehavior::ALWAYS);
++    auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
++        views::BoxLayout::Orientation::kHorizontal, gfx::Insets::VH(0, 14), 10));
++    auto* icon = AddChildView(std::make_unique<views::ImageView>(image));
++    icon->SetImageSize(gfx::Size(18, 18));
++    icon->SetCornerRadius(3);
++    auto* label = AddChildView(std::make_unique<views::Label>(title));
++    label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++    label->SetFontList(label->font_list().DeriveWithSizeDelta(kFontSizeDelta));
++    label->SetSubpixelRenderingEnabled(false);
++    layout->SetFlexForView(label, 1);
++    auto* action = AddChildView(std::make_unique<views::Label>(hint + u"  \u2192"));
++    action->SetEnabledColor(ui::kColorLabelForegroundSecondary);
++    action->SetSubpixelRenderingEnabled(false);
++  }
+ };
+ 
+ BEGIN_METADATA(CommandBarView, ResultRow)
+@@ -438,7 +460,10 @@
+     auto open_row = std::make_unique<ResultRow>(
+         base::BindRepeating(&CommandBarView::OpenTypedText,
+                             base::Unretained(this)),
+-        query + (search ? u"   —   Search" : edit_location_ ? u"   —   Go" : u"   —   Open"));
++        query, search ? u"Search" : edit_location_ ? u"Go" : u"Open",
++        ui::ImageModel::FromVectorIcon(search ? vector_icons::kSearchIcon
++                                             : vector_icons::kGlobeIcon,
++                                       ui::kColorLabelForeground, 18));
+     StyleRow(open_row.get(), true);
+     contents->AddChildView(std::move(open_row));
+   }
+@@ -446,10 +471,21 @@
+   for (const Result& result : results_) {
+     const std::u16string trailing =
+         result.space.empty() ? u"Switch to Tab" : result.space;
++    ui::ImageModel icon = ui::ImageModel::FromVectorIcon(
++        result.archive_id ? vector_icons::kHistoryIcon : vector_icons::kGlobeIcon,
++        ui::kColorLabelForeground, 18);
++    if (auto* tab = result.tab.Get()) {
++      if (auto* driver = favicon::ContentFaviconDriver::FromWebContents(tab->GetContents())) {
++        const gfx::Image favicon = driver->GetFavicon();
++        if (!favicon.IsEmpty()) {
++          icon = ui::ImageModel::FromImage(favicon);
++        }
++      }
++    }
+     auto row = std::make_unique<ResultRow>(
+         base::BindRepeating(&CommandBarView::GoTo, base::Unretained(this),
+                             result),
+-        result.title + u"   —   " + trailing);
++        result.title, trailing, icon);
+     StyleRow(row.get(), !typed_destination_.is_valid() && &result == &results_.front());
+     contents->AddChildView(std::move(row));
+   }
+@@ -457,13 +493,6 @@
+ }
+ 
+ void CommandBarView::StyleRow(ResultRow* row, bool chosen) {
+-  row->SetTextSubpixelRenderingEnabled(false);
+-  row->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+-  row->SetPreferredSize(gfx::Size(kBarWidth, kRowHeight));
+-  row->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 14)));
+-  row->row_label()->SetFontList(
+-      row->row_label()->font_list().DeriveWithSizeDelta(kFontSizeDelta));
+-  row->SetEnabledTextColors(ui::kColorLabelForeground);
+   if (chosen) {
+     // Resolved here rather than by id: the tint is the text colour at a low
+     // alpha, and a colour id cannot carry an alpha. Before the bar is in a
+--- a/chrome/browser/ui/views/commandbar/BUILD.gn
++++ b/chrome/browser/ui/views/commandbar/BUILD.gn
+@@ -26,6 +26,8 @@
+     "//chrome/browser/ui/spaces",
+     "//chrome/browser/ui/tabs:tab_strip",
+     "//components/omnibox/browser",
++    "//components/favicon/content",
++    "//components/vector_icons",
+     "//components/url_formatter",
+   ]
+ }

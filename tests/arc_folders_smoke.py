@@ -64,13 +64,14 @@ def main():
                             ("Restore", ["--restore-last-session"])):
             process = subprocess.Popen([str(args.executable), "--user-data-dir=" + str(profile),
                                         "--remote-debugging-port=0", "--force-renderer-accessibility", "--no-first-run",
-                                        "--no-default-browser-check", *flags])
+                                        "--disable-background-mode", "--no-default-browser-check", *flags])
             try:
                 subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
                                 "-File", str(Path(__file__).with_suffix(".ps1")),
                                 "-BrowserProcessId", str(process.pid), "-Phase", mode, "-Profile", str(profile),
                                 "-NewTabUrl", f"http://127.0.0.1:{server.server_port}/NativeToday"], check=True, timeout=100)
-                process.wait(timeout=20)
+                if process.wait(timeout=65) != 0:
+                    raise RuntimeError(f"Folder fixture did not exit cleanly after {mode}")
             finally:
                 if process.poll() is None:
                     process.terminate()

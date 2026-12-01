@@ -1,12 +1,15 @@
 """Exercise the Windows tab switcher and pinned-home action against loopback pages."""
 import argparse
+import base64
 from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
 import json
 from pathlib import Path
 import subprocess
 import tempfile
 import threading
+from PIL import Image
 
 
 class Page(BaseHTTPRequestHandler):
@@ -24,6 +27,10 @@ class Page(BaseHTTPRequestHandler):
         self.end_headers()
         html = "<title>" + name + "</title>"
         if name == "AnchorHome":
+            icon = io.BytesIO()
+            Image.new("RGB", (32, 32), (253, 35, 142)).save(icon, format="PNG")
+            encoded = base64.b64encode(icon.getvalue()).decode("ascii")
+            html += f'<link rel="icon" href="data:image/png;base64,{encoded}">'
             html += '<a href="/AnchorAway">Navigate inside this pin</a>'
         self.wfile.write(html.encode())
 
@@ -58,7 +65,8 @@ def main():
                                  "--browsr-import-workspace", "--browsr-import-launcher", "about:blank"])
         try:
             result = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-                            str(Path(__file__).with_suffix(".ps1")), "-BrowserProcessId", str(proc.pid)],
+                            str(Path(__file__).with_suffix(".ps1")), "-BrowserProcessId", str(proc.pid),
+                            "-CommandCapture", str(root / "command-window.png")],
                            timeout=120, creationflags=subprocess.CREATE_NO_WINDOW, text=True,
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             print(result.stdout, flush=True)

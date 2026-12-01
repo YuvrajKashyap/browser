@@ -34,7 +34,7 @@ $scale = [BrowsrResizeProbe]::GetDpiForWindow($hwnd)/96.0
 function Move-WithinFixture([int]$x,[int]$y) {
     $pt = New-Object BrowsrResizeProbe+Point
     $pt.x=$x; $pt.y=$y
-    if ([BrowsrResizeProbe]::GetForegroundWindow() -ne $hwnd -or
+    if ((![BrowsrFixtureFocus]::Select($hwnd, $BrowserProcessId)) -or
         [BrowsrResizeProbe]::GetAncestor([BrowsrResizeProbe]::WindowFromPoint($pt),2) -ne $hwnd) {
         throw 'Another window overlaps the synthetic sidebar.'
     }

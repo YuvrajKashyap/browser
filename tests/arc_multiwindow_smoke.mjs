@@ -41,6 +41,7 @@ function window(id, space, selected) {
 const left = window('one','a','left');
 const right = window('two','b','right');
 if (splits) {
+  left.platformData={windowMetrics:{isMaximized:true,lastLogicalSize:{width:1100,height:760}}};
   // Reverse the active pair's live pane order and focus its second member.
   left.contents.splitViewState.windowContentIDs = ['other', 'pane'];
   left.contents.windowContentSidebarItemMap.keysToValues.push('other','first-fallback');
@@ -112,6 +113,9 @@ try {
   await checkWindows();
   console.log('PASS two windows, selection and active Space, shared Favorites/pins, distinct Today tabs after reconciliation');
   if (splits) {
+    const {targetInfos}=await send('Target.getTargets');
+    const pane=targetInfos.find(t=>t.type==='page' && t.url===base+'/left');
+    await send('Target.activateTarget',{targetId:pane.targetId});
     execFileSync('python', ['-m','tests.arc_split_frame',String(proc.pid),root], {stdio:'inherit'});
   }
 } finally {

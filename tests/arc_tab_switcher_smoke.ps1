@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-param([Parameter(Mandatory)][int]$BrowserProcessId)
+param([Parameter(Mandatory)][int]$BrowserProcessId, [string]$CommandCapture)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'focus_fixture_window.ps1')
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
@@ -104,7 +104,29 @@ Chord 84
 $fieldBox=$uia::FocusedElement.Current.BoundingRectangle
 $windowBox=$window.Current.BoundingRectangle
 $offset=($fieldBox.Left+$fieldBox.Width/2)-($windowBox.Left+$windowBox.Width/2)
-if ([Math]::Abs($offset) -gt 35) { throw "Command field center differs from the window center by $offset physical pixels" }
+Write-Output "Command field '$($uia::FocusedElement.Current.Name)' at $fieldBox in window $windowBox (horizontal center offset $offset px)"
+if ($CommandCapture) {
+    $capture = @'
+import ctypes
+import sys
+from tests.arc_visual_smoke import print_window, windows
+
+pid, hwnd = map(int, sys.argv[1:3])
+if not any(h == hwnd and title.startswith('AnchorHome -') for h, title in windows(pid)):
+    raise RuntimeError('Expected the synthetic keyboard test window')
+ctypes.windll.user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
+image = print_window(hwnd)
+image.save(sys.argv[3])
+x, y, width, height = map(int, sys.argv[4:8])
+row_icon = image.crop((x, y, x + width, y + height))
+marker = (253, 35, 142)
+if not any(all(abs(a-b) < 12 for a, b in zip(color, marker))
+           for _, color in row_icon.getcolors(row_icon.width * row_icon.height)):
+    raise RuntimeError('The selected command suggestion did not paint its page favicon')
+'@
+    $capture | python - $BrowserProcessId $hwnd.ToInt64() $CommandCapture ([int]($fieldBox.Left-$windowBox.Left)) ([int]($fieldBox.Bottom-$windowBox.Top)) ([int]($fieldBox.Width/4)) ([int]($fieldBox.Height*2))
+    if ($LASTEXITCODE) { throw 'Could not capture the synthetic command field.' }
+}
 foreach ($letter in 'QUASARUNSEEN'.ToCharArray()) { Tap ([int]$letter) }
 [void](Wait-Until { Elements $types::Button | Where-Object {$_.Current.Name -match '^quasarunseen\s+.*Search$'} } 'An unfamiliar single word should use the profile search engine')
 Chord 65
@@ -201,3 +223,4 @@ try { Press 17 $true; Tap 9 } finally { [NativeTestInput]::keybd_event(17,0,2,[U
 Expect-Page 'Recent8'
 Write-Output 'PASS Escape canceled without changing tab or recency; a quick Ctrl+Tab returned to the previous tab'
 $window.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
+if ([Math]::Abs($offset) -gt 2) { throw "Command field center differs from the window center by $offset physical pixels" }

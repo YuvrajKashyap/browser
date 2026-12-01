@@ -79,9 +79,14 @@ if(stage==='away')location.href=REDIRECT;
                 with launched(exe, root, importing=first, extra_args=flags) as pages:
                     wait_for(lambda: any("/home" in page or "/signed-out" in page for page in pages()))
                     # Resolve only a window belonging to this disposable profile.
-                    hwnd = wait_for(lambda: next((h for h, t in windows(pages.browser_pid)
-                                                  if "Favorite glyph QA" in t), None))
-                    user32.ShowWindow(hwnd, 4)  # SW_SHOWNOACTIVATE
+                    def browser_window():
+                        for handle, _ in windows(pages.browser_pid):
+                            class_name = ctypes.create_unicode_buffer(128)
+                            user32.GetClassNameW(handle, class_name, len(class_name))
+                            if class_name.value == "Chrome_WidgetWin_1":
+                                return handle
+                    hwnd = wait_for(browser_window)
+                    user32.ShowWindow(hwnd, 4)  # A restored tab can still have its saved title.
                     def expect(label, name):
                         def measured():
                             frame = print_window(hwnd)

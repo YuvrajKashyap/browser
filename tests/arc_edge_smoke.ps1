@@ -144,9 +144,9 @@ function Click-FrameControl([string]$Pattern) {
 function Save-Frame([string]$Stage) {
     if (!$CaptureDirectory) { return }
     $capturePath = (Join-Path $CaptureDirectory "$Stage.png")
-    $job = Start-Process (Get-Command python).Source -WindowStyle Hidden -PassThru -Wait -ArgumentList @(
-        '-m', 'tests.arc_folded_capture', $process.Id, $handle.ToInt64(), ('"' + $capturePath + '"'))
-    if ($job.ExitCode -ne 0) { throw "The $Stage capture failed." }
+    Select-TestForeground
+    & python -m tests.arc_folded_capture $process.Id $handle.ToInt64() $capturePath
+    if ($LASTEXITCODE -ne 0) { throw "The $Stage capture failed." }
     Select-TestForeground
 }
 function Check-FramePair([string]$TogglePattern) {

@@ -43,7 +43,9 @@ function Get-Pages {
 function Send-FixtureKeys([string]$Keys) {
     [uint32]$owner = 0
     [void][EmptySpaceWindow]::GetWindowThreadProcessId([EmptySpaceWindow]::GetForegroundWindow(), [ref]$owner)
-    if ($owner -ne $process.Id) { throw 'Input stopped because focus left the fixture.' }
+    if ($owner -ne $process.Id -and ![BrowsrFixtureFocus]::Select($handle, $process.Id)) {
+        throw 'Input stopped because focus left the fixture.'
+    }
     [System.Windows.Forms.SendKeys]::SendWait($Keys)
 }
 function Test-BlankPage {

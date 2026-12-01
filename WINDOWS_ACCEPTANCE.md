@@ -12,6 +12,7 @@ Use the same Windows display scale and window bounds for each reference pair. Re
 - [x] Compare the running browser with the open Arc reference. The first measured frame placed content at (344,65). The revised frame placed it at (333,44) against (333,45) in the second reference.
 - [x] Measure the four Favorites row tops at 47, 127, 206 and 286 physical pixels on the revised open frame. Verify the normal green tile and Space background colors.
 - [x] Inspect complete anchored, folded, hover and reopened frames on installed build 825ab9d2 at 144 DPI. With the sidebar folded, the page insets were 9 px left, 48 px top, 6 px right and 3 px bottom. Each corner inset was 5 px on its first solid scanline. Revealing the overlay retained the 2550-DIP page width. The split button appeared beside Reload and requires a follow-up comparison.
+- [x] On 0f34000a, remeasured the folded fixture after subtracting the 11-pixel invisible Windows resize margin on each side. Its visible left/top/right/bottom insets were 9/48/6/3 px. The corresponding center scanlines of the supplied folded Arc crop reached the first dark border pixel at 10/48/5/3 px. Different crop bounds leave a one-pixel uncertainty on the horizontal pair. All four first-solid-scanline corner insets in the fixture measured 5 px. Verified the split control at the trailing end of the toolbar in anchored and folded states.
 - [ ] Compare all four viewport corners, the left and right gutters, the bottom mat and any separator stroke in both sidebar states.
 - [ ] Check the temporary Arc menu glyph against the supplied screenshot. Keep it independently replaceable with the owner's future Browsr artwork.
 - [ ] Measure menu, sidebar toggle, Back, Forward and Reload separately. Check normal, disabled, hovered, pressed and keyboard-focused appearance. Click both top-left controls with the sidebar closed.
@@ -67,6 +68,16 @@ Use the same Windows display scale and window bounds for each reference pair. Re
 - [ ] Complete final checks on the same installed package, record failures and retests, and verify the daily shortcut uses the intended profile. Check update, external URL handling and crash recovery separately.
 
 ## Evidence
+
+The 0f34000a installation passed the two-window maximized split fixture (60.2% against a saved 60%), timed archive across restart, workspace recovery, and delivery of a website notification under Browsr. The keyboard run passed existing-tab and archive search, recent-tab traversal and cancellation, and pinned-home navigation. That same run measured the command field 166 physical pixels right of center in a restored window.
+
+Isolated desktop reruns confirmed the empty Space and explicit home, the Add tooltip, and twelve Favorites reflowing from three columns to four. Imported Favorite artwork survived a live icon update, an off-site redirect and a legacy profile restart. With the sidebar folded, all four hover trials kept the page at 2,550 logical pixels wide. Reanchoring restored its original 2,335-pixel width. The secure address check read the complete rendered host, HTTPS path and local file path.
+
+On d699d475 the same restored window placed the command field within one physical pixel of the window center. The keyboard and pin-home sequence passed again. Inspection of both new-tab documents confirmed a light Browsr wordmark on their dark backgrounds. The wordmark now follows the theme's foreground color.
+
+On 188b1f46, the installed command overlay displayed a fixture page's distinctive favicon in its result row. The title and action occupied opposite ends of the row, and all keyboard checks passed with a one-pixel center offset. Both new-tab documents passed the theme, contrast and motion checks. The installed Settings accessibility tree included About Browsr.
+
+After the daily profile closed normally, its portable workspace export passed verification for all four included files. A separate offline restore opened all 63 browser tabs. Fifty-nine current addresses exactly matched the original transfer including duplicates. Four had advanced from mail, calendar or task Favorites to their providers' public landing or sign-in addresses in the saved session. The original pin homes were verified during import. Neither export nor the recovery check required copying account sessions.
 
 The private Arc behavior recordings and frame references are indexed in the local project notes. The synthetic acceptance runner is in [tools/verify_windows.ps1](tools/verify_windows.ps1). The direct Chromium revision and ordered changes are in [CHROMIUM_REVISION](CHROMIUM_REVISION) and [patches/series](patches/series).
 

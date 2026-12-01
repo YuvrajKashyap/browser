@@ -51,8 +51,14 @@ try {
         const root = document.querySelector('ntp-app')?.shadowRoot || document;
         const scene = root.querySelector('.browsr-home-scene');
         if (!scene || !scene.querySelector('.sun')) return null;
+        const name = root.querySelector('.browsr-home-name');
+        const palette = document.createElement('span');
+        palette.style.color = 'var(--ntp-theme-text-color, var(--color-new-tab-page-most-visited-foreground, CanvasText))';
+        name.after(palette);
+        const themeColor = getComputedStyle(palette).color;
+        palette.remove();
         return {width: scene.getBoundingClientRect().width, parts: scene.children.length,
-          brand: root.querySelector('.browsr-home-name')?.textContent,
+          brand: name.textContent, wordmarkColor: getComputedStyle(name).color, themeColor,
           motion: getComputedStyle(scene.querySelector('.sun')).animationName,
           display: getComputedStyle(scene).display};
       })()`;
@@ -68,6 +74,7 @@ try {
       }
       assert.equal(state?.parts,3,route);
       assert.equal(state.brand,'Browsr',route);
+      assert.equal(state.wordmarkColor,state.themeColor,route+' wordmark follows the page theme');
       assert.equal(state.width,106,route);
       await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
       assert.equal((await inspect()).motion,'none');
@@ -79,6 +86,22 @@ try {
     } finally { tab.close(); }
   }
   console.log('Home captures:',profile);
+  const settingsTarget = await (await fetch(base+'/json/new?'+encodeURIComponent('chrome://settings/help'),
+      {method:'PUT'})).json();
+  const settings = await connect(settingsTarget.webSocketDebuggerUrl);
+  try {
+    await settings.send('Accessibility.enable');
+    let labels = [];
+    for (let attempt = 0; attempt < 75; ++attempt) {
+      const tree = await settings.send('Accessibility.getFullAXTree');
+      labels = tree.nodes.filter(node => !node.ignored).map(node => node.name?.value || '');
+      if (labels.some(label => /about browsr/i.test(label))) break;
+      await delay(100);
+    }
+    assert.ok(labels.some(label => /about browsr/i.test(label)), 'Settings should show About Browsr');
+    assert.ok(!labels.some(label => /^about (chromium|google chrome)$/i.test(label)));
+    console.log('PASS installed Settings exposes About Browsr');
+  } finally { settings.close(); }
 } finally {
   if (browser) await browser.send('Browser.close').catch(() => {});
   const timer = setTimeout(() => child.kill(),15000);

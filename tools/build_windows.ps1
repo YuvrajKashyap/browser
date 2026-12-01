@@ -63,7 +63,7 @@ try {
         )
     }
     Invoke-Checked gn.bat @('gen','out/Browsr')
-    Invoke-Checked autoninja.bat @('-j','4','-C','out/Browsr','chrome')
+    Invoke-Checked autoninja.bat @('-j','4','-C','out/Browsr','chrome','notification_helper')
 } finally {
     Pop-Location
 }

@@ -7,7 +7,7 @@ diff --git a/ui/webui/resources/css/browsr_home_scene.css b/ui/webui/resources/c
  }
 +
 +.browsr-home-name {
-+  color: inherit;
++  color: var(--ntp-theme-text-color, var(--color-new-tab-page-most-visited-foreground, CanvasText));
 +  font: 600 clamp(32px, 4vw, 48px)/1.1 system-ui, sans-serif;
 +  letter-spacing: -.045em;
 +  margin: 0 0 28px;
