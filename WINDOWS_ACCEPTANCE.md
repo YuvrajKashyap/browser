@@ -79,6 +79,8 @@ On 188b1f46, the installed command overlay displayed a fixture page's distinctiv
 
 After the daily profile closed normally, its portable workspace export passed verification for all four included files. A separate offline restore opened all 63 browser tabs. Fifty-nine current addresses exactly matched the original transfer including duplicates. Four had advanced from mail, calendar or task Favorites to their providers' public landing or sign-in addresses in the saved session. The original pin homes were verified during import. Neither export nor the recovery check required copying account sessions.
 
+All 19 checks in the Windows acceptance runner passed on installed package 188b1f46 across the suite and one isolated retest. The populated-window test stopped when the physical pointer left the fixture during the suite. On the rerun it captured the complete populated frame, read the Add tooltip and verified the resize breakpoint. The daily Start shortcut subsequently opened this package with the intended profile. The maximized daily-window capture showed the green Space, the twelve Favorites, saved sidebar and signed-out web page. The broader interaction and visual checklist above remains open.
+
 The private Arc behavior recordings and frame references are indexed in the local project notes. The synthetic acceptance runner is in [tools/verify_windows.ps1](tools/verify_windows.ps1). The direct Chromium revision and ordered changes are in [CHROMIUM_REVISION](CHROMIUM_REVISION) and [patches/series](patches/series).
 
 The comparison notes trace [frame behavior](docs/stedding-frame.md), [workspace behavior](docs/stedding-workspace.md) and [keyboard commands](docs/stedding-commands.md) to the inspected Stedding revision.
