@@ -73,3 +73,31 @@ class ArcMigrationTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no verified Chromium"):
             stage(archived_preview, self.root / "out", [1], include_chromium=True)
         self.assertFalse((self.root / "out").exists())
+
+    def test_unverified_session_mapping_keeps_duplicate_homes_and_private_history_out(self):
+        from tools.arc_migrate import preview, stage
+        home = "https://example.test/start"
+        tab = {"data": {"tab": {"savedURL": home}}}
+        block = {"spaces": ["s", {"profile": {"default": {}}, "containerIDs": ["pinned", "pins"]}],
+                 "items": ["pins", {"childrenIds": ["a", "b"]}, "a", tab, "b", tab]}
+        self.sidebar.write_text(json.dumps({"sidebar": {"containers": [block]}}), encoding="utf-8")
+        mapping = []
+        for item, kind in (("a", "normal"), ("b", "normal"), ("a", "private")):
+            browser = {"windowID": "window-" + kind, "contextID": {"profile": {"default": {}}, "contextType": {kind: {}}}}
+            mapping.extend([{"itemId": item, "browser": browser}, 7])
+        (self.source / "StorableSessionRestorationData.json").write_text(json.dumps(
+            {"version": 1, "mapping": {"keysToValues": mapping}}), encoding="utf-8")
+        profile = self.source / "User Data" / "Default"
+        journals = profile / "Sessions"
+        journals.mkdir(parents=True)
+        sensitive = "https://private.example.test/redirect?state=synthetic"
+        # A recently closed entry and chronological visits cannot identify a live pin.
+        (journals / "Tabs_123").write_bytes(b"SNSS" + sensitive.encode())
+        (profile / "History").write_bytes(sensitive.encode())
+        frozen = preview(self.source, self.scratch)
+        self.assertEqual([(t["source"], t["home"], t["url"]) for t in frozen.transfers[0]["tabs"]],
+                         [("a", home, home), ("b", home, home)])
+        staged, = stage(frozen, self.root / "out", [1])
+        self.assertNotIn(sensitive, (staged / "Browsr import.json").read_text(encoding="utf-8"))
+        self.assertIn("recently closed tabs", (staged / "Workspace inventory.txt").read_text(encoding="utf-8"))
+        self.assertFalse((staged / "Default").exists())

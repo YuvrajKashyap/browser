@@ -162,22 +162,24 @@ def split_transfers(nodes, sections, tabs):
         if not isinstance(data, dict):
             fallback[identity] = "Unrecognized split layout"
             continue
-        explicit = data.get("paneIDs")
-        order = explicit if isinstance(explicit, list) and len(explicit) == 2 and (
-            explicit == children or explicit == children[::-1]) else children
-        axis = data.get("layoutOrientation", data.get("orientation", data.get("axis", "horizontal")))
+        order = data.get("paneIDs", children)
+        if order != children and order != children[::-1]:
+            fallback[identity] = "Pane order does not match the listed children"
+            continue
+        axis = next((data[key] for key in ("layoutOrientation", "orientation", "axis", "layout")
+                     if key in data), "horizontal")
         if isinstance(axis, dict) and len(axis) == 1:
             axis = next(iter(axis))
         ratio = data.get("ratio", 0.5)
         factors = data.get("itemWidthFactors")
-        if factors:
+        if "itemWidthFactors" in data:
             if isinstance(factors, dict) and "keysToValues" in factors:
                 factors = factors["keysToValues"]
             if isinstance(factors, list) and len(factors) == 4 and all(
                     isinstance(key, str) for key in factors[::2]):
                 factors = dict(zip(factors[::2], factors[1::2]))
-            if isinstance(factors, dict):
-                factors = [factors.get(key) for key in order]
+            if isinstance(factors, dict) and set(factors) == set(order):
+                factors = [factors[key] for key in order]
             if not isinstance(factors, list) or len(factors) != 2 or not all(
                     type(n) in (int, float) and 0 < n <= 1e100 for n in factors):
                 fallback[identity] = "Unrecognized pane width factors"
@@ -209,6 +211,16 @@ def build_transfer(workspace, selected_space=None):
     items = workspace["items"]
     sections, nodes, omitted_edges, record_status = [], {}, [], {}
     other_profile_roots, unknown_section_roots = [], []
+    # Some older pinned folders list only part of their contents. A stale
+    # parent hint must never take precedence over another explicit placement.
+    listed = {child for item in items.values() for child in item["children"]}
+    listed.update(root["item"] for space in by_id.values() for root in space["roots"])
+    listed.update(root["item"] for root in workspace["favorites"])
+    unlisted_by_parent = {}
+    for child, item in items.items():
+        owner = item.get("parent")
+        if isinstance(owner, str) and owner != child and child not in listed:
+            unlisted_by_parent.setdefault(owner, []).append(child)
 
     def collect(root, kind, space):
         stack = [(root, None)]
@@ -255,7 +267,13 @@ def build_transfer(workspace, selected_space=None):
             elif parent is not None and node_kind not in ("itemContainer", "folder", "split"):
                 record_status[identity] = "held"
                 held[identity] = "container preserved in source backup"
-            stack.extend((child, identity) for child in reversed(item["children"]))
+            children = item["children"]
+            if kind == "pin" and (parent is None or node_kind == "folder"):
+                inferred = unlisted_by_parent.get(identity)
+                if inferred:
+                    node["inferredChildren"] = inferred
+                    children = [*children, *inferred]
+            stack.extend((child, identity) for child in reversed(children))
 
     for entry in by_id.values():
         if entry["profile"] != profile:

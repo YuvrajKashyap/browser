@@ -17,7 +17,7 @@ def run(browser=None, initial_source=None):
     frame.columnconfigure(0, weight=1)
     frame.rowconfigure(4, weight=1)
     source = tk.StringVar(value=str(initial_source or default_arc_folder() or ""))
-    status = tk.StringVar(value="Choose your Arc folder or a previously verified workspace ZIP.")
+    status = tk.StringVar(value="Choose your Arc folder, verified workspace ZIP or Arc Markdown export.")
     extras = tk.BooleanVar(value=False)
     ttk.Label(frame, text="Import from Arc", font=("Segoe UI", 17, "bold")).grid(sticky="w")
     ttk.Label(frame, text=SCOPE, wraplength=760).grid(row=1, sticky="ew", pady=(5, 12))
@@ -33,6 +33,9 @@ def run(browser=None, initial_source=None):
         def enable():
             for button in buttons:
                 button.state(["!disabled"] if not busy else ["disabled"])
+            if not verified or not any(verified.profile_folders):
+                check.state(["disabled"])
+                extras.set(False)
             stage_button.state(["!disabled"] if not busy and verified and tree.selection() else ["disabled"])
             selected = tree.selection()
             open_button.state(["!disabled"] if not busy and len(selected) == 1
@@ -78,18 +81,20 @@ def run(browser=None, initial_source=None):
                         card["folders"], card["splits"], card["archive"], held))
                 tree.selection_set(tree.get_children())
                 missing = " Missing source files: " + ", ".join(result.missing) if result.missing else ""
-                status.set("Preview verified. Select profiles to stage, then choose a new destination." + missing)
+                status.set(" ".join(["Preview verified.", *result.notes,
+                                     "Select profiles to stage, then choose a new destination."]) + missing)
             scratch = Path(tempfile.mkdtemp(dir=tmp))
             task("Verifying the workspace…", lambda: preview(Path(path), scratch), show)
 
         def choose_folder():
             load(filedialog.askdirectory(title="Choose the Arc workspace folder", parent=window))
 
-        def choose_zip():
-            load(filedialog.askopenfilename(title="Choose a verified Arc workspace ZIP",
-                 filetypes=[("Workspace ZIP", "*.zip")], parent=window))
+        def choose_file():
+            load(filedialog.askopenfilename(title="Choose an Arc export or workspace backup",
+                 filetypes=[("Arc exports and backups", "*.md *.zip"), ("Arc Markdown export", "*.md"),
+                            ("Workspace ZIP", "*.zip")], parent=window))
 
-        for i, (label, action) in enumerate([("Arc folder…", choose_folder), ("Workspace ZIP…", choose_zip)]):
+        for i, (label, action) in enumerate([("Arc folder…", choose_folder), ("Export or ZIP…", choose_file)]):
             button = ttk.Button(source_row, text=label, command=action)
             button.grid(row=0, column=i + 1, padx=(5, 0))
             buttons.append(button)

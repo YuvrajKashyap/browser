@@ -1,9 +1,36 @@
 import unittest
 
 from tools.arc_import import inspect_workspace
+from tools.arc_transfer import build_transfer
 
 
 class ArcImportTest(unittest.TestCase):
+    def test_parent_only_legacy_pins_append_after_listed_children(self):
+        def tab(identity, parent, **metadata):
+            return {"id": identity, "parentID": parent, "data": {"tab": {
+                "savedURL": "https://example.test/" + identity, **metadata}}}
+
+        records = [
+            {"id": "pins", "childrenIds": ["folder"]}, {"id": "loose", "childrenIds": ["explicit"]},
+            {"id": "folder", "data": {"list": {}}, "childrenIds": ["one"]},
+            tab("two", "folder", savedMuteStatus="mute"), tab("three", "folder", savedMuteStatus="allowAudio"),
+            tab("one", "folder"), tab("explicit", "folder"), tab("archived", "loose")]
+        for modern in (True, False):
+            with self.subTest(modern=modern):
+                space = {"id": "home", ("newContainerIDs" if modern else "containerIDs"):
+                         ([{"pinned": {}}, "pins", {"unpinned": {}}, "loose"] if modern else
+                          ["pinned", "pins", "unpinned", "loose"])}
+                block = {"spaces": [space] if modern else ["home", space], "items": records if modern else
+                         [v for r in records for v in (r["id"], r)]}
+                transfer = build_transfer(inspect_workspace({"sidebar": {"containers": [block]}}, None))
+                self.assertEqual(transfer["hierarchy"]["items"]["folder"]["children"], ["one", "two", "three"])
+                self.assertEqual(transfer["record_status"]["archived"], "unassigned")
+                self.assertEqual([(t["source"], t["kind"], t.get("muted")) for t in transfer["tabs"]],
+                                 [("one", "pin", None), ("two", "pin", True), ("three", "pin", False),
+                                  ("explicit", "today", None)])
+                self.assertEqual(transfer["selected"], None)
+                self.assertEqual(transfer["tabs"][0]["url"], transfer["tabs"][0]["home"])
+
     def test_id_bearing_record_lists_and_mixed_container_eras(self):
         sidebar = {"sidebar": {"containers": [{
             "spaces": [{"id": "work", "newContainerIDs": [{"pinned": {}}, "pins"],

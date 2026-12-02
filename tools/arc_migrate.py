@@ -1,7 +1,7 @@
 """Preview and stage a Windows Arc workspace for Browsr."""
 import argparse
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
 import json
 import os
@@ -50,6 +50,7 @@ class Preview:
     transfers: list
     missing: list
     profile_folders: list
+    notes: list = field(default_factory=list)
 
 
 def chromium_profile(source, profile):
@@ -71,8 +72,23 @@ def chromium_profile(source, profile):
 
 def preview(source, scratch):
     source = source.resolve(strict=True)
-    frozen = scratch / "Arc workspace.zip"
-    if source.is_dir():
+    markdown = source.is_file() and source.suffix.casefold() == ".md"
+    frozen = scratch / ("Arc Data Export.md" if markdown else "Arc workspace.zip")
+    notes = []
+    if markdown:
+        from tools.arc_markdown import read_export
+        shutil.copyfile(source, frozen)
+        if digest(source) != digest(frozen):
+            raise ValueError("The Markdown file changed while it was being copied. Refresh the preview.")
+        workspace, held_lines = read_export(frozen)
+        notes = ["Arc for Windows groups links under Favorites in each Space. Those links are staged as "
+                 "per-Space pins, in source order, including duplicates. The export does not distinguish "
+                 "shared Favorites from ordinary pins or Today links in that list.",
+                 "The original Arc folder can restore more. Markdown omits original IDs, profile assignments, "
+                 "Space themes, window state, history, archive, and separate current addresses. "
+                 "Bare links have no saved title. Unrecognized lines are retained in the source backup."]
+        missing = []
+    elif source.is_dir():
         if not (source / FILES[0]).is_file():
             raise ValueError("Choose the Arc folder containing StorableSidebar.json.")
         manifest = snapshot(source, frozen)
@@ -82,14 +98,17 @@ def preview(source, scratch):
                 raise ValueError("Arc changed its workspace during preview. Refresh the preview to try again.")
     else:
         shutil.copyfile(source, frozen)
-    documents = scratch / "verified"
-    manifest = restore(frozen, documents)
-
-    def read(name):
-        file = documents / name
-        return json.loads(file.read_bytes()) if file.is_file() else None
-
-    workspace = inspect_workspace(read(FILES[0]), read("StorableArchiveItems.json"), read("StorableWindows.json"))
+    if not markdown:
+        documents = scratch / "verified"
+        manifest = restore(frozen, documents)
+        missing = manifest["missing"]
+        def read(name):
+            file = documents / name
+            return json.loads(file.read_bytes()) if file.is_file() else None
+        workspace = inspect_workspace(read(FILES[0]), read("StorableArchiveItems.json"), read("StorableWindows.json"))
+        notes.append("Tabs open at the addresses saved in Arc’s sidebar. This importer cannot verify "
+                     "a later address reached through navigation or a redirect. It does not infer one "
+                     "from browsing history or recently closed tabs.")
     cards, transfers, profiles, folders = [], [], [], []
     for space in workspace["spaces"]:
         profile = space["profile"]
@@ -97,6 +116,9 @@ def preview(source, scratch):
             continue
         profiles.append(profile)
         transfer = build_transfer(workspace, space["id"])
+        if markdown:
+            transfer["held"].update(held_lines)
+            transfer["record_status"].update(dict.fromkeys(held_lines, "held"))
         if source.is_dir():
             add_sidebar_icons(transfer["tabs"], source / "SidebarItemsFaviconCache")
         counts = Counter(tab["kind"] for tab in transfer["tabs"])
@@ -108,10 +130,13 @@ def preview(source, scratch):
         label = details.get("directoryBasename") if isinstance(details, dict) else None
         if not isinstance(label, str) or not label:
             label = "Default" if isinstance(profile, dict) and "default" in profile else "Arc profile"
+        if markdown:
+            label = "Markdown export"
         cards.append({"number": len(cards) + 1, "profile": label,
                       "spaces": [s["name"] or "Untitled Space" for s in transfer["spaces"]],
                       "favorites": counts["favorite"], "pins": counts["pin"], "today": counts["today"],
                       "folders": hierarchy["folder"], "splits": hierarchy["split"], "archive": len(transfer["archive"]),
+                      "native_splits": len(transfer["split_pairs"]), "retained_splits": len(transfer["split_fallbacks"]),
                       "held_sidebar": section_status["held"] + section_status["unknown_section"],
                       "unassigned_sidebar": section_status["unassigned"],
                       "held_archive": archive_status["held"] + archive_status["unassigned"],
@@ -120,7 +145,7 @@ def preview(source, scratch):
         folders.append(chromium_profile(source, profile))
     if not cards:
         raise ValueError("The verified workspace contains no Spaces.")
-    return Preview(source, frozen, digest(frozen), cards, transfers, manifest["missing"], folders)
+    return Preview(source, frozen, digest(frozen), cards, transfers, missing, folders, notes)
 
 
 def stage(frozen, destination, numbers, include_chromium=False):
@@ -134,7 +159,7 @@ def stage(frozen, destination, numbers, include_chromium=False):
     with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
         staged = Path(temp) / "profiles"
         staged.mkdir()
-        backup = staged / "Arc workspace.zip"
+        backup = staged / frozen.zip_path.name
         shutil.copyfile(frozen.zip_path, backup)
         if digest(backup) != frozen.checksum:
             raise ValueError("The backup differs from the verified preview.")
@@ -160,9 +185,15 @@ def stage(frozen, destination, numbers, include_chromium=False):
                                      "Use the original Arc folder or stage the workspace only.")
                 summary["chromium"] = stage_chromium_files(original, path)
                 summary["extensions_on_disk"] = extension_inventory(original)
-            (path / "Workspace inventory.txt").write_text(workspace_inventory(transfer, summary), encoding="utf-8")
+            inventory = workspace_inventory(transfer, summary)
+            if frozen.notes:
+                inventory += "\n" + "\n".join(frozen.notes) + "\n"
+            (path / "Workspace inventory.txt").write_text(inventory, encoding="utf-8")
             summaries.append(summary)
         report = {"profiles": summaries, "backup_sha256": frozen.checksum, "missing_source_documents": frozen.missing}
+        if frozen.notes:
+            report["notes"] = frozen.notes
+            report["source_backup"] = backup.name
         (staged / "Import summary.json").write_text(json.dumps(report, ensure_ascii=False, indent=2),
                                                      encoding="utf-8")
         staged.rename(destination)
@@ -189,6 +220,9 @@ def workspace_inventory(transfer, summary):
     if transfer["held"]:
         rows.extend(["", "Sidebar records retained in the source backup"])
         rows.extend(f"  {line(key)} · {line(reason)}" for key, reason in transfer["held"].items())
+    if transfer["split_fallbacks"]:
+        rows.extend(["", "Split layouts retained as separate tabs"])
+        rows.extend(f"  {line(key)} · {line(reason)}" for key, reason in transfer["split_fallbacks"].items())
     if "extensions_on_disk" in summary:
         rows.extend(["", "Extension inventory for manual reinstallation"])
         rows.extend(f"  {line(e.get('name'))} · {line(e.get('version'))} · {e['id']}"
@@ -200,6 +234,7 @@ def describe(card):
     return (f"{card['number']}. {card['profile']} — {', '.join(card['spaces'])}\n"
             f"   {card['favorites']} Favorites, {card['pins']} pins, {card['today']} Today, "
             f"{card['folders']} folders, {card['splits']} split groups, {card['archive']} archived links\n"
+            f"   {card['native_splits']} native split pairs, {card['retained_splits']} layouts retained separately\n"
             f"   {card['held_sidebar']} held sidebar records, {card['unassigned_sidebar']} unassigned sidebar records, "
             f"{card['held_archive']} held or unassigned archive records, {card['omitted_edges']} omitted references")
 
@@ -218,7 +253,7 @@ def main():
     actions = parser.add_subparsers(dest="action")
     for action in ("preview", "stage"):
         sub = actions.add_parser(action)
-        sub.add_argument("--source", type=Path, help="Arc folder or verified workspace ZIP")
+        sub.add_argument("--source", type=Path, help="Arc folder, verified workspace ZIP or Arc Markdown export")
         if action == "stage":
             sub.add_argument("--destination", type=Path, required=True, help="A new private local folder")
             sub.add_argument("--include-chromium", action="store_true", help="Also stage matching bookmarks, history and download records")
@@ -226,7 +261,7 @@ def main():
             selection.add_argument("--profiles", type=int, nargs="+", metavar="NUMBER")
             selection.add_argument("--all", action="store_true")
     gui = actions.add_parser("gui", help="Open the Arc profile picker")
-    gui.add_argument("--source", type=Path, help="Preselect an Arc folder or workspace ZIP")
+    gui.add_argument("--source", type=Path, help="Preselect an Arc folder, workspace ZIP or Markdown export")
     gui.add_argument("--browser", type=Path, help="Use this built or installed Browsr executable")
     launch = actions.add_parser("open", help="Explicitly open the live pages from one staged profile")
     launch.add_argument("--browser", required=True, type=Path)
@@ -240,10 +275,12 @@ def main():
     if args.source is None:
         args.source = default_arc_folder()
     if args.source is None:
-        parser.error("Select the Arc folder or workspace ZIP with --source.")
+        parser.error("Select an Arc folder, workspace ZIP or Markdown export with --source.")
     with tempfile.TemporaryDirectory() as temp:
         frozen = preview(args.source, Path(temp))
         print(SCOPE)
+        for note in frozen.notes:
+            print(note)
         for card in frozen.cards:
             print(describe(card))
         if frozen.missing:

@@ -62,7 +62,7 @@ The version manifest hashes the importer, its local runtime and the licenses alo
 
 ## Import an Arc workspace on Windows
 
-Double-click **Import Arc Workspace.cmd** from the repository. The picker detects Arc's local workspace and also accepts a saved workspace ZIP. It shows the Spaces, Favorites, pins, Today tabs and archive counts for each profile. Choose a fresh destination. Staging saves a verified copy of the source documents and keeps live pages closed until you open the staged profile with Browsr.
+Double-click **Import Arc Workspace.cmd** from the repository. The picker detects Arc's local workspace and also accepts a saved workspace ZIP or Arc’s official Markdown export. The original workspace provides the most detail. The Windows Markdown export can group shared Favorites, pins and Today links together under “Favorites” in each Space. Browsr preserves those links as per-Space pins, including duplicates and their original order. The preview shows counts and source limitations. Choose a fresh destination. Staging saves a verified copy of the source documents and keeps live pages closed until you open the staged profile with Browsr.
 
 The optional Chromium profile import includes standard bookmarks when present and a consistent copy of browsing history and download records. Sign-ins and downloaded files require separate handling. Archive links and imported folder and split groups appear under **Other bookmarks â†’ Arc Library**. Split groups in the Library retain their member links and order. The importer maps supported two-page groups to Chromium split views. More complex layouts retain their ordered links in the Library.
 

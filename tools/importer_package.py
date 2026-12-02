@@ -5,7 +5,7 @@ import sys
 import zipfile
 
 
-MODULES = ("arc_appearance", "arc_history_transfer", "arc_icons", "arc_import", "arc_migrate",
+MODULES = ("arc_appearance", "arc_history_transfer", "arc_icons", "arc_import", "arc_markdown", "arc_migrate",
            "arc_migrate_window", "arc_profiles", "arc_snapshot", "arc_transfer")
 
 
