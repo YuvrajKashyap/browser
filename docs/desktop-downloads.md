@@ -11,7 +11,7 @@ To create a candidate, build and install from the same committed source tree and
     python -m tools.package_windows_download C:/path/to/install.json C:/path/to/downloads
     python -m tests.windows_download_smoke C:/path/to/downloads/Browsr-<version>-<id>-windows-x64.zip C:/path/to/scratch
 
-The smoke installs through the EXE into a temporary directory containing spaces, repeats through the extracted ZIP, launches the installed sandbox against a loopback page and checks that a modified runtime fails installation. The sibling SHA-256 file covers both downloads. Verify the appropriate entry with `Get-FileHash -Algorithm SHA256`. The packager creates an unsigned setup binary. A publisher that signs it must regenerate the checksum for the signed file.
+The smoke installs the EXE and ZIP into separate temporary directories and launches each installed sandbox against a loopback page. It also checks that the ZIP can update the EXE installation and that a modified runtime fails installation. The sibling SHA-256 file covers both downloads. Verify the appropriate entry with `Get-FileHash -Algorithm SHA256`. The packager creates an unsigned setup binary. A publisher that signs it must regenerate the checksum for the signed file.
 
 ## macOS on Apple Silicon and Intel
 

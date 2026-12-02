@@ -23,20 +23,25 @@ def check(archive, scratch):
         args = [package / "runtime/arc-importer/pythonw.exe", "-I", "-B", package / "setup/install_download.py",
                 "--quiet", "--destination", root / "Application", "--shortcut", root / "Browsr.lnk", "--profile", profile]
         receipts = [root / "first.json", root / "second.json"]
-        # Install from the standalone EXE, then update from the extracted ZIP.
+        # Verify the EXE installation before any ZIP route can affect its result.
         subprocess.run([archive.with_suffix(".exe"), *args[4:], "--evidence", receipts[0]],
                        check=True, timeout=300)
-        subprocess.run([*args, "--evidence", receipts[1]], check=True, timeout=240)
-        if json.loads(receipts[0].read_bytes()) != json.loads(receipts[1].read_bytes()):
-            raise ValueError("Reinstall changed the verified destination")
-        result = verify(receipts[0], scratch)
+        results = {"setup": verify(receipts[0], scratch)}
+        zip_args = [*args[:4], "--quiet", "--destination", root / "ZIP Application",
+                    "--shortcut", root / "ZIP Browsr.lnk", "--profile", root / "ZIP Profile"]
+        subprocess.run([*zip_args, "--evidence", receipts[1]], check=True, timeout=240)
+        results["zip"] = verify(receipts[1], scratch)
+        update = root / "update.json"
+        subprocess.run([*args, "--evidence", update], check=True, timeout=240)
+        if json.loads(receipts[0].read_bytes()) != json.loads(update.read_bytes()):
+            raise ValueError("The ZIP update changed the verified EXE destination")
         # Reject a changed payload before repointing the already installed shortcut.
         modified = package / "runtime/arc-importer/importer.zip"
         with modified.open("ab") as stream:
             stream.write(b"changed fixture")
         if subprocess.run(args, timeout=240).returncode == 0:
             raise ValueError("A modified download installed successfully")
-        return result
+        return results
 
 
 if __name__ == "__main__":
