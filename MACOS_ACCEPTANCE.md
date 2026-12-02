@@ -31,4 +31,10 @@ In a Chromium checkout built with the Mac overlay, run the native keyboard mappi
 
 Before marking either Mac download verified, exercise the real menu, keyboard and trackpad on that architecture. Compare the open, folded and temporarily revealed sidebar with Arc on macOS, including traffic lights, fullscreen and the menu bar. Test selected Favorite artwork, pin-home reset after navigation, keyboard release and cancellation, four split directions, native permissions and notification attribution. Confirm a new tab can reach Meadow, reduced motion works, and an empty Space stays distinct. Verify that a native launch opens the expected profile and that installing it beside Chromium leaves both profiles independent.
 
-The Windows reference screenshots do not establish matching Mac geometry. Windows uses a separate packaged Arc importer. The Mac sidebar currently opens Chromium's browser import settings; reading an Arc export through Browsr's offline tools and staging a workspace are separate paths.
+The Windows screenshots establish target behavior. Mac geometry, system dialogs and pointer behavior still need comparison with Arc running on a Mac.
+
+## Importing Arc data on Mac
+
+Open the Browsr logo menu and choose **Import from Another Browser → Arc Workspace…**. The bundled importer previews an Arc Markdown export or a verified Windows Arc workspace ZIP and lists the Spaces and roles recovered from it. Markdown records the links under each heading. Favorites grouped by Space become pins in that Space. Profile ownership, live addresses and authenticated sessions cannot be reconstructed from Markdown. A separately exported Easels ZIP can be saved as a collection with its original bytes.
+
+Choose a new destination and open a staged profile to use its own Browsr data directory. **Open saved workspace…** reopens a profile from an existing import. **Other Browsers…** opens Chromium's ordinary browser import settings. Native Mac Arc profile folders require a separate format reader. The macOS download smoke test invokes the installed helper for both Markdown and Easels before testing the staged workspace through a browser restart.

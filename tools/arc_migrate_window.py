@@ -1,4 +1,4 @@
-"""Windows profile picker for the Arc workspace importer."""
+"""Profile picker for Arc workspace imports."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import tempfile
@@ -9,7 +9,7 @@ from tools.arc_migrate import SCOPE, default_arc_folder, open_staged, preview, s
 from tools.arc_easels import preview_easels, save_easels
 
 
-def run(browser=None, initial_source=None):
+def run(browser=None, initial_source=None, *, portable_only=False):
     window = tk.Tk()
     window.title("Import from Arc · Browsr")
     window.minsize(780, 540)
@@ -17,11 +17,17 @@ def run(browser=None, initial_source=None):
     frame.pack(fill="both", expand=True)
     frame.columnconfigure(0, weight=1)
     frame.rowconfigure(4, weight=1)
-    source = tk.StringVar(value=str(initial_source or default_arc_folder() or ""))
-    status = tk.StringVar(value="Choose your Arc folder, verified workspace ZIP or Arc Markdown export.")
+    initial = initial_source or (None if portable_only else default_arc_folder())
+    source = tk.StringVar(value=str(initial or ""))
+    status = tk.StringVar(value=("Choose an Arc Markdown export or a verified Windows Arc workspace ZIP."
+                                 if portable_only else
+                                 "Choose your Arc folder, verified workspace ZIP or Arc Markdown export."))
     extras = tk.BooleanVar(value=False)
-    ttk.Label(frame, text="Import from Arc", font=("Segoe UI", 17, "bold")).grid(sticky="w")
-    ttk.Label(frame, text=SCOPE, wraplength=760).grid(row=1, sticky="ew", pady=(5, 12))
+    ttk.Label(frame, text="Import from Arc",
+              font=("Helvetica Neue" if portable_only else "Segoe UI", 17, "bold")).grid(sticky="w")
+    scope = ("Preview the Spaces and tabs in your export before opening them in a separate Browsr workspace. "
+             "You can also save an exported Easels collection." if portable_only else SCOPE)
+    ttk.Label(frame, text=scope, wraplength=760).grid(row=1, sticky="ew", pady=(5, 12))
     source_row = ttk.Frame(frame)
     source_row.grid(row=2, sticky="ew")
     source_row.columnconfigure(0, weight=1)
@@ -85,7 +91,12 @@ def run(browser=None, initial_source=None):
                 status.set(" ".join(["Preview verified.", *result.notes,
                                      "Select profiles to stage, then choose a new destination."]) + missing)
             scratch = Path(tempfile.mkdtemp(dir=tmp))
-            task("Verifying the workspace…", lambda: preview(Path(path), scratch), show)
+            if portable_only:
+                from tools.macos_arc_importer import preview_portable
+                reader = preview_portable
+            else:
+                reader = preview
+            task("Verifying the workspace…", lambda: reader(Path(path), scratch), show)
 
         def choose_folder():
             load(filedialog.askdirectory(title="Choose the Arc workspace folder", parent=window))
@@ -94,6 +105,13 @@ def run(browser=None, initial_source=None):
             load(filedialog.askopenfilename(title="Choose an Arc export or workspace backup",
                  filetypes=[("Arc exports and backups", "*.md *.zip"), ("Arc Markdown export", "*.md"),
                             ("Workspace ZIP", "*.zip")], parent=window))
+
+        def open_saved_workspace():
+            from tools.macos_arc_importer import reopen
+            path = filedialog.askdirectory(title="Open an imported Browsr Profile folder", parent=window)
+            if path:
+                task("Opening saved workspace…", lambda: reopen(browser, Path(path)),
+                     lambda _: status.set("Opened the imported Browsr workspace."))
 
         def choose_easels():
             path = filedialog.askopenfilename(title="Choose your exported Arc Easels ZIP",
@@ -108,13 +126,21 @@ def run(browser=None, initial_source=None):
                 target = filedialog.asksaveasfilename(title="Name a new folder for the offline Easel collection",
                     initialfile="Browsr Easels", confirmoverwrite=False, parent=window)
                 if target:
-                    task("Saving the verified Easel archive…", lambda: save_easels(collection, Path(target)),
+                    saver = save_easels
+                    if portable_only:
+                        from tools.macos_arc_importer import save_collection
+                        saver = save_collection
+                    task("Saving the verified Easel archive…", lambda: saver(collection, Path(target)),
                          lambda saved: status.set(f"Saved {len(collection.pages)} HTML pages in {saved}. "
                                                  "Inventory.json lists the pages and assets."))
             task("Checking the Easel export…", lambda: preview_easels(Path(path), scratch), choose_destination)
 
-        for i, (label, action) in enumerate([("Arc folder…", choose_folder), ("Export or ZIP…", choose_file),
-                                             ("Save Easels ZIP…", choose_easels)]):
+        choices = [("Export or ZIP…", choose_file), ("Save Easels ZIP…", choose_easels)]
+        if not portable_only:
+            choices.insert(0, ("Arc folder…", choose_folder))
+        else:
+            choices.append(("Open saved workspace…", open_saved_workspace))
+        for i, (label, action) in enumerate(choices):
             button = ttk.Button(source_row, text=label, command=action)
             button.grid(row=0, column=i + 1, padx=(5, 0))
             buttons.append(button)
@@ -158,7 +184,12 @@ def run(browser=None, initial_source=None):
                 staged.update(zip(sorted(numbers), paths))
                 status.set(f"Staged {len(paths)} profile(s) in {target}. "
                            "Select one profile and choose Open in Browsr when you want its pages to load.")
-            task("Staging selected profiles…", lambda: stage(verified, Path(target), numbers, include), finished)
+            if portable_only:
+                from tools.macos_arc_importer import stage_portable
+                action = lambda: stage_portable(verified, Path(target), numbers)
+            else:
+                action = lambda: stage(verified, Path(target), numbers, include)
+            task("Staging selected profiles…", action, finished)
 
         def launch():
             number = int(tree.selection()[0])

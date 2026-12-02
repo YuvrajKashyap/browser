@@ -8,11 +8,11 @@ import { createServer } from 'node:http';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-const [, , executable, scratch] = process.argv;
+const [, , executable, scratch, portableImporter] = process.argv;
 assert.ok(executable && scratch, 'Supply a Browsr executable and a scratch directory.');
 const root = await mkdtemp(path.join(path.resolve(scratch), 'browsr-arc-smoke-'));
 const source = path.join(root, 'source');
-const profile = path.join(root, 'profile');
+const profile = portableImporter ? path.join(root, 'workspace', 'Profile 1') : path.join(root, 'profile');
 await mkdir(source);
 const server = createServer((req, res) => {
   res.setHeader('Content-Type', 'text/html');
@@ -105,7 +105,16 @@ async function launch(importing) {
 }
 
 try {
-  execFileSync(process.env.BROWSR_TEST_PYTHON || 'python', ['-m', 'tools.arc_transfer', source, profile, '--space', 's1']);
+  if (portableImporter) {
+    const original = '# First\n## Pinned Tabs\n- [Pin home](' + base + '/pin)\n# Second\n## Today Tabs\n- ' + base + '/today\n';
+    const markdown = path.join(root, 'Arc Data Export.md');
+    const workspace = path.dirname(profile);
+    await writeFile(markdown, original);
+    execFileSync(portableImporter, ['stage', '--source', markdown, '--destination', workspace]);
+    assert.equal(await readFile(path.join(workspace, 'Arc Data Export.md'), 'utf8'), original);
+  } else {
+    execFileSync(process.env.BROWSR_TEST_PYTHON || 'python', ['-m', 'tools.arc_transfer', source, profile, '--space', 's1']);
+  }
   await launch(true);
   await launch(false);
 } finally {
