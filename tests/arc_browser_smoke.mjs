@@ -1,4 +1,4 @@
-// Tests a synthetic Arc import and a second launch in a fresh Windows profile.
+// Tests a synthetic Arc import and a second launch in a fresh desktop profile.
 // Usage: node tests/arc_browser_smoke.mjs PATH_TO_CHROME_EXE TEMP_DIRECTORY
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
@@ -47,6 +47,7 @@ async function until(action, child) {
 async function launch(importing) {
   const args = ['--user-data-dir=' + profile, '--remote-debugging-port=0',
     '--no-first-run', '--no-default-browser-check', '--enable-logging', '--log-file=' + path.join(root, importing ? 'import.log' : 'restart.log')];
+  if (process.platform === 'darwin') args.push('--use-mock-keychain');
   if (importing) args.push('--browsr-import-workspace', '--browsr-import-launcher', 'about:blank');
   const child = spawn(path.resolve(executable), args, {stdio: 'ignore'});
   const closed = once(child, 'exit');
@@ -77,11 +78,13 @@ async function launch(importing) {
     const activated = once(ws, 'message', {signal: AbortSignal.timeout(5000)});
     ws.send(JSON.stringify({id: 7, method: 'Target.activateTarget', params: {targetId: pin.id}}));
     await activated;
-    const check = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass',
-      '-File', path.resolve('tests/arc_window_smoke.ps1'), '-BrowserProcessId', String(child.pid)],
-      {stdio: 'inherit', timeout: 65000});
-    const [code] = await once(check, 'exit');
-    assert.equal(code, 0, 'Native keyboard check');
+    if (process.platform === 'win32') {
+      const check = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass',
+        '-File', path.resolve('tests/arc_window_smoke.ps1'), '-BrowserProcessId', String(child.pid)],
+        {stdio: 'inherit', timeout: 65000});
+      const [code] = await once(check, 'exit');
+      assert.equal(code, 0, 'Native keyboard check');
+    }
     // Let Chromium flush its debounced session writes before a graceful exit.
     await delay(3500);
     console.log(importing ? 'PASS imported both source tabs' : 'PASS both tabs survived restart');
@@ -102,7 +105,7 @@ async function launch(importing) {
 }
 
 try {
-  execFileSync('python', ['-m', 'tools.arc_transfer', source, profile, '--space', 's1']);
+  execFileSync(process.env.BROWSR_TEST_PYTHON || 'python', ['-m', 'tools.arc_transfer', source, profile, '--space', 's1']);
   await launch(true);
   await launch(false);
 } finally {

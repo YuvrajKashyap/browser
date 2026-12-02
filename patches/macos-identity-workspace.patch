@@ -1,0 +1,331 @@
+--- a/chrome/app/theme/chromium/BRANDING
++++ b/chrome/app/theme/chromium/BRANDING
+@@ -5,6 +5,6 @@
+ PRODUCT_INSTALLER_FULLNAME=Browsr Installer
+ PRODUCT_INSTALLER_SHORTNAME=Browsr Installer
+ COPYRIGHT=Copyright @LASTCHANGE_YEAR@ The Chromium Authors. All rights reserved.
+-MAC_BUNDLE_ID=org.chromium.Chromium
++MAC_BUNDLE_ID=io.github.yuvrajkashyap.Browsr
+ MAC_CREATOR_CODE=Cr24
+ MAC_TEAM_ID=
+--- a/chrome/common/chrome_paths_mac.mm
++++ b/chrome/common/chrome_paths_mac.mm
+@@ -37,7 +37,7 @@
+ #elif BUILDFLAG(GOOGLE_CHROME_BRANDING)
+       product_dir_name = "Google/Chrome";
+ #else
+-      product_dir_name = "Chromium";
++      product_dir_name = "Browsr";
+ #endif
+     }
+ 
+@@ -51,7 +51,7 @@
+ // ~/Library/Application Support that should hold the product application
+ // data. This can be overridden by setting the CrProductDirName key in the
+ // outer browser .app's Info.plist. The default is "Google/Chrome" for
+-// officially-branded builds, and "Chromium" for unbranded builds. For the
++// officially-branded builds, and "Browsr" for this build. For the
+ // official canary channel, the Info.plist will have CrProductDirName set
+ // to "Google/Chrome Canary".
+ std::string ProductDirName() {
+--- a/components/os_crypt/common/keychain_password_mac.mm
++++ b/components/os_crypt/common/keychain_password_mac.mm
+@@ -35,8 +35,8 @@
+ const char kDefaultServiceName[] = "Chrome Safe Storage";
+ const char kDefaultAccountName[] = "Chrome";
+ #else
+-const char kDefaultServiceName[] = "Chromium Safe Storage";
+-const char kDefaultAccountName[] = "Chromium";
++const char kDefaultServiceName[] = "Browsr Safe Storage";
++const char kDefaultAccountName[] = "Browsr";
+ #endif
+ 
+ // These values are persisted to logs. Entries should not be renumbered and
+--- a/chrome/app/chrome_command_ids.h
++++ b/chrome/app/chrome_command_ids.h
+@@ -94,7 +94,7 @@
+ #define IDC_REORDER_TAB_STRIP_ITEM_RIGHT 34067
+ #endif  // BUILDFLAG(IS_ANDROID)
+ 
+-#if BUILDFLAG(IS_WIN)
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
+ #define IDC_BROWSR_PREVIOUS_SPACE         34110
+ #define IDC_BROWSR_NEXT_SPACE             34111
+ #define IDC_BROWSR_SPACE_1                34112
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -26,7 +26,7 @@
+ #include "base/time/time.h"
+ #include "build/branding_buildflags.h"
+ #include "build/build_config.h"
+-#if BUILDFLAG(IS_WIN)
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
+ #include "chrome/browser/ui/spaces/space_model.h"
+ #include "chrome/browser/ui/views/switcher/recent_tabs_switcher_view.h"
+ #endif
+@@ -727,7 +727,7 @@
+     stedding::CommandBarView::Show(browser_, id == IDC_FOCUS_LOCATION);
+     return true;
+   }
+-#if BUILDFLAG(IS_WIN)
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
+   auto* model = spaces::SpaceModel::From(browser_);
+   if (!model) {
+     return false;
+@@ -2165,7 +2165,7 @@
+   command_updater_->UpdateCommandEnabled(IDC_CYCLE_TO_PREV_TAB, supports_tabs);
+   command_updater_->UpdateCommandEnabled(IDC_MOVE_TAB_NEXT, supports_tabs);
+   command_updater_->UpdateCommandEnabled(IDC_MOVE_TAB_PREVIOUS, supports_tabs);
+-#if BUILDFLAG(IS_WIN)
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
+   for (int command = IDC_BROWSR_PREVIOUS_SPACE; command <= IDC_BROWSR_TOGGLE_SPACE_PIN; ++command) {
+     command_updater_->UpdateCommandEnabled(command, supports_tabs);
+   }
+--- a/chrome/browser/ui/browser_commands_core_browsertest.cc
++++ b/chrome/browser/ui/browser_commands_core_browsertest.cc
+@@ -764,7 +764,7 @@
+   EXPECT_TRUE(chrome::IsCommandEnabled(browser(), IDC_TAB_SEARCH_CLOSE));
+ }
+ 
+-#if BUILDFLAG(IS_WIN)
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
+ IN_PROC_BROWSER_TEST_F(BrowserCommandsCoreTest, SpaceCommandsWrapAndSelect) {
+   auto* model = spaces::SpaceModel::From(browser());
+   ASSERT_TRUE(model);
+--- a/chrome/browser/global_keyboard_shortcuts_mac.mm
++++ b/chrome/browser/global_keyboard_shortcuts_mac.mm
+@@ -118,8 +118,26 @@
+       {true,  true,  false, false, kVK_ANSI_LeftBracket,  IDC_SELECT_PREVIOUS_TAB},
+       {false, false, true,  false, kVK_PageDown,          IDC_SELECT_NEXT_TAB},
+       {false, false, true,  false, kVK_PageUp,            IDC_SELECT_PREVIOUS_TAB},
+-      {true,  false, false, true,  kVK_RightArrow,        IDC_SELECT_NEXT_TAB},
+-      {true,  false, false, true,  kVK_LeftArrow,         IDC_SELECT_PREVIOUS_TAB},
++      {true,  false, false, true,  kVK_RightArrow,        IDC_BROWSR_NEXT_SPACE},
++      {true,  false, false, true,  kVK_LeftArrow,         IDC_BROWSR_PREVIOUS_SPACE},
++      {false, false, true,  false, kVK_ANSI_1,          IDC_BROWSR_SPACE_1},
++      {false, false, true,  false, kVK_ANSI_Keypad1,    IDC_BROWSR_SPACE_1},
++      {false, false, true,  false, kVK_ANSI_2,          IDC_BROWSR_SPACE_2},
++      {false, false, true,  false, kVK_ANSI_Keypad2,    IDC_BROWSR_SPACE_2},
++      {false, false, true,  false, kVK_ANSI_3,          IDC_BROWSR_SPACE_3},
++      {false, false, true,  false, kVK_ANSI_Keypad3,    IDC_BROWSR_SPACE_3},
++      {false, false, true,  false, kVK_ANSI_4,          IDC_BROWSR_SPACE_4},
++      {false, false, true,  false, kVK_ANSI_Keypad4,    IDC_BROWSR_SPACE_4},
++      {false, false, true,  false, kVK_ANSI_5,          IDC_BROWSR_SPACE_5},
++      {false, false, true,  false, kVK_ANSI_Keypad5,    IDC_BROWSR_SPACE_5},
++      {false, false, true,  false, kVK_ANSI_6,          IDC_BROWSR_SPACE_6},
++      {false, false, true,  false, kVK_ANSI_Keypad6,    IDC_BROWSR_SPACE_6},
++      {false, false, true,  false, kVK_ANSI_7,          IDC_BROWSR_SPACE_7},
++      {false, false, true,  false, kVK_ANSI_Keypad7,    IDC_BROWSR_SPACE_7},
++      {false, false, true,  false, kVK_ANSI_8,          IDC_BROWSR_SPACE_8},
++      {false, false, true,  false, kVK_ANSI_Keypad8,    IDC_BROWSR_SPACE_8},
++      {false, false, true,  false, kVK_ANSI_9,          IDC_BROWSR_SPACE_9},
++      {false, false, true,  false, kVK_ANSI_Keypad9,    IDC_BROWSR_SPACE_9},
+       {false, true,  true,  false, kVK_PageDown,          IDC_MOVE_TAB_NEXT},
+       {false, true,  true,  false, kVK_PageUp,            IDC_MOVE_TAB_PREVIOUS},
+ 
+--- a/chrome/browser/ui/cocoa/accelerators_cocoa.mm
++++ b/chrome/browser/ui/cocoa/accelerators_cocoa.mm
+@@ -46,12 +46,12 @@
+     {IDC_PASTE, ui::EF_COMMAND_DOWN, ui::VKEY_V},
+     {IDC_PRINT, ui::EF_COMMAND_DOWN, ui::VKEY_P},
+     {IDC_RESTORE_TAB, ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN, ui::VKEY_T},
+-    {IDC_SAVE_PAGE, ui::EF_COMMAND_DOWN, ui::VKEY_S},
++    {IDC_SAVE_PAGE, ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN, ui::VKEY_S},
+     {IDC_SHOW_BOOKMARK_BAR, ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN,
+      ui::VKEY_B},
+     {IDC_SHOW_BOOKMARK_MANAGER, ui::EF_COMMAND_DOWN | ui::EF_ALT_DOWN,
+      ui::VKEY_B},
+-    {IDC_BOOKMARK_THIS_TAB, ui::EF_COMMAND_DOWN, ui::VKEY_D},
++    {IDC_BROWSR_TOGGLE_SPACE_PIN, ui::EF_COMMAND_DOWN, ui::VKEY_D},
+     {IDC_SHOW_DOWNLOADS, ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN, ui::VKEY_J},
+     {IDC_SHOW_HISTORY, ui::EF_COMMAND_DOWN, ui::VKEY_Y},
+     {IDC_VIEW_SOURCE, ui::EF_COMMAND_DOWN | ui::EF_ALT_DOWN, ui::VKEY_U},
+@@ -114,8 +114,7 @@
+      ui::VKEY_I},
+ #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)
+     {IDC_TAB_SEARCH, ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN, ui::VKEY_A},
+-    {IDC_TOGGLE_VERTICAL_TABS_COLLAPSE, ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN,
+-     ui::VKEY_L},
++    {IDC_TOGGLE_VERTICAL_TABS_COLLAPSE, ui::EF_COMMAND_DOWN, ui::VKEY_S},
+     {IDC_NEW_SPLIT_TAB, ui::EF_COMMAND_DOWN | ui::EF_ALT_DOWN, ui::VKEY_N},
+ };
+ 
+--- a/chrome/browser/ui/cocoa/main_menu_builder.mm
++++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
+@@ -311,8 +311,7 @@
+                Item(IDS_SWITCH_TO_VERTICAL_TAB_MAC)
+                    .command_id(IDC_TOGGLE_VERTICAL_TABS),
+               Item(IDS_VERTICAL_TABS_VIEW_MENU_TOGGLE_COLLAPSE)
+-                  .command_id(IDC_TOGGLE_VERTICAL_TABS_COLLAPSE)
+-                  .key_equivalent(@"L", NSEventModifierFlagCommand),
++                  .command_id(IDC_TOGGLE_VERTICAL_TABS_COLLAPSE),
+               Item(IDS_CUSTOMIZE_TOUCH_BAR)
+                   .tag(IDC_CUSTOMIZE_TOUCH_BAR)
+                   .action(@selector(toggleTouchBarCustomizationPalette:))
+@@ -540,6 +539,8 @@
+                   .command_id(IDC_MUTE_TARGET_SITE)
+                   .is_alternate()
+                   .key_equivalent(@"", NSEventModifierFlagOption),
++              Item(IDS_BROWSR_TOGGLE_SPACE_PIN_MAC)
++                  .command_id(IDC_BROWSR_TOGGLE_SPACE_PIN),
+               Item(IDS_PIN_TAB_MAC)
+                   .command_id(IDC_WINDOW_PIN_TAB),
+               Item(IDS_PIN_TARGET_TAB_MAC)
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -15028,6 +15028,9 @@
+         <message name="IDS_MUTE_TARGET_SITE_MAC" desc="In Title Case: The Mac menu item for muting the selected tab(s).">
+           Mute Selected Site
+         </message>
++        <message name="IDS_BROWSR_TOGGLE_SPACE_PIN_MAC" desc="Mac Tab menu command for adding or removing the current tab from this Space’s pinned tabs.">
++          Toggle Space Pin
++        </message>
+         <message name="IDS_PIN_TAB_MAC" desc="In Title Case: The Mac menu item for pinning the selected tab(s).">
+           Pin Tab
+         </message>
+--- a/chrome/browser/global_keyboard_shortcuts_mac_unittest.mm
++++ b/chrome/browser/global_keyboard_shortcuts_mac_unittest.mm
+@@ -9,6 +9,7 @@
+ #include <stddef.h>
+ 
+ #include <initializer_list>
++#include <utility>
+ 
+ #include "base/check_op.h"
+ #include "chrome/app/chrome_command_ids.h"
+@@ -97,6 +98,24 @@
+ 
+ }  // namespace
+ 
++TEST(GlobalKeyboardShortcuts, BrowsrSpaces) {
++  for (const auto& shortcut : {
++           std::pair{kVK_LeftArrow, IDC_BROWSR_PREVIOUS_SPACE},
++           std::pair{kVK_RightArrow, IDC_BROWSR_NEXT_SPACE}}) {
++    EXPECT_EQ(shortcut.second, CommandForKeys(shortcut.first,
++                  CommandKeyState::kDown, ShiftKeyState::kUp,
++                  OptionKeyState::kDown, ControlKeyState::kUp));
++  }
++  EXPECT_EQ(IDC_BROWSR_SPACE_1,
++            CommandForKeys(kVK_ANSI_1, CommandKeyState::kUp,
++                           ShiftKeyState::kUp, OptionKeyState::kUp,
++                           ControlKeyState::kDown));
++  EXPECT_EQ(IDC_BROWSR_SPACE_9,
++            CommandForKeys(kVK_ANSI_Keypad9, CommandKeyState::kUp,
++                           ShiftKeyState::kUp, OptionKeyState::kUp,
++                           ControlKeyState::kDown));
++}
++
+ TEST(GlobalKeyboardShortcuts, BasicFunctionality) {
+   // Test that an invalid shortcut translates into an invalid command id.
+   const int kInvalidCommandId = -1;
+--- a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
++++ b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
+@@ -93,7 +93,7 @@
+                     views::MenuRunner::INVOKED_FROM_KEYBOARD
+               : views::MenuRunner::NO_FLAGS);
+         }, base::Unretained(this)));
+-#if BUILDFLAG(IS_WIN)
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
+     if (browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
+         !features::IsWebUIAppMenuButtonEnabled()) {
+       button->SetProperty(views::kElementIdentifierKey,
+@@ -152,7 +152,7 @@
+ VerticalTabStripTopContainer::~VerticalTabStripTopContainer() = default;
+ 
+ bool VerticalTabStripTopContainer::UseFoldedToolbar() const {
+-#if BUILDFLAG(IS_WIN)
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
+   return menu_button_ && state_controller_ &&
+          state_controller_->ShouldDisplayVerticalTabs() &&
+          state_controller_->GetCollapseState() !=
+@@ -493,7 +493,7 @@
+ }
+ 
+ void VerticalTabStripTopContainer::ShowBrowsrMenu(int run_types) {
+-#if BUILDFLAG(IS_WIN)
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
+   if (IsBrowsrMenuShowing()) {
+     return;
+   }
+@@ -513,8 +513,12 @@
+     return app_submenus_.emplace_back(std::move(submenu)).get();
+   };
+   menu.AddItem(kDefaultBrowserSettings, u"Set Browsr as Default Browser");
++#if BUILDFLAG(IS_WIN)
+   group(kImportMenu, u"Import from Another Browser",
+         {{kImportArc, u"Arc Workspace…"}, {IDC_IMPORT_SETTINGS, u"Other Browsers…"}});
++#else
++  menu.AddItem(kImportMenu, u"Import from Another Browser…");
++#endif
+   menu.AddSeparator(ui::NORMAL_SEPARATOR);
+   menu.AddItemWithStringId(IDC_NEW_TAB, IDS_NEW_TAB);
+   menu.AddItemWithStringId(IDC_NEW_WINDOW, IDS_NEW_WINDOW);
+@@ -635,7 +639,7 @@
+ }
+ 
+ bool VerticalTabStripTopContainer::IsCommandIdChecked(int command_id) const {
+-#if BUILDFLAG(IS_WIN)
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
+   if (command_id >= kFirstSpace) {
+     const size_t index = command_id - kFirstSpace;
+     auto* model = index < menu_space_ids_.size() ? spaces::SpaceModel::From(browser_) : nullptr;
+@@ -649,7 +653,7 @@
+ }
+ 
+ bool VerticalTabStripTopContainer::IsCommandIdEnabled(int command_id) const {
+-#if BUILDFLAG(IS_WIN)
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
+   if (command_id >= kFirstSpace) {
+     const size_t index = command_id - kFirstSpace;
+     auto* model = index < menu_space_ids_.size() ? spaces::SpaceModel::From(browser_) : nullptr;
+@@ -667,11 +671,12 @@
+ 
+ void VerticalTabStripTopContainer::ExecuteCommand(int command_id,
+                                                   int event_flags) {
+-#if BUILDFLAG(IS_WIN)
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
+   if (command_id == kOpenBrowsrHome) {
+     chrome::NewTab(browser_, NewTabTypes::kNewTabCommand);
+     return;
+   }
++#if BUILDFLAG(IS_WIN)
+   if (command_id == kImportArc) {
+     base::FilePath browser_exe;
+     if (base::PathService::Get(base::FILE_EXE, &browser_exe)) {
+@@ -702,6 +707,16 @@
+         u"Set Browsr as Default Browser", u"Open Windows Settings, then Apps and Default apps to choose a browser.");
+     return;
+   }
++#else
++  if (command_id == kImportMenu) {
++    chrome::ExecuteCommand(browser_, IDC_IMPORT_SETTINGS);
++    return;
++  }
++  if (command_id == kDefaultBrowserSettings) {
++    chrome::ShowSettingsSubPage(browser_, chrome::kDefaultBrowserSubPage);
++    return;
++  }
++#endif
+   if (command_id >= kFirstSpace) {
+     const size_t index = command_id - kFirstSpace;
+     auto* model = index < menu_space_ids_.size() ? spaces::SpaceModel::From(browser_) : nullptr;
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -439,7 +439,7 @@
+ #endif
+ 
+   // Always add children in order from left to right, for accessibility.
+-#if BUILDFLAG(IS_WIN)
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
+   if (base::FeatureList::IsEnabled(stedding::kArcStyleWindow)) {
+     auto* controller = tabs::VerticalTabStripStateController::From(browser_);
+     if (controller) {
+@@ -761,7 +761,7 @@
+ }
+ 
+ void ToolbarView::UpdateBrowsrMenuVisibility() {
+-#if BUILDFLAG(IS_WIN)
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
+   if (app_menu_button_) {
+     app_menu_button_->SetUsesBrowsrMenu(should_display_vertical_tabs_ &&
+         browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
