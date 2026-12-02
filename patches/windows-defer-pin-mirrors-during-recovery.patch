@@ -1,0 +1,33 @@
+diff --git a/chrome/browser/ui/spaces/space_model.cc b/chrome/browser/ui/spaces/space_model.cc
+--- a/chrome/browser/ui/spaces/space_model.cc
++++ b/chrome/browser/ui/spaces/space_model.cc
+@@ -27,6 +27,7 @@
+ #include "chrome/browser/ui/tabs/tab_strip_prefs.h"
+ #include "components/prefs/pref_change_registrar.h"
+ #include "components/prefs/pref_service.h"
++#include "chrome/browser/sessions/exit_type_service.h"
+ #include "chrome/browser/sessions/session_restore.h"
+ #include "chrome/browser/sessions/session_service.h"
+ #include "chrome/browser/ui/browser_tabrestore.h"
+@@ -200,6 +201,10 @@
+     pin_window_ = &browser;
+     shared_observer_->Add(tabs::kBrowsrSharedPins,
+         base::BindRepeating(&SpaceModel::QueuePinReconcile, base::Unretained(this)));
++    if (auto* exit = ExitTypeService::GetInstanceForProfile(pin_window_->GetProfile())) {
++      exit->AddCrashAckCallback(base::BindOnce(
++          &SpaceModel::QueuePinReconcile, weak_factory_.GetWeakPtr()));
++    }
+     pin_restore_subscription_ = SessionRestore::RegisterOnSessionRestoredCallback(
+         base::BindRepeating(&SpaceModel::OnPinsRestoreFinished, weak_factory_.GetWeakPtr()));
+     QueuePinReconcile();
+@@ -1347,6 +1352,10 @@
+   auto* strip = tab_strip_model_.get();
+   if (!pin_window_ || pin_window_->IsDeleteScheduled() || !strip || strip->empty() || strip->closing_all() ||
+       SessionRestore::IsRestoring(pin_window_->GetProfile())) return;
++  // Wait for the startup Restore/Discard decision before materializing
++  // catalog mirrors. Restored tabs carry their own pin identity and history.
++  auto* exit = ExitTypeService::GetInstanceForProfile(pin_window_->GetProfile());
++  if (exit && exit->waiting_for_user_to_ack_crash()) return;
+   // First adopt pre-catalog sessions and newly created pins. A URL is not an
+   // identity: two deliberately separate pins may have the same address.
+   for (int i = 0; i < strip->count(); ++i) {

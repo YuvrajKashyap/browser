@@ -8,6 +8,12 @@ Use the same Windows display scale and window bounds for each reference pair. Re
 
 ## Window frame at 150% display scale
 
+The installed 965960c7 package passed 30 of 31 checks in a single run, including physical pin transfer, all four split directions through the command bar, three-monitor controls, forced-color contrast, Meadow, offline import, and Windows notification attribution. The remaining check caught a white row above the top outline at 150%. It now checks for page color on the outside of the stroke as well as the color of the stroke itself.
+
+The rebuilt Windows DLL beginning `7c1581cc` passed the white and gray straight-edge and fullscreen checks at 100%, 150% and 200%. At 150%, the first straight pixel on each edge measured 240 on a white page and 120 on gray. Three top-left probes from the Arc reference excluded the page color. The reference did not capture all four corners under identical conditions.
+
+The ordinary crash-recovery launch previously crashed while anchoring the Restore prompt, then produced an extra pin-home tab when recovery was invoked. In the corrected fixture the native Restore action reopened the selected pin on its last page with working Back history and its original home, plus exactly one independent Today tab. Catalog mirroring waits until Chromium resolves the crash-recovery decision.
+
 - [x] Measure Arc with its sidebar open and a Favorite selected, open with an audible Today tab selected, and closed. Use the page boundary as the reference for measuring the browser.
 - [x] Compare the running browser with the open Arc reference. The first measured frame placed content at (344,65). The revised frame placed it at (333,44) against (333,45) in the second reference.
 - [x] Measure the four Favorites row tops at 47, 127, 206 and 286 physical pixels on the revised open frame. Verify the normal green tile and Space background colors.
@@ -39,6 +45,7 @@ The latest Windows reference opens the grouped application menu below the upper-
 - [ ] Exercise Ctrl+T and Ctrl+L, command search, existing-tab suggestions, paste, Escape and focus return from the web page, sidebar and fullscreen.
 - [ ] Verify pin/unpin placement, rename, reset home after navigation, double-click a Favorite, duplicate, drag between sections/windows, close/reopen and undo without merging same-URL entries.
 - [ ] Verify Space creation, renaming, theme, reorder, removal, per-window selection and profiles sharing or isolating cookies as intended.
+- [x] On 965960c7 a loopback server received the same persistent cookie from two imported Spaces in one profile. A second imported profile initially sent no cookie at the same origin and subsequently kept its own cookie. Both profiles retained the expected values after relaunch.
 - [x] Dragged an inactive Space in both directions and cancelled a drop outside the shelf. Both windows kept their selected pages and agreed on the order. Cancelled a rename with Escape and saved one with Enter. Deleting a Space preserved its nested folders and tabs after restart.
 - [x] Exercise Peek opening from a pin, Escape dismissal, retention of the original pin and promotion without a second network request.
 - [ ] Verify split creation, promotion from Peek, drag resizing, pane focus, closing a pane and retained navigation after restarting.
@@ -77,6 +84,7 @@ The latest Windows reference opens the grouped application menu below the upper-
 - [x] Verify the full-window Meadow oil painting from Ardia’s landing page as the default on both new-tab paths. Drag the sun past the hills into night, check grass motion and wet-paint interaction, and compare daylight and moonlight against the upstream scene. Check that the smaller painted mark, palette and uploaded photo remain selectable. Check custom wallpaper persistence, reduced motion and contrast. Verify the difference between an empty Space and explicitly opening home.
 - [ ] Check media controls, picture-in-picture, downloads, extensions and their popups, passwords/autofill, printing/PDF, find, zoom, DevTools, notifications and private browsing through the new frame.
 - [ ] Track privacy and VPN components individually with their upstream license, service dependency and actual tested integration. No VPN is bundled at this checkpoint.
+- [x] Preserve an owner-selected Easel ZIP as an offline collection. The packaged picker and CLI each saved a byte-identical synthetic export with its HTML and assets. The command-line importer also staged it alongside a workspace. The inventory lists archive members. No Easel page opens during import.
 - [ ] Distinguish applicable Windows behaviors from cloud-backed or other-platform features when reviewing sync, shared items, Live Folders, Max, Easels, Notes, Boosts, Little Arc and link routing.
 - [x] Build against direct Chromium and run a standalone installation from the laptop. Verify the main executable and browser library load from the installation directory. Source and personal data use separate destinations.
 - [ ] Complete final checks on the same installed package, record failures and retests, and verify the daily shortcut uses the intended profile. Check update, external URL handling and crash recovery separately.

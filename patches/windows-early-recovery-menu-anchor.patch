@@ -1,0 +1,24 @@
+diff --git a/chrome/browser/ui/views/toolbar/browser_app_menu_button.cc b/chrome/browser/ui/views/toolbar/browser_app_menu_button.cc
+--- a/chrome/browser/ui/views/toolbar/browser_app_menu_button.cc
++++ b/chrome/browser/ui/views/toolbar/browser_app_menu_button.cc
+@@ -111,6 +111,20 @@
+   if (auto* host = GetBrowsrMenuHost()) {
+     return views::BubbleAnchor(host->GetBrowsrMenuAnchor());
+   }
++  if (uses_browsr_menu_) {
++    // Restore Pages can open before the first window has been laid out and
++    // before either the menu or fallback subregion has a tracked element.
++    auto* elements = BrowserElementsViews::From(toolbar_view_->browser());
++    if (elements) {
++      if (auto* fallback = elements->GetElement(kFallbackPopupAnchorElementId)) {
++        return views::BubbleAnchor(fallback);
++      }
++      if (auto* menu = elements->GetView(kToolbarAppMenuButtonElementId)) {
++        return views::BubbleAnchor(menu);
++      }
++    }
++    return views::BubbleAnchor(toolbar_view_.get());
++  }
+   return AppMenuButton::GetAnchor();
+ }
+ 

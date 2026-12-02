@@ -1,0 +1,242 @@
+diff --git a/chrome/browser/ui/views/frame/contents_container_outline.h b/chrome/browser/ui/views/frame/contents_container_outline.h
+--- a/chrome/browser/ui/views/frame/contents_container_outline.h
++++ b/chrome/browser/ui/views/frame/contents_container_outline.h
+@@ -10,6 +10,8 @@
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "ui/views/view.h"
+ #include "ui/views/view_observer.h"
++
++class ContentsWebView;
+ 
+ // This view draws the outline of the contents container view. Because the
+ // outline is drawn over the mini toolbar we cannot use a standard border.
+@@ -24,7 +26,7 @@
+   static constexpr int kThickness = 1;
+   static constexpr int kHighlightThickness = 3;
+ 
+-  explicit ContentsContainerOutline(views::View* mini_toolbar);
++  ContentsContainerOutline(views::View* mini_toolbar, ContentsWebView* contents);
+   ContentsContainerOutline(ContentsContainerOutline&) = delete;
+   ContentsContainerOutline& operator=(const ContentsContainerOutline&) = delete;
+   ~ContentsContainerOutline() override;
+@@ -39,11 +41,13 @@
+   bool is_highlighted() const { return is_highlighted_; }
+ 
+   void UpdateState(bool is_active, bool is_highlighted);
++  void ShowNormalOutline();
+ 
+  private:
+   void SetClipPath();
+ 
+   // views::View
++  void OnThemeChanged() override;
+   void OnPaint(gfx::Canvas* canvas) override;
+ 
+   // views::ViewObserver:
+@@ -51,10 +55,14 @@
+   void OnViewIsDeleting(views::View* observed_view) override;
+ 
+   raw_ptr<views::View> mini_toolbar_ = nullptr;
++  raw_ptr<ContentsWebView> contents_ = nullptr;
++  bool is_normal_outline_ = false;
+   bool is_active_ = false;
+   bool is_highlighted_ = false;
+   base::ScopedObservation<views::View, views::ViewObserver>
+       view_bounds_observer_{this};
++  base::ScopedObservation<views::View, views::ViewObserver>
++      contents_observer_{this};
+ };
+ 
+ #endif  // CHROME_BROWSER_UI_VIEWS_FRAME_CONTENTS_CONTAINER_OUTLINE_H_
+diff --git a/chrome/browser/ui/views/frame/contents_container_outline.cc b/chrome/browser/ui/views/frame/contents_container_outline.cc
+--- a/chrome/browser/ui/views/frame/contents_container_outline.cc
++++ b/chrome/browser/ui/views/frame/contents_container_outline.cc
+@@ -4,21 +4,32 @@
+ 
+ #include "chrome/browser/ui/views/frame/contents_container_outline.h"
+ 
++#include <algorithm>
++#include <array>
++#include <cmath>
++
+ #include "base/i18n/rtl.h"
++#include "chrome/browser/ui/views/frame/contents_web_view.h"
+ #include "third_party/skia/include/core/SkMatrix.h"
+ #include "third_party/skia/include/core/SkPath.h"
+ #include "third_party/skia/include/core/SkPathBuilder.h"
++#include "third_party/skia/include/core/SkRRect.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/color/color_provider.h"
+ #include "ui/compositor/layer.h"
++#include "ui/native_theme/native_theme.h"
+ #include "ui/gfx/canvas.h"
+ #include "ui/gfx/geometry/rect.h"
++#include "ui/gfx/geometry/rect_conversions.h"
++#include "ui/gfx/geometry/skia_conversions.h"
+ #include "ui/views/accessibility/view_accessibility.h"
+ #include "ui/views/border.h"
+ #include "ui/views/view_class_properties.h"
+-
+-ContentsContainerOutline::ContentsContainerOutline(views::View* mini_toolbar)
+-    : mini_toolbar_(mini_toolbar) {
++#include "ui/views/widget/widget.h"
++
++ContentsContainerOutline::ContentsContainerOutline(views::View* mini_toolbar,
++                                                   ContentsWebView* contents)
++    : mini_toolbar_(mini_toolbar), contents_(contents) {
+   SetPaintToLayer();
+   layer()->SetFillsBoundsOpaquely(false);
+ 
+@@ -27,6 +37,7 @@
+   GetViewAccessibility().SetIsInvisible(true);
+ 
+   view_bounds_observer_.Observe(mini_toolbar);
++  contents_observer_.Observe(contents);
+ }
+ 
+ ContentsContainerOutline::~ContentsContainerOutline() = default;
+@@ -118,13 +130,79 @@
+ 
+ void ContentsContainerOutline::UpdateState(bool is_active,
+                                            bool is_highlighted) {
++  is_normal_outline_ = false;
+   is_active_ = is_active;
+   is_highlighted_ = is_highlighted;
+   SetVisible(true);
+   SchedulePaint();
+ }
+ 
++void ContentsContainerOutline::ShowNormalOutline() {
++  is_normal_outline_ = true;
++  SetVisible(true);
++  SchedulePaint();
++}
++
++void ContentsContainerOutline::OnThemeChanged() {
++  views::View::OnThemeChanged();
++  if (parent()) {
++    parent()->InvalidateLayout();
++  }
++}
++
+ void ContentsContainerOutline::OnPaint(gfx::Canvas* canvas) {
++  if (is_normal_outline_) {
++    if (!contents_ || !GetWidget() || GetWidget()->IsFullscreen() ||
++        GetNativeTheme()->forced_colors() != ui::ColorProviderKey::ForcedColors::kNone) {
++      return;
++    }
++    // Arc darkens the outermost content pixel by about 6 percent. Undo the
++    // display scale so the hairline stays one physical pixel at every DPI.
++    const float scale = canvas->UndoDeviceScaleFactor();
++    gfx::RectF bounds(GetLocalBounds());
++    bounds.Scale(scale);
++    const gfx::RectF local_pixel_bounds(gfx::ToEnclosedRect(bounds));
++    const gfx::Vector2dF phase = layer()->GetSubpixelOffset();
++    bounds.Offset(phase.x() * scale, phase.y() * scale);
++    bounds = gfx::RectF(gfx::ToEnclosedRect(bounds));
++    // The content's local clip starts at the layer's top pixel. Snapping the
++    // offset origin inward leaves an unoutlined page-color row above the ring.
++    bounds.set_y(local_pixel_bounds.y());
++    bounds.Intersect(local_pixel_bounds);
++    const auto& radii = contents_->GetBackgroundRadii();
++    const std::array<float, 4> values = {radii.upper_left(), radii.upper_right(),
++                                         radii.lower_right(), radii.lower_left()};
++    std::array<SkVector, 4> outer_radii, inner_radii;
++    for (size_t i = 0; i < values.size(); ++i) {
++      const float radius = values[i] * scale;
++      outer_radii[i] = SkVector::Make(radius, radius);
++      const float inner_radius = std::max(0.0f, radius - 1.0f);
++      inner_radii[i] = SkVector::Make(inner_radius, inner_radius);
++    }
++    gfx::RectF inner(bounds);
++    inner.Inset(1.0f);
++    SkPathBuilder ring;
++    ring.setFillType(SkPathFillType::kEvenOdd);
++    ring.addRRect(SkRRect::MakeRectRadii(gfx::RectFToSkRect(bounds), outer_radii.data()));
++    ring.addRRect(SkRRect::MakeRectRadii(gfx::RectFToSkRect(inner), inner_radii.data()));
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    flags.setColor(SkColorSetA(SK_ColorBLACK, 15));
++    canvas->DrawPath(ring.detach(), flags);
++    // A fractional shared-layer snap can clip the first local pixel. Paint
++    // the first visible pixel on the straight left edge without moving the
++    // curved ring or the independently aligned right edge.
++    const float parent_x_phase = parent()->layer()->GetSubpixelOffset().x() * scale;
++    const float left_inset = std::ceil(std::max(0.0f, parent_x_phase));
++    if (left_inset > 0) {
++      const float top = bounds.y() + outer_radii[0].y();
++      const float bottom = bounds.bottom() - outer_radii[3].y();
++      if (bottom > top) {
++        canvas->DrawRect(gfx::RectF(bounds.x() + left_inset, top, 1, bottom - top), flags);
++      }
++    }
++    return;
++  }
+   // Draw the bordering stroke.
+   cc::PaintFlags flags;
+   flags.setStrokeWidth(GetThickness(is_highlighted_));
+@@ -153,12 +218,21 @@
+ }
+ 
+ void ContentsContainerOutline::OnViewBoundsChanged(views::View* observed_view) {
++  if (observed_view == contents_.get()) {
++    SchedulePaint();
++    return;
++  }
+   CHECK(observed_view == mini_toolbar_.get());
+   SetClipPath();
+   SchedulePaint();
+ }
+ 
+ void ContentsContainerOutline::OnViewIsDeleting(views::View* observed_view) {
++  if (observed_view == contents_.get()) {
++    contents_observer_.Reset();
++    contents_ = nullptr;
++    return;
++  }
+   CHECK(observed_view == mini_toolbar_.get());
+   view_bounds_observer_.Reset();
+   mini_toolbar_ = nullptr;
+diff --git a/chrome/browser/ui/views/frame/contents_container_view.cc b/chrome/browser/ui/views/frame/contents_container_view.cc
+--- a/chrome/browser/ui/views/frame/contents_container_view.cc
++++ b/chrome/browser/ui/views/frame/contents_container_view.cc
+@@ -19,6 +19,7 @@
+ #include "chrome/browser/ui/browser_element_identifiers.h"
+ #include "chrome/browser/ui/read_anything/read_anything_immersive_overlay_view.h"
+ #include "chrome/browser/ui/ui_features.h"
++#include "chrome/browser/ui/stedding_ui_metrics.h"
+ #include "chrome/browser/ui/view_ids.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/browser/ui/views/frame/contents_capture_border_view.h"
+@@ -160,7 +161,13 @@
+       browser_view, contents_view_));
+ 
+   container_outline_ =
+-      AddChildView(std::make_unique<ContentsContainerOutline>(mini_toolbar_));
++      AddChildView(std::make_unique<ContentsContainerOutline>(mini_toolbar_, contents_view_));
++#if BUILDFLAG(IS_WIN)
++  if (base::FeatureList::IsEnabled(stedding::kArcStyleWindow) &&
++      browser_view_->browser()->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL) {
++    container_outline_->ShowNormalOutline();
++  }
++#endif
+ 
+   capture_contents_border_view_ =
+       AddChildView(std::make_unique<ContentsCaptureBorderView>(mini_toolbar_));
+@@ -205,7 +212,15 @@
+       UpdateBorderRoundedCorners();
+ 
+       mini_toolbar_->SetVisible(false);
+-      container_outline_->SetVisible(false);
++#if BUILDFLAG(IS_WIN)
++      if (base::FeatureList::IsEnabled(stedding::kArcStyleWindow) &&
++          browser_view_->browser()->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL) {
++        container_outline_->ShowNormalOutline();
++      } else
++#endif
++      {
++        container_outline_->SetVisible(false);
++      }
+       if (capture_contents_border_view_) {
+         capture_contents_border_view_->SetIsInSplit(false);
+       }

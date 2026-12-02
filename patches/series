@@ -117,3 +117,7 @@ windows-safe-space-chip-hover.patch
 windows-forced-colors-new-tab.patch
 windows-forced-colors-shortcut-titles.patch
 windows-pin-transfer-identity.patch
+windows-normal-content-outline.patch
+windows-shared-content-clip.patch
+windows-early-recovery-menu-anchor.patch
+windows-defer-pin-mirrors-during-recovery.patch

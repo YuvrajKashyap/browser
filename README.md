@@ -102,3 +102,5 @@ The leftmost header control opens the Browsr menu. To use your own mark, supply 
 Run the native interaction checks with disposable profiles and a new local evidence directory. These checks open and focus test windows, then save logs and a screenshot of a populated workspace.
 
     ./tools/verify_windows.ps1 -Executable E:/chromium/src/out/Browsr/chrome.exe -EvidenceDirectory C:/path/to/new-test-results
+
+For an installed copy, pass the executable from its installation receipt and add `-Installed`. This also checks that the registered Windows link handler names that installation. The test opens a loopback link in a disposable profile and verifies that Windows retained the user's HTTP and HTTPS default choices. Add `-IncludePublicSite` to exercise the address bar and site controls on HTTPS.

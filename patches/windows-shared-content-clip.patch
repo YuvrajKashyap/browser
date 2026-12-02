@@ -1,0 +1,82 @@
+diff --git a/chrome/browser/ui/views/frame/contents_container_view.cc b/chrome/browser/ui/views/frame/contents_container_view.cc
+--- a/chrome/browser/ui/views/frame/contents_container_view.cc
++++ b/chrome/browser/ui/views/frame/contents_container_view.cc
+@@ -38,6 +38,7 @@
+ #include "ui/accessibility/accessibility_features.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/compositor/layer.h"
++#include "ui/native_theme/native_theme.h"
+ #include "ui/gfx/geometry/insets.h"
+ #include "ui/gfx/geometry/rect.h"
+ #include "ui/gfx/geometry/rounded_corners_f.h"
+@@ -58,6 +59,20 @@
+ constexpr int kSplitViewContentPadding = 4;
+ constexpr int kNewTabFooterSeparatorHeight = 1;
+ constexpr int kNewTabFooterHeight = 56;
++
++void UpdateSharedRoundedClip(views::View* view,
++                             const gfx::RoundedCornersF& radii,
++                             bool owns_clip_layer,
++                             bool is_in_split) {
++#if BUILDFLAG(IS_WIN)
++  if (!view->layer() || !owns_clip_layer) {
++    return;
++  }
++  const bool enabled = !is_in_split && view->GetWidget() && !view->GetWidget()->IsFullscreen() &&
++      view->GetNativeTheme()->forced_colors() == ui::ColorProviderKey::ForcedColors::kNone;
++  view->layer()->SetRoundedCornerRadius(enabled ? radii : gfx::RoundedCornersF());
++#endif
++}
+ }  // namespace
+ 
+ ContentsContainerView::ContentsContainerView(BrowserView* browser_view)
+@@ -173,6 +188,16 @@
+       AddChildView(std::make_unique<ContentsCaptureBorderView>(mini_toolbar_));
+ 
+   view_bounds_observer_.Observe(contents_view_);
++#if BUILDFLAG(IS_WIN)
++  // Create the layer after all children: layer reparenting asks for their
++  // z-order, whose invariant requires the capture border to exist.
++  if (base::FeatureList::IsEnabled(stedding::kArcStyleWindow) &&
++      browser_view_->browser()->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL) {
++    SetPaintToLayer();
++    layer()->SetFillsBoundsOpaquely(false);
++    layer()->SetIsFastRoundedCorner(true);
++  }
++#endif
+ }
+ 
+ ContentsContainerView::~ContentsContainerView() {
+@@ -205,6 +229,10 @@
+                                                    bool is_highlighted) {
+   const bool split_changed = is_in_split != is_in_split_;
+   is_in_split_ = is_in_split;
++  UpdateSharedRoundedClip(this, rounded_corner_radii_,
++      base::FeatureList::IsEnabled(stedding::kArcStyleWindow) &&
++      browser_view_->browser()->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL,
++      is_in_split_);
+ 
+   if (!is_in_split) {
+     if (split_changed) {
+@@ -336,6 +364,10 @@
+   LayoutSuperclass<views::View>(this);
+ 
+   UpdateContentsClip();
++  UpdateSharedRoundedClip(this, rounded_corner_radii_,
++      base::FeatureList::IsEnabled(stedding::kArcStyleWindow) &&
++      browser_view_->browser()->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL,
++      is_in_split_);
+ }
+ 
+ views::View::Views ContentsContainerView::GetChildrenInZOrder() {
+@@ -460,6 +492,10 @@
+ 
+   rounded_corner_radii_ = corner_radii;
+   UpdateBorderRoundedCorners();
++  UpdateSharedRoundedClip(this, rounded_corner_radii_,
++      base::FeatureList::IsEnabled(stedding::kArcStyleWindow) &&
++      browser_view_->browser()->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL,
++      is_in_split_);
+ }
+ 
+ void ContentsContainerView::UpdateContentsClip() {

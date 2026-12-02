@@ -3,6 +3,7 @@
 param(
     [Parameter(Mandatory)][string]$Executable,
     [Parameter(Mandatory)][string]$EvidenceDirectory,
+    [switch]$Installed,
     [switch]$IncludePublicSite
 )
 $ErrorActionPreference = 'Stop'
@@ -10,8 +11,10 @@ $browser = (Resolve-Path -LiteralPath $Executable).Path
 $root = Split-Path $PSScriptRoot
 $evidence = (New-Item -ItemType Directory -Path $EvidenceDirectory -ErrorAction Stop).FullName
 $checks = [ordered]@{
+    'Registered Windows external URL handler' = @('python', '-m', 'tests.windows_default_handler_smoke', $browser, $evidence)
     'Offline migration and recovery' = @('python', '-m', 'unittest', 'discover', '-s', 'tests')
     'Native workspace backup and recovery' = @('python', '-m', 'tests.arc_workspace_roundtrip', $browser, '--scratch', $evidence)
+    'Normal launch after browser process loss' = @('node', 'tests/arc_crash_restore.mjs', $browser, $evidence)
     'Fresh migration shortcut' = @('python', '-m', 'tests.arc_shortcut_smoke', $browser, '--scratch', $evidence)
     'Windows notification attribution' = @('python', '-m', 'tests.arc_notification_smoke', $browser, '--scratch', $evidence)
     'Everyday keyboard actions' = @('node', 'tests/arc_everyday_keys.cjs', $browser, $evidence)
@@ -26,7 +29,9 @@ $checks = [ordered]@{
     'Forced contrast and fullscreen' = @('python', '-m', 'tests.arc_high_contrast_frame', $browser, (Join-Path $evidence 'contrast'))
     'New tab shortcut contrast' = @('python', '-m', 'tests.arc_web_high_contrast', $browser)
     'Restored frame across connected monitors' = @('python', '-m', 'tests.arc_multimonitor_frame', $browser, (Join-Path $evidence 'monitors'))
+    'Normal page outline and fullscreen' = @('python', '-m', 'tests.arc_outline_native', $browser, (Join-Path $evidence 'outline'))
     'Space switching and restart' = @('node', 'tests/arc_browser_smoke.mjs', $browser, $evidence)
+    'Imported Space cookie sharing and isolation' = @('node', 'tests/arc_space_cookie_smoke.mjs', $browser, $evidence)
     'Multi-window migration' = @('node', 'tests/arc_multiwindow_smoke.mjs', $browser, $evidence, '--split-pairs')
     'Split directions focus resize and archive' = @('node', 'tests/arc_split_smoke.cjs', $browser, (Join-Path $evidence 'split'))
     'Command bar directional splits' = @('node', 'tests/arc_split_smoke.cjs', $browser, (Join-Path $evidence 'palette-split'), '--palette')
@@ -34,6 +39,7 @@ $checks = [ordered]@{
     'Library and archive' = @('node', 'tests/arc_library_smoke.mjs', $browser, $evidence, '--live-archive')
     'Automatic archive and protected pages' = @('python', '-m', 'tests.timed_archive_smoke', $browser, '--scratch', $evidence)
     'Shared pins in separate windows' = @('node', 'tests/arc_shared_pins_smoke.mjs', $browser, $evidence, '--transfer')
+    'Drag a pin between windows' = @('node', 'tests/arc_shared_pins_smoke.mjs', $browser, $evidence, '--transfer', '--pointer')
     'Peek promotion and dismissal' = @('node', 'tests/arc_peek_smoke.mjs', $browser, $evidence)
     'Imported folder interactions' = @('python', '-m', 'tests.arc_folders_smoke', $browser, $evidence)
     'Empty Space and home' = @('powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
@@ -43,6 +49,9 @@ $checks = [ordered]@{
     'Hidden sidebar and hover' = @('powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
         'tests/arc_edge_smoke.ps1', '-Executable', $browser, '-CaptureDirectory', (Join-Path $evidence 'frame'))
 
+}
+if ($Installed) {
+    $checks['Registered Windows external URL handler'] += '--installed'
 }
 if ($IncludePublicSite) {
     $checks['Secure address bar'] = @('powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',

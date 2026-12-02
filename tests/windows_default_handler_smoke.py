@@ -1,26 +1,80 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Dispatch a loopback URL using the actual registered command in a temporary hive."""
+"""Forward a loopback link with the installed Windows registration and a disposable workspace."""
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import threading
-import time
 import uuid
 import winreg
 
 from tests.timed_archive_smoke import launched, wait_for
-from tools.windows_browser_registration import browser_registration, URL_CLASS
+from tools.windows_browser_registration import CAPABILITIES, REGISTERED, URL_CLASS, browser_registration
 
 
-def check(exe, scratch):
+def registry_string(root, path, name):
+    with winreg.OpenKey(root, path) as key:
+        value, kind = winreg.QueryValueEx(key, name)
+        assert kind == winreg.REG_SZ, "Expected a literal Windows registry string"
+        return value
+
+
+def default_associations():
+    choices = {}
+    for scheme in ("http", "https"):
+        path = rf"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\{scheme}\UserChoice"
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as key:
+                count = winreg.QueryInfoKey(key)[1]
+                choices[scheme] = sorted(winreg.EnumValue(key, i) for i in range(count))
+        except FileNotFoundError:
+            choices[scheme] = None
+    return choices
+
+
+def command_for_profile(exe, profile, root=winreg.HKEY_CURRENT_USER):
+    assert registry_string(root, REGISTERED, "Browsr") == CAPABILITIES
+    for scheme in ("http", "https"):
+        assert registry_string(root, CAPABILITIES + r"\URLAssociations", scheme) == "Browsr.URL"
+    assert registry_string(root, URL_CLASS, "URL Protocol") == ""
+    template = registry_string(root, URL_CLASS + r"\shell\open\command", "")
+    # The final substitution is one raw operand. Only installer-authored flags
+    # may precede it, with the optional import flags kept together.
+    pattern = (r'"([^"]+)" --user-data-dir="([^"]+)" --no-default-browser-check'
+               r'(?: --no-first-run --browsr-import-workspace --browsr-import-launcher)?'
+               r' --single-argument %1')
+    match = re.fullmatch(pattern, template)
+    assert match and template.count("%1") == 1, "Unrecognized registered launch arguments"
+    assert exe.samefile(match[1]), "Windows currently points to a different Browsr installation"
+    assert Path(match[2]).is_absolute()
+    start, end = match.span(2)
+    return template[:start] + str(profile) + template[end:]
+
+
+
+def development_command(exe, profile):
+    class RollbackFixture(Exception):
+        pass
+
+    path = r"Software\BrowsrDispatchTest-" + uuid.uuid4().hex
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, path) as root:
+        try:
+            with browser_registration(exe, profile, root=root):
+                template = command_for_profile(exe, profile, root)
+                raise RollbackFixture()
+        except RollbackFixture:
+            return template
+        finally:
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, path)
+
+
+def check(exe, scratch, installed):
     route = "/external%20link?q=%22two%20words%22&item=--notes%3Done%26two"
     seen = threading.Event()
-    received = []
     class Page(BaseHTTPRequestHandler):
         def do_GET(self):
-            received.append(self.path)
             self.send_response(200)
             self.end_headers()
             self.wfile.write(b"<title>External URL fixture</title>")
@@ -36,43 +90,38 @@ def check(exe, scratch):
         profile = Path(tmp) / "Selected Workspace"
         profile.mkdir()
         url = f"http://127.0.0.1:{site.server_port}{route}#details"
-        key_path = r"Software\BrowsrDispatchTest-" + uuid.uuid4().hex
+        choices = default_associations()
         try:
             # Headless Chromium explicitly discards second-process URL launches.
             # Use a separate regular browser with a disposable, minimized window.
             with launched(exe, profile) as pages:
                 wait_for(lambda: bool(pages()))
-                try:
-                    # Forced rollback removes only the registration that this
-                    # test created beneath its own temporary root.
-                    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key_path) as root:
-                        with browser_registration(exe, profile, root=root):
-                            with winreg.OpenKey(root, URL_CLASS + r"\shell\open\command") as key:
-                                template = winreg.QueryValueEx(key, "")[0]
-                            command = template.removesuffix("%1") + url
-                            forwarded = subprocess.run(command, executable=str(exe), timeout=30)
-                            if forwarded.returncode not in (0, 21):  # NORMAL_EXIT_PROCESS_NOTIFIED
-                                forwarded.check_returncode()
-                            assert seen.wait(12), (received, pages())
-                            wait_for(lambda: url in pages())
-                            time.sleep(1)  # Let navigation and the singleton forwarding process settle.
-                            raise RollbackFixture()
-                except RollbackFixture:
-                    pass
-            print("PASS the shell handler forwarded the entire URL into the selected running workspace.")
+                baseline = pages()
+                template = command_for_profile(exe, profile) if installed else development_command(exe, profile)
+                command = template.removesuffix("%1") + url
+                # Avoid ShellExecute, which would route into the user's default browser.
+                startup = subprocess.STARTUPINFO()
+                startup.dwFlags = subprocess.STARTF_USESHOWWINDOW
+                startup.wShowWindow = 7  # SW_SHOWMINNOACTIVE
+                forwarded = subprocess.run(command, executable=str(exe), timeout=30, startupinfo=startup)
+                if forwarded.returncode not in (0, 21):  # NORMAL_EXIT_PROCESS_NOTIFIED
+                    forwarded.check_returncode()
+                assert seen.wait(12), "The expected local HTTP path and query never arrived"
+                targets = wait_for(lambda: snapshot if url in (snapshot := pages()) else None)
+                assert targets.count(url) == 1
+                assert set(targets) <= set(baseline) | {url}, "An additional operand opened a tab"
         finally:
-            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key_path)
             site.shutdown()
             thread.join(timeout=4)
-
-
-class RollbackFixture(Exception):
-    pass
+            assert default_associations() == choices, "Default protocol associations changed during dispatch"
+        mode = "installed" if installed else "development"
+        print(f"PASS {mode} Windows handler forwarded one full link and preserved both default protocol choices.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path)
     parser.add_argument("scratch", type=Path)
+    parser.add_argument("--installed", action="store_true", help="Verify the live Browsr registration")
     args = parser.parse_args()
-    check(args.executable.resolve(), args.scratch)
+    check(args.executable.resolve(), args.scratch, args.installed)
