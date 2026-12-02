@@ -7,6 +7,7 @@ import re
 import subprocess
 import tempfile
 import threading
+import time
 import uuid
 import winreg
 
@@ -73,13 +74,17 @@ def development_command(exe, profile):
 def check(exe, scratch, installed):
     route = "/external%20link?q=%22two%20words%22&item=--notes%3Done%26two"
     seen = threading.Event()
+    rendered = threading.Event()
     class Page(BaseHTTPRequestHandler):
         def do_GET(self):
             self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
             self.end_headers()
-            self.wfile.write(b"<title>External URL fixture</title>")
             if self.path == route:
+                self.wfile.write(b"<title>External URL fixture</title><script>fetch('/rendered')</script>")
                 seen.set()
+            elif self.path == "/rendered":
+                rendered.set()
         def log_message(self, *args):
             pass
 
@@ -94,7 +99,8 @@ def check(exe, scratch, installed):
         try:
             # Headless Chromium explicitly discards second-process URL launches.
             # Use a separate regular browser with a disposable, minimized window.
-            with launched(exe, profile) as pages:
+            log = Path(scratch).resolve() / (Path(tmp).name + "-chrome.log")
+            with launched(exe, profile, extra_args=("--enable-logging", "--log-file=" + str(log))) as pages:
                 wait_for(lambda: bool(pages()))
                 baseline = pages()
                 template = command_for_profile(exe, profile) if installed else development_command(exe, profile)
@@ -107,9 +113,13 @@ def check(exe, scratch, installed):
                 if forwarded.returncode not in (0, 21):  # NORMAL_EXIT_PROCESS_NOTIFIED
                     forwarded.check_returncode()
                 assert seen.wait(12), "The expected local HTTP path and query never arrived"
+                assert rendered.wait(12), "The forwarded page did not execute its load script"
                 targets = wait_for(lambda: snapshot if url in (snapshot := pages()) else None)
                 assert targets.count(url) == 1
                 assert set(targets) <= set(baseline) | {url}, "An additional operand opened a tab"
+                assert "FATAL:" not in log.read_text(errors="replace"), f"Renderer failed during link handling: {log}"
+                print(time.strftime("Closing verified fixture at %H:%M:%S") + f".{time.time_ns() // 1_000_000 % 1000:03d}")
+            assert not list((profile / "Crashpad" / "reports").glob("*.dmp")), f"Fixture crashed, see {log}"
         finally:
             site.shutdown()
             thread.join(timeout=4)

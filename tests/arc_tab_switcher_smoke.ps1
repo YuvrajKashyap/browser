@@ -145,21 +145,35 @@ def owns_crop():
             ctypes.windll.user32.GetWindowThreadProcessId(hit, ctypes.byref(owner))
             if owner.value != pid: return False
     return True
-time.sleep(.25)
-if not owns_crop(): raise RuntimeError("The fixture command popup is covered")
-popup = ImageGrab.grab(bbox=(left, top, left+width, top+height), all_screens=True)
-if not owns_crop(): raise RuntimeError("Focus changed while capturing command rows")
-popup.save(sys.argv[3])
-row_icon = popup.crop((0, row_top - top, row_width, row_top - top + row_height))
+user32 = ctypes.windll.user32
+user32.WindowFromPoint.argtypes = [wintypes.POINT]
+user32.WindowFromPoint.restype = wintypes.HWND
+user32.GetForegroundWindow.restype = wintypes.HWND
+popup_hwnd = user32.WindowFromPoint(wintypes.POINT(left + width // 2, top + height // 2))
+if not popup_hwnd or popup_hwnd == hwnd:
+    raise RuntimeError('Expected a distinct owned command popup HWND')
 selected = (66, 105, 70)
-match = sum(n for n, rgb in row_icon.getcolors(row_icon.width * row_icon.height)
-            if all(abs(a-b) < 9 for a,b in zip(rgb,selected)))
-if match < 250:
-    raise RuntimeError(f"Expected captured green Space row tint, got {match} matching pixels; colors {sorted(row_icon.getcolors(row_icon.width*row_icon.height),reverse=True)[:5]}")
 marker = (253, 35, 142)
-if not any(all(abs(a-b) < 12 for a, b in zip(color, marker))
-           for _, color in row_icon.getcolors(row_icon.width * row_icon.height)):
-    raise RuntimeError('The selected command suggestion did not paint its page favicon')
+deadline = time.monotonic() + 5
+while True:
+    if (user32.GetForegroundWindow() != hwnd or not owns_crop() or
+        user32.WindowFromPoint(wintypes.POINT(left + width // 2, top + height // 2)) != popup_hwnd):
+        raise RuntimeError('The fixture lost focus or the command popup changed while capturing')
+    popup = ImageGrab.grab(bbox=(left, top, left+width, top+height), all_screens=True)
+    if (user32.GetForegroundWindow() != hwnd or not owns_crop() or
+        user32.WindowFromPoint(wintypes.POINT(left + width // 2, top + height // 2)) != popup_hwnd):
+        raise RuntimeError('Focus or popup ownership changed during capture')
+    row_icon = popup.crop((0, row_top - top, row_width, row_top - top + row_height))
+    colors = row_icon.getcolors(row_icon.width * row_icon.height)
+    match = sum(n for n, rgb in colors if all(abs(a-b) < 9 for a,b in zip(rgb,selected)))
+    favicon = any(all(abs(a-b) < 12 for a,b in zip(rgb,marker)) for _,rgb in colors)
+    if match >= 250 and favicon:
+        popup.save(sys.argv[3])
+        break
+    if time.monotonic() >= deadline:
+        popup.save(sys.argv[3])
+        raise RuntimeError(f'Command popup did not paint selected row and favicon; tint pixels={match}, favicon={favicon}; colors {sorted(colors,reverse=True)[:5]}')
+    time.sleep(.1)
 '@
     $capture | python - $BrowserProcessId $hwnd.ToInt64() $CommandCapture ([int]$panelBox.Left) ([int]$panelBox.Top) ([int]$panelBox.Width) ([int]$panelBox.Height) ([int]$fieldBox.Bottom) ([int]($fieldBox.Width/4)) ([int]($fieldBox.Height*2))
     if ($LASTEXITCODE) { throw 'Could not capture the synthetic command field.' }

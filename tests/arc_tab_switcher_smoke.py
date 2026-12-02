@@ -60,6 +60,33 @@ def main():
         visited = base + "PaletteVisitUnique"
         with launched(args.executable, seed, headless=True, extra_args=[visited]) as pages:
             wait_for(lambda: visited in pages())
+            # A DevTools target URL can appear before navigation has committed.
+            # Wait for the actual fixture document, then close cleanly so its
+            # history backend flushes before the database is copied.
+            port = int((seed / "DevToolsActivePort").read_text().splitlines()[0])
+            script = r"""
+const base = process.argv[1], expected = process.argv[2];
+(async () => {
+  const deadline = Date.now() + 25000;
+  while (Date.now() < deadline) {
+    const tabs = await (await fetch(base + '/json/list')).json();
+    const tab = tabs.find(t => t.type === 'page' && t.url === expected);
+    if (tab) {
+      const ready = await new Promise((resolve, reject) => {
+        const ws = new WebSocket(tab.webSocketDebuggerUrl);
+        ws.onerror = reject;
+        ws.onopen = () => ws.send(JSON.stringify({id:1,method:'Runtime.evaluate',params:{expression:"document.readyState === 'complete' && document.title === 'PaletteVisitUnique'",returnByValue:true}}));
+        ws.onmessage = e => { const msg = JSON.parse(e.data); if (msg.id === 1) { resolve(msg.result?.result?.value === true); ws.close(); } };
+      });
+      if (ready) return;
+    }
+    await new Promise(r => setTimeout(r, 100));
+  }
+  throw new Error('History fixture document did not finish loading');
+})().catch(e => { console.error(e); process.exitCode = 1; });
+"""
+            subprocess.run(["node", "-e", script, f"http://127.0.0.1:{port}", visited],
+                           timeout=30, check=True)
         history_db = seed / "Default" / "History"
         with closing(sqlite3.connect(history_db)) as db:
             assert db.execute("select 1 from urls where url=? and visit_count>0", (visited,)).fetchone()

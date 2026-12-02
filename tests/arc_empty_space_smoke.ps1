@@ -80,19 +80,37 @@ function Get-PaletteRows {
     $panel.FindAll($scope::Descendants,$buttons) | Sort-Object { $_.Current.BoundingRectangle.Top }
 }
 function Assert-HomeFooter([int]$ExpectedRows) {
-    Wait-For {
-        $rows = @(Get-PaletteRows)
-        $rows.Count -eq $ExpectedRows -and $rows[-1].Current.Name -match '^Browsr Home.+Open$'
-    } 'last Home suggestion'
-    # Let the profile's async history merge into the popup, then inspect all rows.
-    Start-Sleep -Milliseconds 350
-    $rows = @(Get-PaletteRows)
-    if ($rows.Count -ne $ExpectedRows -or $rows[-1].Current.IsOffscreen -or
-        $rows[-1].Current.Name -notmatch '^Browsr Home.+Open$' -or
-        @($rows | Where-Object { $_.Current.Name -like 'Browsr Home*' }).Count -ne 1) {
-        throw "Incorrect Home footer after history lookup: $($rows.Current.Name -join ', ')"
-    }
-    return $rows[-1]
+    $window = $uia::FromHandle($handle)
+    $name = New-Object System.Windows.Automation.PropertyCondition($uia::NameProperty,'Command bar')
+    $panel = $window.FindFirst($scope::Descendants,$name)
+    if (!$panel) { throw 'Command bar closed before checking its Home footer.' }
+    $panelId = $panel.GetRuntimeId() -join ':'
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $stableSince = $null
+    $lastNames = ''
+    do {
+        if ($process.HasExited) { throw 'Fixture exited while checking the Home footer.' }
+        try {
+            $currentPanel = $window.FindFirst($scope::Descendants,$name)
+            if (!$currentPanel -or ($currentPanel.GetRuntimeId() -join ':') -ne $panelId) {
+                throw 'Command bar closed or changed while checking its Home footer.'
+            }
+            $rows = @(Get-PaletteRows)
+            $lastNames = ($rows | ForEach-Object { $_.Current.Name }) -join ', '
+            $valid = $rows.Count -eq $ExpectedRows -and !$rows[-1].Current.IsOffscreen -and
+                $rows[-1].Current.Name -match '^Browsr Home.+Open$' -and
+                @($rows | Where-Object { $_.Current.Name -like 'Browsr Home*' }).Count -eq 1
+            if ($valid) {
+                if ($null -eq $stableSince) { $stableSince = $timer.ElapsedMilliseconds }
+                if (($timer.ElapsedMilliseconds - $stableSince) -ge 350) { return $rows[-1] }
+            } else { $stableSince = $null }
+        } catch [System.Windows.Automation.ElementNotAvailableException] {
+            # History can rebuild descendants; reacquire them on the same popup.
+            $stableSince = $null
+        }
+        Start-Sleep -Milliseconds 100
+    } while ($timer.Elapsed.TotalSeconds -lt 25)
+    throw "Incorrect Home footer after history lookup: $lastNames"
 }
 function Click-HomeFooter($Footer) {
     $bounds = $Footer.Current.BoundingRectangle
