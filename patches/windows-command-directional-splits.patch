@@ -1,0 +1,203 @@
+--- /dev/null
++++ b/chrome/browser/ui/browsr_directional_split.h
+@@ -0,0 +1,19 @@
++// Copyright 2026 The Browsr Authors
++// SPDX-License-Identifier: GPL-3.0-only
++
++#ifndef CHROME_BROWSER_UI_BROWSR_DIRECTIONAL_SPLIT_H_
++#define CHROME_BROWSER_UI_BROWSR_DIRECTIONAL_SPLIT_H_
++
++class BrowserWindowInterface;
++namespace split_tabs {
++enum class SplitTabCreatedSource;
++}
++
++namespace browsr {
++enum class SplitDirection { kRight, kLeft, kTop, kBottom };
++void AddSplit(BrowserWindowInterface* browser,
++              SplitDirection direction,
++              split_tabs::SplitTabCreatedSource source);
++}  // namespace browsr
++
++#endif  // CHROME_BROWSER_UI_BROWSR_DIRECTIONAL_SPLIT_H_
+--- a/chrome/browser/ui/BUILD.gn
++++ b/chrome/browser/ui/BUILD.gn
+@@ -814,7 +814,10 @@
+   }
+ 
+   source_set("browser_commands") {
+-    public = [ "browser_commands.h" ]
++    public = [
++      "browser_commands.h",
++      "browsr_directional_split.h",
++    ]
+     public_deps = [
+       ":chrome_pages",
+       "//base",
+--- a/chrome/browser/ui/views/toolbar/split_tabs_button.cc
++++ b/chrome/browser/ui/views/toolbar/split_tabs_button.cc
+@@ -15,6 +15,7 @@
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/actions/chrome_action_id.h"
+ #include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/browsr_directional_split.h"
+ #include "chrome/browser/ui/browser_element_identifiers.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+@@ -224,17 +225,9 @@
+ }
+ 
+ void SplitTabsToolbarButton::ExecuteCommand(int command_id, int event_flags) {
+-  if (command_id < 0 || command_id > 3 || IsActiveTabInSplit())
+-    return;
+-  const bool stacked = command_id >= 2;
+-  chrome::NewSplitTab(browser_, stacked ? split_tabs::SplitTabLayout::kStacked
+-                                        : split_tabs::SplitTabLayout::kSideBySide,
+-                      split_tabs::SplitTabCreatedSource::kToolbarButton);
+-  auto* model = browser_->GetTabStripModel();
+-  auto* active = model->GetActiveTab();
+-  if (active && active->GetSplit().has_value() &&
+-      (stacked ? command_id == 2 : ((command_id == 1) != base::i18n::IsRTL()))) {
+-    model->ReverseTabsInSplit(active->GetSplit().value());
++  if (command_id >= 0 && command_id < 4) {
++    browsr::AddSplit(browser_, static_cast<browsr::SplitDirection>(command_id),
++                     split_tabs::SplitTabCreatedSource::kToolbarButton);
+   }
+ }
+ 
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.cc
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+@@ -33,6 +33,8 @@
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/browser_command_controller.h"
+ #include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/browsr_directional_split.h"
++#include "chrome/browser/ui/tabs/split_tab_metrics.h"
+ #include "chrome/browser/autocomplete/autocomplete_classifier_factory.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/navigator/browser_navigator.h"
+@@ -558,6 +560,29 @@
+     home.opens_home = true;
+     results_.push_back(std::move(home));
+   };
++  bool select_split = false;
++  if (!edit_location_ && !query.empty() &&
++      chrome::IsCommandEnabled(browser_, IDC_NEW_SPLIT_TAB)) {
++    constexpr std::pair<const char16_t*, browsr::SplitDirection> choices[] = {
++        {u"Add Right Split", browsr::SplitDirection::kRight},
++        {u"Add Left Split", browsr::SplitDirection::kLeft},
++        {u"Add Top Split", browsr::SplitDirection::kTop},
++        {u"Add Bottom Split", browsr::SplitDirection::kBottom},
++    };
++    const auto first = actions ? folded.find_first_not_of(u' ', 1) : 0;
++    const auto term = first == std::u16string::npos ? std::u16string() : folded.substr(first);
++    auto* active_tab = browser_->GetTabStripModel()->GetActiveTab();
++    if (active_tab && !active_tab->IsSplit()) {
++      for (const auto& [title, direction] : choices) {
++        if (actions ? Matches(title, term) : base::i18n::FoldCase(title) == term) {
++          Result result{{}, title, u"Command"};
++          result.split_direction = direction;
++          results_.push_back(std::move(result));
++          select_split = !actions;
++        }
++      }
++    }
++  }
+   if (actions) {
+     const size_t first = query.find_first_not_of(u' ', 1);
+     const auto term = first == std::u16string::npos ? std::u16string() : query.substr(first);
+@@ -608,13 +633,13 @@
+         ui::ImageModel::FromVectorIcon(search ? vector_icons::kSearchIcon
+                                              : vector_icons::kGlobeIcon,
+                                        ui::kColorLabelForeground, 18));
+-    if (home_query) selected_row_ = 1;
++    if (home_query || select_split) selected_row_ = 1;
+     StyleRow(open_row.get(), selected_row_ == 0);
+     contents->AddChildView(std::move(open_row));
+   }
+ 
+   for (const Result& result : results_) {
+-    AddResultRow(result, (!typed_destination_.is_valid() || home_query) &&
++    AddResultRow(result, (!typed_destination_.is_valid() || home_query || select_split) &&
+                  &result == &results_.front());
+   }
+   contents->InvalidateLayout();
+@@ -683,6 +708,13 @@
+ }
+ 
+ void CommandBarView::GoTo(const Result& result) {
++  if (result.split_direction) {
++    const auto direction = *result.split_direction;
++    auto* browser = browser_.get();
++    Close();
++    browsr::AddSplit(browser, direction, split_tabs::SplitTabCreatedSource::kKeyboardShortcut);
++    return;
++  }
+   if (result.opens_home) {
+     Close();
+     chrome::NewTab(browser_, NewTabTypes::kNewTabCommand);
+--- a/chrome/browser/ui/browser_commands.cc
++++ b/chrome/browser/ui/browser_commands.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/browsr_directional_split.h"
+ 
+ #include <algorithm>
+ #include <memory>
+@@ -649,6 +650,28 @@
+ using content::Referrer;
+ using content::WebContents;
+ 
++namespace browsr {
++
++void AddSplit(BrowserWindowInterface* browser,
++              SplitDirection direction,
++              split_tabs::SplitTabCreatedSource source) {
++  auto* model = browser->GetTabStripModel();
++  if (!model || !model->GetActiveTab() || model->GetActiveTab()->IsSplit())
++    return;
++  const bool stacked = direction == SplitDirection::kTop ||
++                       direction == SplitDirection::kBottom;
++  chrome::NewSplitTab(browser, stacked ? split_tabs::SplitTabLayout::kStacked
++                                       : split_tabs::SplitTabLayout::kSideBySide,
++                      source);
++  auto* active = model->GetActiveTab();
++  const bool reverse = stacked ? direction == SplitDirection::kTop
++                               : (direction == SplitDirection::kLeft) != base::i18n::IsRTL();
++  if (active && active->GetSplit().has_value() && reverse)
++    model->ReverseTabsInSplit(active->GetSplit().value());
++}
++
++}  // namespace browsr
++
+ namespace chrome {
+ namespace {
+ 
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.h
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.h
+@@ -5,6 +5,7 @@
+ #ifndef CHROME_BROWSER_UI_VIEWS_COMMANDBAR_COMMAND_BAR_VIEW_H_
+ #define CHROME_BROWSER_UI_VIEWS_COMMANDBAR_COMMAND_BAR_VIEW_H_
+ 
++#include <optional>
+ #include <set>
+ #include <vector>
+ 
+@@ -25,6 +26,7 @@
+ 
+ class BrowserWindowInterface;
+ class BrowserView;
++namespace browsr { enum class SplitDirection; }
+ 
+ namespace history { class QueryResults; }
+ 
+@@ -106,6 +108,7 @@
+     GURL destination = GURL();
+     int64_t bookmark_id = 0;
+     bool opens_home = false;
++    std::optional<browsr::SplitDirection> split_direction = std::nullopt;
+   };
+ 
+   // Builds the field and the list.

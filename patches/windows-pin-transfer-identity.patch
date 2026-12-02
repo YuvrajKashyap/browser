@@ -1,0 +1,126 @@
+diff --git a/chrome/browser/ui/spaces/space_model.cc b/chrome/browser/ui/spaces/space_model.cc
+--- a/chrome/browser/ui/spaces/space_model.cc
++++ b/chrome/browser/ui/spaces/space_model.cc
+@@ -21,6 +21,7 @@
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "base/token.h"
++#include "base/supports_user_data.h"
+ #include "base/values.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/tabs/tab_strip_prefs.h"
+@@ -43,6 +44,7 @@
+ #include "components/sessions/core/session_service_commands.h"
+ #include "components/split_tabs/split_tab_id.h"
+ #include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/navigation_controller.h"
+ #include "content/public/browser/web_contents.h"
+ #include "url/gurl.h"
+ 
+@@ -60,6 +62,9 @@
+ // caller has to handle. It is deliberately unnamed: a single unnamed Space is
+ // indistinguishable from an ordinary window, which is what a user who has never
+ // heard of Spaces should see.
++// These markers belong to a WebContents, which survives a tab-strip transfer.
++constexpr char kTransferredPin[] = "browsr.transferred-pin";
++constexpr char kUnopenedMirror[] = "browsr.unopened-pin-mirror";
+ constexpr char kEmptySpaceURL[] = "chrome://new-tab-page/browsr-empty.html";
+ constexpr SkColor kDefaultSpaceColor = SkColorSetRGB(0x5B, 0x6B, 0x8C);
+ 
+@@ -805,6 +810,9 @@
+   // really in it: an essentials tab is in every Space and remembering it would
+   // make every Space reopen on the same tab.
+   if (selection.active_tab_changed()) {
++    if (auto* selected = tab_strip_model->GetActiveWebContents()) {
++      selected->RemoveUserData(&kUnopenedMirror);
++    }
+     RecordActivation(tab_strip_model->GetActiveTab());
+     if (tabs::TabInterface* const active = tab_strip_model->GetActiveTab();
+         active && !active->IsPinned()) {
+@@ -836,6 +844,12 @@
+   if (change.type() == TabStripModelChange::Type::kRemoved) {
+     for (const TabStripModelChange::RemovedTab& removed :
+          change.GetRemove()->contents) {
++      if (pin_window_ && removed.tab_detach_reason ==
++                             tabs::TabInterface::DetachReason::kInsertIntoOtherWindow &&
++          !SharedPinIdentity::Read(removed.contents).empty()) {
++        removed.contents->SetUserData(&kTransferredPin,
++                                      std::make_unique<base::SupportsUserData::Data>());
++      }
+       tab_spaces_.erase(removed.tab->GetHandle());
+       space_pinned_.erase(removed.tab->GetHandle());
+       pin_homes_.erase(removed.tab->GetHandle());
+@@ -1252,6 +1266,9 @@
+ }
+ 
+ void SpaceModel::OnTabChangedAt(tabs::TabInterface* tab, TabChangeType) {
++  if (!tab->GetContents()->GetController().NeedsReload()) {
++    tab->GetContents()->RemoveUserData(&kUnopenedMirror);
++  }
+   if (pin_window_) {
+     auto* contents = tab->GetContents();
+     if (auto audio = ExplicitTabAudio::Read(contents);
+@@ -1360,8 +1377,20 @@
+   const auto* removed = catalog.FindDict("removed");
+   std::map<std::string, tabs::TabHandle> existing;
+   std::vector<tabs::TabHandle> snapshot;
+-  for (int i = 0; i < strip->count(); ++i)
+-    snapshot.push_back(strip->GetTabAtIndex(i)->GetHandle());
++  for (int i = 0; i < strip->count(); ++i) {
++    auto* tab = strip->GetTabAtIndex(i);
++    const auto handle = tab->GetHandle();
++    snapshot.push_back(handle);
++    auto* contents = tab->GetContents();
++    const auto id = SharedPinIdentity::Read(contents);
++    if (!records->FindDict(id)) continue;
++    if (contents->GetUserData(&kTransferredPin)) {
++      contents->RemoveUserData(&kTransferredPin);
++      existing.insert_or_assign(id, handle);
++    } else {
++      existing.try_emplace(id, handle);
++    }
++  }
+   for (auto handle : snapshot) {
+     auto* tab = handle.Get();
+     if (!tab) continue;
+@@ -1377,7 +1406,28 @@
+       }
+       continue;
+     }
+-    existing.emplace(id, handle);
++    if (existing.at(id) != handle) {
++      // Keep the transferred contents and its navigation stack. A prior
++      // instance in this window may have its own page, history or form state.
++      auto* contents = tab->GetContents();
++      const int index = strip->GetIndexOfTab(tab);
++      if (contents->GetUserData(&kUnopenedMirror) &&
++          contents->GetController().NeedsReload() &&
++          !strip->IsTabSelected(index) && !tab->GetGroup() && !tab->GetSplit()) {
++        strip->CloseWebContentsAt(index, TabCloseTypes::CLOSE_NONE);
++        continue;
++      }
++      const SpaceId space = SpaceForTab(tab);
++      contents->RemoveUserData(&kUnopenedMirror);
++      contents->RemoveUserData(TabSpaceRestoreData::UserDataKey());
++      TabSpaceRestoreData::CreateForWebContents(contents, space.ToString(), false);
++      SharedPinIdentity::SetArcItem(contents, "local:" + SpaceId::GenerateNew().ToString());
++      SavePinIdentity(tab, {});
++      if (tab->IsPinned()) strip->SetTabPinned(index, false);
++      SetSpacePinned(tab, false);
++      SaveTabToSession(tab, space);
++      continue;
++    }
+     if (const auto* item = entry->FindString("folder_item");
+         item && SharedPinIdentity::ArcItem(tab->GetContents()) != *item) {
+       SharedPinIdentity::SetArcItem(tab->GetContents(), *item);
+@@ -1434,6 +1484,10 @@
+         favorite ? strip->IndexOfFirstNonPinnedTab() : strip->count(), 0, {},
+         std::nullopt, false, favorite, {}, {}, nullptr, {}, extra, true, std::nullopt);
+     if (auto* tab = contents ? tabs::TabInterface::GetFromContents(contents) : nullptr) {
++      if (contents->GetController().NeedsReload()) {
++        contents->SetUserData(&kUnopenedMirror,
++                              std::make_unique<base::SupportsUserData::Data>());
++      }
+       existing.emplace(id, tab->GetHandle());
+       added = true;
+     }

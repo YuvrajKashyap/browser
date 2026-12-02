@@ -8,8 +8,20 @@ import {setTimeout as delay} from 'node:timers/promises';
 
 const [, , executable, scratch] = process.argv;
 assert.ok(executable && scratch, 'Supply the Browsr executable and a scratch directory.');
+const checkTransfer = process.argv.includes('--transfer');
 const profile = await mkdtemp(path.join(path.resolve(scratch), 'browsr-shared-pins-'));
 await mkdir(path.join(profile, 'Default'));
+const extensionArgs = [];
+if (checkTransfer) {
+  const probe = path.join(profile, 'probe');
+  await mkdir(probe);
+  await writeFile(path.join(probe, 'manifest.json'), JSON.stringify({
+    manifest_version: 3, name: 'Browsr tab transfer fixture', version: '1',
+    permissions: ['tabs'], background: {service_worker: 'fixture.js'},
+  }));
+  await writeFile(path.join(probe, 'fixture.js'), 'chrome.runtime.onInstalled.addListener(() => {});');
+  extensionArgs.push('--headless', '--load-extension=' + probe, '--disable-extensions-except=' + probe);
+}
 const requests = new Map();
 const server = createServer((req, res) => {
   requests.set(req.url, (requests.get(req.url) || 0) + 1);
@@ -32,14 +44,14 @@ await writeFile(path.join(profile, 'Browsr import.json'), JSON.stringify({
   version: 1, spaces: [{id: space, name: 'Test', icon: '', color: -1}],
   active: space, selected: 'today', tabs, sidebar: {},
 }));
-const child = spawn(path.resolve(executable), ['--user-data-dir=' + profile,
+const child = spawn(path.resolve(executable), [...extensionArgs, '--user-data-dir=' + profile,
   '--remote-debugging-port=0', '--no-first-run', '--disable-background-mode', '--no-default-browser-check',
   '--browsr-import-workspace', '--browsr-import-launcher', 'about:blank'], {stdio: 'ignore'});
 const exited = once(child, 'exit');
 let socket;
 let nextId = 0;
 const pending = new Map();
-async function command(method, params = {}) {
+async function command(method, params = {}, sessionId) {
   const id = ++nextId;
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => { pending.delete(id); reject(Error('Timed out in ' + method)); }, 7000);
@@ -48,7 +60,7 @@ async function command(method, params = {}) {
       if (message.error) reject(Error(method + ': ' + message.error.message));
       else resolve(message.result);
     });
-    socket.send(JSON.stringify({id, method, params}));
+    socket.send(JSON.stringify({id, method, params, sessionId}));
   });
 }
 async function until(check) {
@@ -123,6 +135,68 @@ try {
     const prefs = JSON.parse(await readFile(path.join(profile, 'Default', 'Preferences'), 'utf8'));
     assert.deepEqual(prefs.browsr.pins.catalog.order, ['arc:b', 'arc:z', 'arc:a']);
   });
+  if (checkTransfer) {
+    const worker = await until(async () => {
+      const {targetInfos} = await command('Target.getTargets');
+      const probe = targetInfos.find(t => t.type === 'service_worker' && t.url.endsWith('/fixture.js'));
+      assert.ok(probe);
+      return probe;
+    });
+    const {sessionId} = await command('Target.attachToTarget', {targetId: worker.targetId, flatten: true});
+    async function extension(expression) {
+      const value = await command('Runtime.evaluate', {expression, awaitPromise: true, returnByValue: true}, sessionId);
+      assert.ok(!value.exceptionDetails, JSON.stringify(value.exceptionDetails));
+      return value.result.value;
+    }
+    async function allTabs() {
+      return extension('chrome.tabs.query({})');
+    }
+    async function move(tab, peer) {
+      return extension(`chrome.tabs.move(${tab.id}, {windowId:${peer.windowId},index:-1})`);
+    }
+    const start = await allTabs();
+    const moving = start.find(t => t.url === base + '/favorite-current');
+    const cold = start.find(t => t.url === base + '/favorite-home');
+    assert.ok(moving.pinned && cold.pinned);
+    await move(moving, cold);
+    const home = await until(async () => {
+      const state = await allTabs();
+      assert.ok(!state.some(t => t.id === cold.id), 'unopened duplicate retired');
+      assert.equal(state.filter(t => t.pinned && t.windowId === cold.windowId).length, 1);
+      assert.ok(state.some(t => t.id === moving.id && t.windowId === cold.windowId && t.pinned));
+      const replacement = state.find(t => t.windowId === moving.windowId && t.url === base + '/favorite-home');
+      assert.ok(replacement, 'source receives a new sleeping instance');
+      return replacement;
+    });
+    assert.equal(requests.get('/favorite-home') || 0, 0, 'moving a pin does not wake its sleeping instance');
+
+    await extension(`chrome.tabs.update(${home.id}, {active:true})`);
+    await until(() => assert.ok(requests.has('/favorite-home')));
+    const saved = (await pagesInWindow(original)).find(t => t.url === base + '/favorite-home');
+    const {sessionId: page} = await command('Target.attachToTarget', {targetId: saved.targetId, flatten: true});
+    for (const route of ['/previous', '/independent']) {
+      await command('Page.navigate', {url: base + route}, page);
+      await until(async () => assert.equal((await allTabs()).find(t => t.id === home.id)?.url, base + route));
+    }
+    const beforeHistory = await command('Page.getNavigationHistory', {}, page);
+    assert.ok(beforeHistory.entries.some(entry => entry.url === base + '/previous'));
+    await move(moving, home);
+    await until(async () => {
+      const state = await allTabs();
+      const retained = state.find(t => t.id === home.id);
+      assert.equal(retained?.url, base + '/independent');
+      assert.equal(retained?.pinned, false, 'destination retains its independent page as a Today tab');
+      assert.equal(retained?.active, true, 'destination keeps the selected page');
+      assert.ok(state.some(t => t.id === moving.id && t.windowId === moving.windowId && t.pinned));
+      assert.equal(state.filter(t => t.windowId === moving.windowId && t.pinned).length, 1);
+    });
+    const afterHistory = await command('Page.getNavigationHistory', {}, page);
+    assert.deepEqual(afterHistory, beforeHistory, 'the previously selected page keeps its entire history');
+    const prefs = JSON.parse(await readFile(path.join(profile, 'Default', 'Preferences'), 'utf8'));
+    assert.deepEqual(prefs.browsr.pins.catalog.order, ['arc:b', 'arc:z', 'arc:a']);
+    assert.equal(prefs.browsr.pins.catalog.records['arc:b'].home, base + '/favorite-home');
+    console.log('PASS native pin transfers retain identity, independent navigation, selection and home');
+  }
   console.log('PASS profile-local pin order, duplicate homes, independent navigation, unloaded mirrors, close/reopen, and private isolation');
 } finally {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({id: ++nextId, method: 'Browser.close'}));

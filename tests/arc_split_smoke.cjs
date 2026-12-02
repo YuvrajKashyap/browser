@@ -6,6 +6,7 @@ const http = require('node:http');
 const { spawn, execFileSync } = require('node:child_process');
 
 const [executable, evidence] = process.argv.slice(2);
+const viaPalette = process.argv.includes('--palette');
 if (!executable || !evidence) throw Error('Usage: node tests/arc_split_smoke.cjs BROWSER EVIDENCE_DIR');
 fs.mkdirSync(evidence, { recursive: true });
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -66,7 +67,8 @@ async function checkDirection(base, direction) {
     browser = await connect(version.webSocketDebuggerUrl);
     await delay(3000);
     execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-      'tests/arc_split_choose.ps1', '-BrowserProcessId', String(process.pid), '-Direction', direction, '-EvidenceDirectory', evidence],
+      'tests/arc_split_choose.ps1', '-BrowserProcessId', String(process.pid), '-Direction', direction,
+      '-EvidenceDirectory', evidence, ...(viaPalette ? ['-ViaPalette'] : [])],
       { stdio: 'inherit', timeout: 30000 });
     let targets;
     for (let i = 0; i < 80; i++) {

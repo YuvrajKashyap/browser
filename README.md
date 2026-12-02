@@ -4,6 +4,8 @@ A Windows-first browser in development on a direct Chromium desktop base. Browsr
 
 The [Windows acceptance checklist](WINDOWS_ACCEPTANCE.md) records Arc comparisons, tested interactions, migration coverage and outstanding verification.
 
+Drag a Space icon along the bottom of the sidebar to reorder it. Both windows reflect the new order and keep their selected pages. For split view, open the toolbar's split control or press **Ctrl+T**, type **Add Right Split**, **Add Left Split**, **Add Top Split** or **Add Bottom Split**, and press **Enter**.
+
 ## Meadow home
 
 Open the upper-left browser menu and choose **Tabs → Open Browsr Home**, or press **Ctrl+T** and choose **Browsr Home**, the last suggestion when the field is empty. You can also type **Meadow** and press **Enter**. Drag the sun toward the hills to bring out the moon, or brush the foreground grass. Personalize lets you choose automatic daylight and night, a fixed scene, one of nine painted palettes or your own photo. Windows reduced motion displays a still scene. Switching to an empty Space keeps the Space clear.

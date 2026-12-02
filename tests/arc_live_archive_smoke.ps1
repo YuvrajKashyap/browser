@@ -9,11 +9,14 @@ using System;
 using System.Runtime.InteropServices;
 using System.Text;
 public static class ArchiveWindow {
+  [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr ctx);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint id);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
 }
 "@
+[void][ArchiveWindow]::SetThreadDpiAwarenessContext([IntPtr](-4))
 $uia = [System.Windows.Automation.AutomationElement]
 $owned = New-Object System.Windows.Automation.PropertyCondition($uia::ProcessIdProperty, $BrowserProcessId)
 function Matches-Title([string]$Title) {
@@ -30,6 +33,23 @@ do {
     [void][ArchiveWindow]::GetWindowText($handle, $title, $title.Capacity)
     if ($owner -eq $BrowserProcessId -and (Matches-Title $title.ToString())) {
         if ($Action -eq "Observe") { exit 0 }
+        if ($Action -eq "Close") {
+            # Exercise sidebar hover across the active-tab/Space layout change.
+            $surface = $uia::FromHandle($handle)
+            $button = [Windows.Automation.PropertyCondition]::new($uia::ControlTypeProperty,
+                [Windows.Automation.ControlType]::Button)
+            foreach ($name in "Home", "Projects") {
+                $named = [Windows.Automation.PropertyCondition]::new($uia::NameProperty,$name)
+                $chip = $surface.FindFirst([Windows.Automation.TreeScope]::Descendants,
+                    [Windows.Automation.AndCondition]::new($button,$named))
+                if (!$chip -or $chip.Current.IsOffscreen) { throw "Missing visible fixture Space chip $name" }
+                $rect = $chip.Current.BoundingRectangle
+                if (!$rect.Width -or !$rect.Height) { throw "Empty bounds for fixture Space chip $name" }
+                [void][ArchiveWindow]::SetCursorPos([int]($rect.X + $rect.Width/2), [int]($rect.Y + $rect.Height/2))
+                Start-Sleep -Milliseconds 150
+            }
+            if ([ArchiveWindow]::GetForegroundWindow() -ne $handle) { throw 'Fixture lost focus during Space chip hover' }
+        }
         $keys = @{Close="^w";Home="%1";Library="^+o";Projects="%2"}
         [System.Windows.Forms.SendKeys]::SendWait($keys[$Action])
         Start-Sleep -Milliseconds 200

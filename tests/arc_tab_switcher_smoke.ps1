@@ -104,8 +104,7 @@ Chord 84
 $fieldBox=$uia::FocusedElement.Current.BoundingRectangle
 $windowBox=$window.Current.BoundingRectangle
 $namedDialog = New-Object System.Windows.Automation.PropertyCondition($uia::NameProperty,'Command bar')
-$panel = $window.FindFirst($all,$namedDialog)
-if (!$panel) { throw 'Could not identify the accessible command palette.' }
+$panel = Wait-Until { $window.FindFirst($all,$namedDialog) } 'Could not identify the accessible command palette.'
 $panelBox = $panel.Current.BoundingRectangle
 $visibleRows = @(Elements $types::Button | Where-Object {
     $r = $_.Current.BoundingRectangle
@@ -305,5 +304,15 @@ Start-Sleep -Milliseconds 350
 try { Press 17 $true; Tap 9 } finally { [NativeTestInput]::keybd_event(17,0,2,[UIntPtr]::Zero) }
 Expect-Page 'Recent8'
 Write-Output 'PASS Escape canceled without changing tab or recency; a quick Ctrl+Tab returned to the previous tab'
+try {
+    Press 17 $true; Press 16 $true; Tap 9
+    Read-Cards $cards; Expect-Page 'Recent8'
+    Tap 9; Read-Cards $cards; Expect-Page 'Recent8'
+} finally {
+    [NativeTestInput]::keybd_event(16,0,2,[UIntPtr]::Zero)
+    [NativeTestInput]::keybd_event(17,0,2,[UIntPtr]::Zero)
+}
+Expect-Page 'Recent5'
+Write-Output 'PASS reverse traversal wrapped backward through the five recent tabs and activated on Ctrl release'
 $window.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
 if ([Math]::Abs($offset) -gt 2) { throw "Command palette center differs from the window center by $offset physical pixels" }

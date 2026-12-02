@@ -1,0 +1,19 @@
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -531,9 +531,15 @@
+   if (blending_with_organizer_tray) {
+     available.set_width(blend_target_width);
+   }
++  // The frame tucks a full icon rail offscreen, leaving a narrow hover
++  // target. Its trailing shelf button would otherwise paint in that strip.
++  const bool edge_only =
++      CollapsedRailWidth() < tabs::kVerticalTabStripCollapsedWidth &&
++      state_controller_->IsCollapsed() &&
++      layout.host_size.width() <= tabs::kVerticalTabStripCollapsedWidth;
+   layout.child_layouts.push_back(
+       {.child_view = content_area_view_.get(),
+-       .visible = organizer_panel_show_percent_ < 1.0,
++       .visible = !edge_only && organizer_panel_show_percent_ < 1.0,
+        .bounds = available});
+   if (organizer_panel_view_) {
+     gfx::Rect organizer_bounds = available;

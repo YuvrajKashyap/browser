@@ -1,0 +1,19 @@
+diff --git a/ui/webui/resources/cr_components/most_visited/most_visited.css b/ui/webui/resources/cr_components/most_visited/most_visited.css
+--- a/ui/webui/resources/cr_components/most_visited/most_visited.css
++++ b/ui/webui/resources/cr_components/most_visited/most_visited.css
+@@ -249,8 +249,14 @@
+     background-color: HighlightText;
+   }
+ 
+-  .tile-title {
++  :host .tile-title {
+     color: CanvasText;
++  }
++
++  :host #addShortcut:disabled .tile-title,
++  :host #showMore:disabled .tile-title,
++  :host #showLess:disabled .tile-title {
++    color: GrayText;
+   }
+ 
+   :host(:not([reordering_])) cr-icon-button:hover {

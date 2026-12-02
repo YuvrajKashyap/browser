@@ -1,0 +1,119 @@
+diff --git a/chrome/browser/ui/spaces/space_model.cc b/chrome/browser/ui/spaces/space_model.cc
+--- a/chrome/browser/ui/spaces/space_model.cc
++++ b/chrome/browser/ui/spaces/space_model.cc
+@@ -63,6 +63,31 @@
+ constexpr char kEmptySpaceURL[] = "chrome://new-tab-page/browsr-empty.html";
+ constexpr SkColor kDefaultSpaceColor = SkColorSetRGB(0x5B, 0x6B, 0x8C);
+ 
++// Each removed Space points directly to its surviving replacement. This lets
++// other windows and older session records move the same tabs to the same tree.
++SpaceId ReplacementForRemovedSpace(SpaceModel& model, PrefService* prefs,
++                                   const SpaceId& removed, const SpaceId& fallback) {
++  if (prefs) {
++    const auto* replacements = prefs->GetDict(tabs::kBrowsrSharedSpaces)
++                                   .FindDict("replacements");
++    const auto* value = replacements ? replacements->FindString(removed.ToString()) : nullptr;
++    if (value) {
++      if (auto token = base::Token::FromString(*value)) {
++        const auto id = SpaceId::FromRawToken(*token);
++        if (model.GetSpace(id)) return id;
++      }
++    }
++  }
++  return fallback;
++}
++
++void WriteSpaceCatalog(PrefService* prefs, base::DictValue catalog,
++                       base::ListValue spaces, bool provisional) {
++  catalog.Set("spaces", std::move(spaces));
++  catalog.Set("provisional", provisional);
++  prefs->SetDict(tabs::kBrowsrSharedSpaces, std::move(catalog));
++}
++
+ std::vector<std::unique_ptr<Space>> DecodeDefinitions(const base::ListValue& list) {
+   std::vector<std::unique_ptr<Space>> restored;
+   std::set<SpaceId> seen;
+@@ -293,8 +318,10 @@
+         known.insert(*id);
+       }
+     }
++    const auto* removed = catalog.FindDict("replacements");
+     for (auto& item : EncodeDefinitions()) {
+-      if (known.insert(*item.GetDict().FindString("id")).second) {
++      const auto& id = *item.GetDict().FindString("id");
++      if ((!removed || !removed->contains(id)) && known.insert(id).second) {
+         merged.Append(std::move(item));
+       }
+     }
+@@ -315,10 +342,8 @@
+   if (!shared_prefs_) {
+     return;
+   }
+-  base::DictValue catalog;
+-  catalog.Set("spaces", EncodeDefinitions());
+-  catalog.Set("provisional", provisional);
+-  shared_prefs_->SetDict(tabs::kBrowsrSharedSpaces, std::move(catalog));
++  WriteSpaceCatalog(shared_prefs_, shared_prefs_->GetDict(tabs::kBrowsrSharedSpaces).Clone(),
++                    EncodeDefinitions(), provisional);
+ }
+ 
+ void SpaceModel::ApplySharedDefinitions() {
+@@ -352,7 +377,8 @@
+   const SpaceId previous = active_id_;
+   if (!GetSpace(active_id_)) {
+     CancelCycle();
+-    active_id_ = spaces_.front()->id();
++    active_id_ = ReplacementForRemovedSpace(*this, shared_prefs_, previous,
++                                           spaces_.front()->id());
+   }
+   for (const auto& [id, removed] : old) {
+     history_.erase(id);
+@@ -361,7 +387,7 @@
+   std::vector<tabs::TabInterface*> moved;
+   for (auto& [handle, id] : tab_spaces_) {
+     if (old.contains(id)) {
+-      id = active_id_;
++      id = ReplacementForRemovedSpace(*this, shared_prefs_, id, active_id_);
+       if (auto* tab = handle.Get()) {
+         SaveTabToSession(tab, id);
+         moved.push_back(tab);
+@@ -454,8 +480,26 @@
+     }
+     if (changed) shared_prefs_->SetDict(tabs::kBrowsrSharedPins, std::move(catalog));
+   }
++  if (shared_prefs_) {
++    const auto removed = id.ToString();
++    const auto destination = active_id_.ToString();
++    auto folders = shared_prefs_->GetDict(tabs::kBrowsrFolderRows).Clone();
++    if (auto rows = folders.Extract(removed); rows && rows->is_list()) {
++      auto* target = folders.EnsureList(destination);
++      for (auto& row : rows->GetList()) target->Append(std::move(row));
++      shared_prefs_->SetDict(tabs::kBrowsrFolderRows, std::move(folders));
++    }
++
++    auto catalog = shared_prefs_->GetDict(tabs::kBrowsrSharedSpaces).Clone();
++    auto* replacements = catalog.EnsureDict("replacements");
++    for (auto [key, value] : *replacements) {
++      if (value.is_string() && value.GetString() == removed)
++        value = base::Value(destination);
++    }
++    replacements->Set(removed, destination);
++    WriteSpaceCatalog(shared_prefs_, std::move(catalog), EncodeDefinitions(), false);
++  }
+   observers_.Notify(&Observer::OnSpaceRemoved, id);
+-  PublishDefinitions();
+   SaveToSession();
+   return true;
+ }
+@@ -869,9 +913,8 @@
+         const SpaceId id = SpaceId::FromRawToken(*token);
+         // Only if that Space came back too; otherwise the tab would belong to
+         // nothing and never be visible again (B2).
+-        if (GetSpace(id)) {
+-          return id;
+-        }
++        if (GetSpace(id)) return id;
++        return ReplacementForRemovedSpace(*this, shared_prefs_, id, active_id_);
+       }
+     }
+   }

@@ -109,3 +109,11 @@ windows-home-saved-photo-choice.patch
 windows-default-app-settings.patch
 windows-open-browsr-home.patch
 windows-command-home-footer.patch
+windows-preserve-deleted-space-folders.patch
+windows-command-directional-splits.patch
+windows-hide-folded-shelf.patch
+windows-drag-space-chips.patch
+windows-safe-space-chip-hover.patch
+windows-forced-colors-new-tab.patch
+windows-forced-colors-shortcut-titles.patch
+windows-pin-transfer-identity.patch

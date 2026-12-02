@@ -1,0 +1,120 @@
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -215,6 +215,52 @@
+         base::BindRepeating(&VerticalTabStripRegionView::OnSpaceChipHovered,
+                             base::Unretained(this)));
+ 
++    if (stedding::kDragTabsToSpaces.Get()) {
++      space_drag_target_ = std::make_unique<spaces::SpaceDragTarget>(
++          *space_model, *browser_view->browser(), space_switcher_);
++    }
++  }
++
++  gemini_button_ =
++      content_area_view_->AddChildView(std::make_unique<views::View>());
++
++  // Views that go into the content area above
++  // --------------
++
++  resize_area_ = AddChildView(std::make_unique<views::ResizeArea>(this));
++  resize_area_->SetProperty(views::kViewIgnoredByLayoutKey, true);
++  resize_area_->SetFocusBehavior(views::View::FocusBehavior::ACCESSIBLE_ONLY);
++  views::FocusRing::Install(resize_area_);
++  resize_area_->GetViewAccessibility().SetName(
++      l10n_util::GetStringUTF16(IDS_VERTICAL_RESIZE_AREA));
++  resize_area_->GetViewAccessibility().SetRole(ax::mojom::Role::kSlider);
++
++  state_controller_->SetDelegate(this);
++  target_collapse_state_ = state_controller_->GetState();
++  OnCollapseStateChanged(state_controller_->GetCollapseState());
++  collapsed_state_changed_subscription_ =
++      state_controller_->RegisterOnCollapseChanged(base::BindRepeating(
++          &VerticalTabStripRegionView::OnCollapseStateChanged,
++          base::Unretained(this)));
++
++  SetProperty(views::kElementIdentifierKey, kTabStripRegionElementId);
++
++  SetBackground(std::make_unique<CustomCornersBackground>(
++      *this, *browser_view,
++      /*primary_color=*/CustomCornersBackground::FrameTheme(),
++      /*corner_color=*/CustomCornersBackground::ToolbarTheme()));
++
++  shadow_frame_ = AddChildView(std::make_unique<ShadowFrameView>(
++      kExpandOnHoverShadowElevation, kExpandOnHoverShadowAlpha));
++  shadow_frame_->SetProperty(views::kViewIgnoredByLayoutKey, true);
++
++  if (base::FeatureList::IsEnabled(features::kTabGroupsFocusing)) {
++    focus_swipe_controller_ =
++        std::make_unique<VerticalTabStripFocusSwipeController>(this);
++  }
++
++  // Install the overlay last so hover never reorders children during hit testing.
++  if (space_switcher_) {
+     // The name pill that floats above a hovered Space chip. Ignored by the
+     // sidebar's layout and positioned by hand, so nothing moves on hover --
+     // moving the row under the pointer is the bug the first attempt had. It
+@@ -225,53 +271,12 @@
+         SkColorSetRGB(0x2C, 0x2D, 0x33), 8));
+     name_pill->SetEnabledColor(SkColorSetA(SK_ColorWHITE, 0xE0));
+     name_pill->SetSubpixelRenderingEnabled(false);
++    name_pill->SetCanProcessEventsWithinSubtree(false);
+     name_pill->SetVisible(false);
+     name_pill->SetProperty(views::kViewIgnoredByLayoutKey, true);
+     name_pill->SetPaintToLayer();
+     name_pill->layer()->SetFillsBoundsOpaquely(false);
+     space_hover_pill_ = AddChildView(std::move(name_pill));
+-    if (stedding::kDragTabsToSpaces.Get()) {
+-      space_drag_target_ = std::make_unique<spaces::SpaceDragTarget>(
+-          *space_model, *browser_view->browser(), space_switcher_);
+-    }
+-  }
+-
+-  gemini_button_ =
+-      content_area_view_->AddChildView(std::make_unique<views::View>());
+-
+-  // Views that go into the content area above
+-  // --------------
+-
+-  resize_area_ = AddChildView(std::make_unique<views::ResizeArea>(this));
+-  resize_area_->SetProperty(views::kViewIgnoredByLayoutKey, true);
+-  resize_area_->SetFocusBehavior(views::View::FocusBehavior::ACCESSIBLE_ONLY);
+-  views::FocusRing::Install(resize_area_);
+-  resize_area_->GetViewAccessibility().SetName(
+-      l10n_util::GetStringUTF16(IDS_VERTICAL_RESIZE_AREA));
+-  resize_area_->GetViewAccessibility().SetRole(ax::mojom::Role::kSlider);
+-
+-  state_controller_->SetDelegate(this);
+-  target_collapse_state_ = state_controller_->GetState();
+-  OnCollapseStateChanged(state_controller_->GetCollapseState());
+-  collapsed_state_changed_subscription_ =
+-      state_controller_->RegisterOnCollapseChanged(base::BindRepeating(
+-          &VerticalTabStripRegionView::OnCollapseStateChanged,
+-          base::Unretained(this)));
+-
+-  SetProperty(views::kElementIdentifierKey, kTabStripRegionElementId);
+-
+-  SetBackground(std::make_unique<CustomCornersBackground>(
+-      *this, *browser_view,
+-      /*primary_color=*/CustomCornersBackground::FrameTheme(),
+-      /*corner_color=*/CustomCornersBackground::ToolbarTheme()));
+-
+-  shadow_frame_ = AddChildView(std::make_unique<ShadowFrameView>(
+-      kExpandOnHoverShadowElevation, kExpandOnHoverShadowAlpha));
+-  shadow_frame_->SetProperty(views::kViewIgnoredByLayoutKey, true);
+-
+-  if (base::FeatureList::IsEnabled(features::kTabGroupsFocusing)) {
+-    focus_swipe_controller_ =
+-        std::make_unique<VerticalTabStripFocusSwipeController>(this);
+   }
+ 
+   SetNotifyEnterExitOnChild(true);
+@@ -1421,8 +1426,6 @@
+   const int y = chip_bounds.y() - height - 4;
+   space_hover_pill_->SetBoundsRect(gfx::Rect(x, y, width, height));
+   space_hover_pill_->SetVisible(true);
+-  // Above the chips in paint order.
+-  ReorderChildView(space_hover_pill_, children().size() - 1);
+ }
+ 
+ void VerticalTabStripRegionView::ClearCurrentSpaceTabs() {

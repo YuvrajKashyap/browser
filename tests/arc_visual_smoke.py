@@ -266,12 +266,14 @@ def capture(executable, output, audio_today=False, sidebar_input=False):
             # the newly launched fixture before requesting its visible pixels.
             focus = Path(__file__).with_name("focus_fixture_window.ps1")
             command = (". $env:BROWSR_FOCUS_HELPER; "
-                       "if (![BrowsrFixtureFocus]::Select([IntPtr][long]$env:BROWSR_HWND, "
-                       "[uint32]$env:BROWSR_FIXTURE_PID)) { exit 1 }")
+                       "$end=(Get-Date).AddSeconds(8); do { "
+                       "if ([BrowsrFixtureFocus]::Select([IntPtr][long]$env:BROWSR_HWND, "
+                       "[uint32]$env:BROWSR_FIXTURE_PID)) { exit 0 }; Start-Sleep -Milliseconds 150 "
+                       "} while ((Get-Date) -lt $end); exit 1")
             activation_env = dict(os.environ, BROWSR_FOCUS_HELPER=str(focus),
                                   BROWSR_HWND=str(hwnd), BROWSR_FIXTURE_PID=str(proc.pid))
             subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
-                            "-Command", command], timeout=15, check=True, env=activation_env)
+                            "-Command", command], timeout=30, check=True, env=activation_env)
             dpi = user32.GetDpiForWindow(wintypes.HWND(hwnd))
             deadline = time.monotonic() + 25
             prior = None

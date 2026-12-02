@@ -18,8 +18,9 @@ Use the same Windows display scale and window bounds for each reference pair. Re
 - [ ] Measure menu, sidebar toggle, Back, Forward and Reload separately. Check normal, disabled, hovered, pressed and keyboard-focused appearance. Click both top-left controls with the sidebar closed.
 - [ ] Verify address position and typography, copy-link feedback, site settings and permissions. Check editing, warnings, non-web pages and fullscreen. Check extension, split and caption controls on the right.
 - [ ] Compare the two-slider site controls button and its anchored panel with the supplied Arc reference. Exercise Share URL, installed extension tiles, the pinned indicator, Add, the per-site automatic picture-in-picture switch, Secure and More. Recheck navigation, keyboard dismissal and protected warning states.
-- [ ] Compare the opened upper-left application menu with the recorded Arc menu. Check Alt+F and verify that a second upper-right three-dot launcher does not appear in the Arc-style frame. Verify About Browsr on the actual menu.
+- [x] Compared the upper-left application menu with the Arc capture and recorded the command differences in the workspace notes. On installed build `36ffe4fe`, F10/Enter and Alt+F opened it in both sidebar states, Help exposed About Browsr, and the Arc-style frame had exactly one application-menu launcher.
 - [ ] Check drag and resize hit targets, restore/maximize, snap, mixed DPI, secondary monitor, high contrast and reduced motion.
+- [x] On installed build `a1f109fa`, moved a restored window to all three attached displays, including two with negative desktop coordinates. On each display, physical clicks folded and reopened the sidebar and opened the split menu. The page remained selected. All three displays reported 144 DPI.
 
 The latest Windows reference opens the grouped application menu below the upper-left glyph. The site panel opens below the two sliders beside the address. The split control opens a separate four-direction menu. Verify the anchor, hit target, divider spacing, icons, dismissal and keyboard focus of each on the installed candidate.
 
@@ -32,12 +33,13 @@ The latest Windows reference opens the grouped application menu below the upper-
 - [x] Check that hiding the sidebar expands the viewport, hovering reveals a temporary overlay without reflow, leaving retracts it, and reanchoring restores the prior width. Four trials on the frame candidate.
 - [ ] Match the closed outline to the closed reference. Confirm that only the edge remains beside the page and the top controls remain available. Compare reveal and dismissal timings on the same machine.
 - [x] Exercise direct numbered Space switching, both directions of keyboard wraparound, and independent selected tabs in two windows.
-- [ ] Verify Ctrl+Tab scope, five-card order, reverse traversal, cancellation and activation on modifier release against the recorded sequence.
+- [x] On installed build `36ffe4fe`, eight visited pages produced the recorded five-card Ctrl+Tab order. Six forward steps wrapped while Ctrl was held. Two reverse steps selected the fifth-most-recent target on release. Escape preserved both selection and recency.
 - [x] On installed build b2adb24e, visit eight pages, cycle six steps while holding Ctrl, verify the underlying page remains selected, release to switch, cancel with Ctrl+Escape and use a quick Ctrl+Tab to return. Favicon click also returned a navigated pin to its original home.
 - [ ] Compare the New Tab hover tint, plus, Ctrl+T hint and neighboring Clear action with the new hover reference. Verify the command panel magnifier, selected Space tint, favicon, five visible suggestions and trailing Switch to Tab labels.
 - [ ] Exercise Ctrl+T and Ctrl+L, command search, existing-tab suggestions, paste, Escape and focus return from the web page, sidebar and fullscreen.
 - [ ] Verify pin/unpin placement, rename, reset home after navigation, double-click a Favorite, duplicate, drag between sections/windows, close/reopen and undo without merging same-URL entries.
 - [ ] Verify Space creation, renaming, theme, reorder, removal, per-window selection and profiles sharing or isolating cookies as intended.
+- [x] Dragged an inactive Space in both directions and cancelled a drop outside the shelf. Both windows kept their selected pages and agreed on the order. Cancelled a rename with Escape and saved one with Enter. Deleting a Space preserved its nested folders and tabs after restart.
 - [x] Exercise Peek opening from a pin, Escape dismissal, retention of the original pin and promotion without a second network request.
 - [ ] Verify split creation, promotion from Peek, drag resizing, pane focus, closing a pane and retained navigation after restarting.
 - [x] Verify folder creation, nesting, rename, moving pins and Today tabs, empty folders, accessible expand/collapse and restart. Passed through Windows accessibility controls on the installed controls candidate.
@@ -48,7 +50,10 @@ The latest Windows reference opens the grouped application menu below the upper-
 - [x] Exercise two-window import with distinct selections, shared pinned identities and explicit versus inferred Today membership. Preserve intentional duplicates.
 - [x] Open and restart a disposable installed browser with one original pin and one Today tab. Verify both pages appear exactly once and both launches exit normally.
 - [ ] Verify selected tab, mute state, home address, current address when recoverable, and folders for every applicable input variant, including historical records missing newer fields.
+- [x] Synthetic folder and pin imports cover ID-bearing and alternating records, old and new section maps, missing mute or selection, explicit mute and unmute, and parent-only pins. Explicit placements keep priority. An unlisted Today record stays out of the live session. Recovering a separate current address from Arc session-restoration payloads remains unverified.
+- [x] Checked current Windows restoration format v1. Its two entries map a profile context, window and item to an integer. The current sidebar exposes only `savedURL`, as do all 27 dated sidebar snapshots inspected. Neither current nor dated window snapshots expose navigation addresses. This profile holds recently closed-tab journals and no live-window journal. The importer discloses the saved-address fallback. A synthetic test reuses one integer across two pins and normal/private contexts and verifies that history and redirect URLs do not enter the staged tabs. A future format with a verifiable live address needs its own fixture.
 - [ ] Verify native split pairs, orientation, proportions, pane order and focus. Account for every retained member of unsupported layouts.
+- [x] Transfer tests cover `layout`, `layoutOrientation`, `orientation` and `axis`, explicit pane order, keyed width factors and focus on the second visible pane. Nested, three- and four-pane layouts preserve all supported links in source order. An invalid layout, conflicting pane IDs or malformed weights produces a reported fallback. The installed 0f34000a split measurement below covers a vertical pair. Other geometry variants have parser coverage only. [Ardia synthetic sidebar](https://github.com/ardia-browser/ardia/blob/e16e5087f956622cdeb98b184ce17badae3617f1/packages/import/fixtures/arc-sidebar/StorableSidebar.json)
 - [x] Exercise the native Library with archived pages, nested and empty folders, ordered children and no requests to archived URLs during import.
 - [x] Manually close a Today tab with Ctrl+W, open the native Library, restore it, switch away and back, and check the selected page and original Space.
 - [x] On installed 188b1f46, one expired Today page archived exactly once at each configured interval (12, 24, 168 and 720 hours). In each restart fixture the recent page, selected page and pin stayed open. With archiving disabled, an entry over 30 days old also stayed open past the next native timer sweep.
@@ -77,6 +82,18 @@ The latest Windows reference opens the grouped application menu below the upper-
 - [ ] Complete final checks on the same installed package, record failures and retests, and verify the daily shortcut uses the intended profile. Check update, external URL handling and crash recovery separately.
 
 ## Evidence
+
+### Frame and contrast
+
+On `18e09229`, the native New Tab action and the enabled Add shortcut label on the new-tab page each reached 21:1 contrast under Chromium’s forced-white contrast setting. Earlier versions measured 1.82:1 and 1.21:1 respectively. F11 removed the frame and restored the maximized bounds on exit. The test kept Windows appearance settings intact.
+
+The installed hidden-sidebar fixture also verified that folding clears the Add glyph from the narrow hover strip. On `6a0afda9` the expanded page measured 2335 DIPs wide, the folded page measured 2550, and revealing the sidebar over the page kept that folded width. Four reveals reached the measurement point in 79–90 ms.
+
+### Service-dependent Windows features
+
+Arc shipped GitHub Live Folders, calendar countdowns and meeting joins, and the Max features Tidy Tabs and Ask on Page on Windows. Browsr's imported folders and Favorite artwork preserve local content. Live PR subscriptions, calendar authorization and AI responses still need separate implementations and end-to-end verification. Cross-device synchronization also needs an independent service. [Arc for Windows release notes](https://resources.arc.net/hc/en-us/articles/22513842649623-Arc-for-Windows-2023-2026-Release-Notes)
+
+Arc's own Easel export saves authored Easels as web pages with an index. Shared-only Easels and Boosts are outside that export. Arc deprecated Notes in April 2024. Treat existing exports as user documents when checking migration and keep the offline Space importer independent of Arc's account service. [Arc export guide](https://resources.arc.net/hc/en-us/articles/25583851606039-How-Do-I-Export-My-Data-from-Arc) · [Arc release notes](https://resources.arc.net/hc/en-us/articles/20498293324823-Arc-for-macOS-2024-2026-Release-Notes)
 
 The first installed Meadow build (`1e6f8cc5`) displayed the original landscape on both native new-tab pages. Dragging its sun into night produced the moon, stars and fireflies. Search accepted typed input, reduced motion displayed still day and night artwork, and a previously selected Yellow palette survived a restart. Background tabs stopped issuing drawing calls and resumed when shown. The next build (`0b72cee0`) painted the same Windows-selected photo on both pages.
 

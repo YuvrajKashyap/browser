@@ -1,4 +1,4 @@
-param([int]$BrowserProcessId,[string]$Direction,[string]$EvidenceDirectory)
+param([int]$BrowserProcessId,[string]$Direction,[string]$EvidenceDirectory,[switch]$ViaPalette)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms
 $root=[System.Windows.Automation.AutomationElement]::RootElement
@@ -8,6 +8,22 @@ $condition=[System.Windows.Automation.PropertyCondition]::new($prop,$BrowserProc
 $handle=(Get-Process -Id $BrowserProcessId).MainWindowHandle
 if ($handle -eq [IntPtr]::Zero) { throw 'Fixture window not found' }
 $window=[System.Windows.Automation.AutomationElement]::FromHandle($handle)
+if ($ViaPalette) {
+    . (Join-Path $PSScriptRoot 'focus_fixture_window.ps1')
+    if (![BrowsrFixtureFocus]::Select($handle,$BrowserProcessId)) { throw 'Fixture lost focus' }
+    [Windows.Forms.SendKeys]::SendWait('^t')
+    $deadline = (Get-Date).AddSeconds(8)
+    do {
+        $edit = [Windows.Automation.AutomationElement]::FocusedElement
+        if ($edit -and $edit.Current.ProcessId -eq $BrowserProcessId -and
+            $edit.Current.ControlType -eq [Windows.Automation.ControlType]::Edit) { break }
+        if ((Get-Date) -gt $deadline) { throw 'Split command field did not receive focus' }
+        Start-Sleep -Milliseconds 100
+    } while ($true)
+    [Windows.Forms.SendKeys]::SendWait("Add $Direction Split")
+    [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    return
+}
 function items { return $window.FindAll($scope,[System.Windows.Automation.Condition]::TrueCondition) }
 $button=$null
 for($i=0;$i -lt 30 -and !$button;$i++){ $button=items | Where-Object {$_.Current.Name -eq 'Open tab in split view'} | Select-Object -First 1; if(!$button){Start-Sleep -Milliseconds 500} }

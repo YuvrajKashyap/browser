@@ -1,0 +1,2138 @@
+diff --git a/chrome/browser/ui/views/spaces/space_switcher_view.cc b/chrome/browser/ui/views/spaces/space_switcher_view.cc
+--- a/chrome/browser/ui/views/spaces/space_switcher_view.cc
++++ b/chrome/browser/ui/views/spaces/space_switcher_view.cc
+@@ -1,739 +1,797 @@
+-// Copyright 2026 The Stedding Authors
+-// Use of this source code is governed by a BSD-style license that can be
+-// found in the LICENSE file.
+-
+-#include "chrome/browser/ui/views/spaces/space_switcher_view.h"
+-
+-#include <array>
+-#include "base/strings/string_util.h"
+-#include "base/values.h"
+-#include <memory>
+-#include <string>
+-#include <utility>
+-
+-#include "base/functional/bind.h"
+-#include "chrome/app/chrome_command_ids.h"
+-#include "chrome/browser/profiles/profile.h"
+-#include "components/prefs/pref_service.h"
+-#include "chrome/browser/ui/tabs/tab_strip_prefs.h"
+-#include "chrome/browser/ui/browser_commands.h"
+-#include "ui/base/mojom/menu_source_type.mojom.h"
+-#include "ui/color/color_id.h"
+-#include "ui/color/color_provider.h"
+-#include "ui/compositor/layer.h"
+-#include "ui/views/border.h"
+-#include "ui/views/accessibility/view_accessibility.h"
+-#include "ui/views/controls/scroll_view.h"
+-#include "base/strings/string_number_conversions.h"
+-#include "base/strings/utf_string_conversions.h"
+-#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+-#include "chrome/browser/ui/spaces/space.h"
+-#include "chrome/browser/ui/tabs/tab_strip_model.h"
+-#include "components/tabs/public/tab_interface.h"
+-#include "third_party/skia/include/core/SkColor.h"
+-#include "ui/base/metadata/metadata_impl_macros.h"
+-#include "ui/gfx/color_utils.h"
+-#include "ui/views/background.h"
+-#include "cc/paint/paint_flags.h"
+-#include "ui/base/models/image_model.h"
+-#include "ui/gfx/canvas.h"
+-#include "ui/gfx/image/canvas_image_source.h"
+-#include "ui/views/controls/button/label_button.h"
+-#include "ui/menus/simple_menu_model.h"
+-#include "ui/views/controls/menu/menu_runner.h"
+-#include "ui/views/controls/textfield/textfield.h"
+-#include "ui/gfx/geometry/rect_conversions.h"
+-#include "ui/views/layout/fill_layout.h"
+-#include "ui/views/layout/flex_layout.h"
+-#include "ui/views/layout/layout_types.h"
+-
+-namespace spaces {
+-namespace {
+-
+-// A 222 DIP sidebar fits the two edge actions and seven Space glyphs.
+-constexpr int kIconSize = 20;
+-constexpr int kActionSize = 28;
+-constexpr int kRowInset = 11;
+-constexpr int kRowHeight = 44;
+-
+-class ShelfActionIcon : public gfx::CanvasImageSource {
+- public:
+-  ShelfActionIcon(bool library, SkColor color)
+-      : gfx::CanvasImageSource(gfx::Size(16, 16)),
+-        library_(library), color_(color) {}
+-
+-  void Draw(gfx::Canvas* canvas) override {
+-    cc::PaintFlags stroke;
+-    stroke.setColor(color_);
+-    stroke.setAntiAlias(true);
+-    stroke.setStyle(cc::PaintFlags::kStroke_Style);
+-    stroke.setStrokeWidth(1.25f);
+-    if (library_) {
+-      canvas->DrawRoundRect(gfx::RectF(2, 5, 12, 10), 1.5f, stroke);
+-      canvas->DrawRoundRect(gfx::RectF(1, 1, 14, 4), 1.0f, stroke);
+-      canvas->DrawLine(gfx::Point(6, 8), gfx::Point(10, 8), stroke);
+-    } else {
+-      canvas->DrawLine(gfx::Point(2, 8), gfx::Point(14, 8), stroke);
+-      canvas->DrawLine(gfx::Point(8, 2), gfx::Point(8, 14), stroke);
+-    }
+-  }
+-
+- private:
+-  const bool library_;
+-  const SkColor color_;
+-};
+-
+-class ShelfActionButton : public views::LabelButton {
+-  METADATA_HEADER(ShelfActionButton, views::LabelButton)
+-
+- public:
+-  using Hover = base::RepeatingCallback<void(views::View*, bool)>;
+-  ShelfActionButton(PressedCallback pressed, Hover hover)
+-      : views::LabelButton(std::move(pressed)), hover_(std::move(hover)) {}
+-
+-  void OnMouseEntered(const ui::MouseEvent& event) override {
+-    views::LabelButton::OnMouseEntered(event);
+-    hover_.Run(this, true);
+-  }
+-  void OnMouseExited(const ui::MouseEvent& event) override {
+-    views::LabelButton::OnMouseExited(event);
+-    hover_.Run(this, false);
+-  }
+-
+-  void StateChanged(ButtonState old_state) override {
+-    views::LabelButton::StateChanged(old_state);
+-    if ((GetState() == STATE_HOVERED || GetState() == STATE_PRESSED) &&
+-        GetColorProvider()) {
+-      SetBackground(views::CreateRoundedRectBackground(
+-          SkColorSetA(GetColorProvider()->GetColor(ui::kColorLabelForeground),
+-                      GetState() == STATE_PRESSED ? 0x30 : 0x1C), 7));
+-    } else {
+-      SetBackground(nullptr);
+-    }
+-  }
+- private:
+-  const Hover hover_;
+-};
+-
+-BEGIN_METADATA(ShelfActionButton)
+-END_METADATA
+-
+-// Colours for the Spaces a user makes, walked in order so two Spaces made in a
+-// row do not look alike.
+-// The icons offered in a Space's context menu. A short, distinct set beats a
+-// full emoji picker here: the icon only has to tell one Space from four others
+-// in a row of 24 DIP chips.
+-constexpr auto kIconChoices = std::to_array<const char*>({
+-    "\xF0\x9F\x8F\xA0",  // house
+-    "\xF0\x9F\x92\xBC",  // briefcase
+-    "\xF0\x9F\x93\x9A",  // books
+-    "\xF0\x9F\x8E\xA8",  // palette
+-    "\xF0\x9F\x94\xAC",  // microscope
+-    "\xF0\x9F\x8E\xB5",  // note
+-});
+-
+-// The colour swatch drawn beside a colour's name in the context menu.
+-constexpr int kSwatchSize = 16;
+-
+-class SwatchSource : public gfx::CanvasImageSource {
+- public:
+-  explicit SwatchSource(SkColor color)
+-      : gfx::CanvasImageSource(gfx::Size(kSwatchSize, kSwatchSize)),
+-        color_(color) {}
+-  void Draw(gfx::Canvas* canvas) override {
+-    cc::PaintFlags flags;
+-    flags.setAntiAlias(true);
+-    flags.setColor(color_);
+-    canvas->DrawCircle(gfx::PointF(kSwatchSize / 2.0f, kSwatchSize / 2.0f),
+-                       kSwatchSize / 2.0f - 1, flags);
+-  }
+-
+- private:
+-  const SkColor color_;
+-};
+-
+-// Command ids: the icon choices occupy a block, then the rest.
+-constexpr int kFirstIconCommand = 100;
+-constexpr int kNewSpaceCommand = 148;
+-constexpr int kNewFolder = 210;
+-constexpr int kUnfileTab = 211;
+-constexpr int kMoveFolderMenu = 212;
+-constexpr int kRenameFolderMenu = 213;
+-constexpr int kChildFolderMenu = 214;
+-// Leaves room for Chromium command IDs in the same shelf menu.
+-constexpr int kArchiveMenu = 220;
+-constexpr int kArchiveOption = 221;
+-struct ArchiveInterval { int hours; const char16_t* label; };
+-constexpr std::array<ArchiveInterval, 5> kArchiveIntervals = {{
+-    {12, u"12 hours"}, {24, u"24 hours"}, {168, u"7 days"}, {720, u"30 days"}, {0, u"Never"}}};
+-bool IsArchiveOption(int id) {
+-  return id >= kArchiveOption && id < kArchiveOption + static_cast<int>(kArchiveIntervals.size());
+-}
+-constexpr int kFolderActionBase = 100000;
+-enum FolderAction { kMoveTo, kRename, kNewChild, kActionCount };
+-constexpr int kMoveTabHereCommand = 149;
+-constexpr int kFirstColorCommand = 150;
+-constexpr int kRenameSpaceCommand = 199;
+-constexpr int kRemoveSpaceCommand = 200;
+-constexpr int kMoveSpaceLeftCommand = 201;
+-constexpr int kMoveSpaceRightCommand = 202;
+-
+-constexpr auto kNewSpaceColors = std::to_array<SkColor>({
+-    SkColorSetRGB(0x5B, 0x6B, 0x8C), SkColorSetRGB(0x7A, 0x5B, 0x8C),
+-    SkColorSetRGB(0x5B, 0x8C, 0x74), SkColorSetRGB(0x8C, 0x6B, 0x5B),
+-    SkColorSetRGB(0x8C, 0x5B, 0x63),
+-});
+-
+-// A chip that reports hover, so the row can float the Space's name above it.
+-class SpaceChipButton : public views::LabelButton {
+-  METADATA_HEADER(SpaceChipButton, views::LabelButton)
+-
+- public:
+-  SpaceChipButton(PressedCallback pressed,
+-                  std::u16string icon,
+-                  base::RepeatingCallback<void(bool)> hovered)
+-      : views::LabelButton(std::move(pressed), std::move(icon)),
+-        hovered_(std::move(hovered)) {
+-    SetTextSubpixelRenderingEnabled(false);
+-  }
+-  ~SpaceChipButton() override = default;
+-
+-  void OnMouseEntered(const ui::MouseEvent& event) override {
+-    views::LabelButton::OnMouseEntered(event);
+-    hovered_.Run(true);
+-  }
+-  void OnMouseExited(const ui::MouseEvent& event) override {
+-    views::LabelButton::OnMouseExited(event);
+-    hovered_.Run(false);
+-  }
+-
+- private:
+-  base::RepeatingCallback<void(bool)> hovered_;
+-};
+-
+-BEGIN_METADATA(SpaceChipButton)
+-END_METADATA
+-
+-}  // namespace
+-
+-SpaceSwitcherView::SpaceSwitcherView(SpaceModel& model, BrowserWindowInterface& browser)
+-    : model_(model), browser_(browser) {
+-  SetLayoutManager(std::make_unique<views::FillLayout>());
+-
+-  // Renaming happens in place: the icon row swaps for a field of the same
+-  // height, so nothing below moves.
+-  auto rename = std::make_unique<views::Textfield>();
+-  rename->set_controller(this);
+-  rename->SetVisible(false);
+-  rename_field_ = AddChildView(std::move(rename));
+-
+-  auto row = std::make_unique<views::View>();
+-  row->SetLayoutManager(std::make_unique<views::FlexLayout>())
+-      ->SetOrientation(views::LayoutOrientation::kHorizontal)
+-      .SetCrossAxisAlignment(views::LayoutAlignment::kCenter)
+-      .SetInteriorMargin(gfx::Insets::VH(0, kRowInset));
+-  icon_row_ = AddChildView(std::move(row));
+-
+-  // The sidebar lays its children out vertically and stretches anything that
+-  // does not declare a size. This row is exactly one chip tall.
+-  SetPreferredSize(gfx::Size(0, kRowHeight));
+-  SetProperty(views::kFlexBehaviorKey,
+-              views::FlexSpecification(views::MinimumFlexSizeRule::kPreferred,
+-                                       views::MaximumFlexSizeRule::kPreferred));
+-
+-  observation_.Observe(&model);
+-  Rebuild();
+-}
+-
+-SpaceSwitcherView::~SpaceSwitcherView() = default;
+-
+-void SpaceSwitcherView::Rebuild() {
+-  if (!icon_row_) {
+-    return;
+-  }
+-  chips_.clear();
+-  icon_row_->RemoveAllChildViews();
+-
+-  const views::FlexSpecification stretch(
+-      views::MinimumFlexSizeRule::kScaleToZero,
+-      views::MaximumFlexSizeRule::kUnbounded);
+-  const auto make_action = [this](const std::u16string& name, bool library) {
+-    auto button = std::make_unique<ShelfActionButton>(
+-        base::BindRepeating(&SpaceSwitcherView::ShowActionMenu,
+-                            base::Unretained(this), library),
+-        base::BindRepeating(
+-            [](SpaceSwitcherView* self, const std::u16string& label,
+-               views::View* view, bool entered) {
+-              if (!self->hover_callback_) {
+-                return;
+-              }
+-              gfx::RectF bounds(view->GetLocalBounds());
+-              views::View::ConvertRectToTarget(view, self->parent(), &bounds);
+-              self->hover_callback_.Run(entered ? label : std::u16string(),
+-                                        gfx::ToEnclosingRect(bounds));
+-            },
+-            base::Unretained(this), name));
+-    const auto* colors = GetColorProvider();
+-    const SkColor color = colors ? colors->GetColor(ui::kColorLabelForeground)
+-                                 : SK_ColorWHITE;
+-    button->SetImageModel(views::Button::STATE_NORMAL,
+-        ui::ImageModel::FromImageSkia(
+-            gfx::CanvasImageSource::MakeImageSkia<ShelfActionIcon>(library, color)));
+-    button->SetHorizontalAlignment(gfx::ALIGN_CENTER);
+-    button->SetBorder(views::CreateEmptyBorder(0));
+-    button->SetPreferredSize(gfx::Size(kActionSize, kActionSize));
+-    // The system tooltip falls below this bottom-edge button on Windows.
+-    // Show its accessible name above the shelf through the same Space label.
+-    button->SetAccessibleName(name);
+-    icon_row_->AddChildView(std::move(button));
+-  };
+-  make_action(u"Library", true);
+-
+-  auto scroll = std::make_unique<views::ScrollView>();
+-  scroll->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kHiddenButEnabled);
+-  scroll->SetVerticalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
+-  scroll->SetTreatAllScrollEventsAsHorizontal(true);
+-  scroll->SetDrawOverflowIndicator(false);
+-  scroll->SetBackgroundColor(std::nullopt);
+-  scroll->SetUseContentsPreferredSize(true);
+-  scroll->SetProperty(views::kFlexBehaviorKey, stretch);
+-  scroll->ClipHeightTo(kActionSize, kActionSize);
+-  auto strip = std::make_unique<views::View>();
+-  strip->SetLayoutManager(std::make_unique<views::FlexLayout>())
+-      ->SetOrientation(views::LayoutOrientation::kHorizontal)
+-      .SetCrossAxisAlignment(views::LayoutAlignment::kCenter)
+-      .SetMainAxisAlignment(views::LayoutAlignment::kCenter);
+-  strip->SetPreferredSize(gfx::Size(static_cast<int>(model_->size()) * kIconSize,
+-                                    kActionSize));
+-  auto* const glyphs = scroll->SetContents(std::move(strip));
+-  icon_row_->AddChildView(std::move(scroll));
+-
+-  const auto& spaces = model_->spaces();
+-  for (size_t i = 0; i < spaces.size(); ++i) {
+-    const Space& space = *spaces[i];
+-    const bool active = space.id() == model_->active_id();
+-
+-    const std::u16string name = model_->DisplayName(space.id());
+-    // A Space the user has not given an icon still gets a glyph, taken from
+-    // the same list the context menu offers, so chips are never blank discs.
+-    const std::string glyph =
+-        space.icon().empty()
+-            ? std::string(kIconChoices.at(i % kIconChoices.size()))
+-            : space.icon();
+-    auto button = std::make_unique<SpaceChipButton>(
+-        base::BindRepeating(&SpaceSwitcherView::OnSpacePressed,
+-                            base::Unretained(this), space.id()),
+-        base::UTF8ToUTF16(glyph),
+-        base::BindRepeating(
+-            [](SpaceSwitcherView* self, size_t chip_index,
+-               std::u16string name, bool entered) {
+-              if (!self->hover_callback_) {
+-                return;
+-              }
+-              gfx::Rect bounds;
+-              if (entered && chip_index < self->chips_.size()) {
+-                gfx::RectF rect_f(
+-                    self->chips_[chip_index].first->bounds());
+-                views::View::ConvertRectToTarget(
+-                    self->chips_[chip_index].first->parent(),
+-                                                 self->parent(), &rect_f);
+-                bounds = gfx::ToEnclosingRect(rect_f);
+-              }
+-              self->hover_callback_.Run(entered ? name : std::u16string(),
+-                                        bounds);
+-            },
+-            base::Unretained(this), i, name));
+-    button->SetHorizontalAlignment(gfx::ALIGN_CENTER);
+-    button->SetPreferredSize(gfx::Size(kIconSize, kActionSize));
+-    button->SetTooltipText(name);
+-    button->set_context_menu_controller(this);
+-    button->SetBorder(views::CreateEmptyBorder(0));
+-    button->SetAccessibleName(name);
+-    button->SetPaintToLayer();
+-    button->layer()->SetFillsBoundsOpaquely(false);
+-    button->layer()->SetOpacity(active ? 1.0f : 0.48f);
+-    chips_.emplace_back(glyphs->AddChildView(std::move(button)), space.id());
+-  }
+-  make_action(u"Add", false);
+-  reveal_active_chip_ = true;
+-}
+-
+-void SpaceSwitcherView::Layout(PassKey) {
+-  LayoutSuperclass<views::View>(this);
+-  // ScrollView can reserve room for the hidden horizontal bar. Align the
+-  // actual Space buttons with the Library and Add hit targets at every DPI.
+-  if (!chips_.empty() && icon_row_->children().size() == 3) {
+-    auto* scroll = icon_row_->children()[1].get();
+-    auto* chip = chips_.front().first;
+-    gfx::Point center = chip->GetLocalBounds().CenterPoint();
+-    views::View::ConvertPointToTarget(chip, icon_row_, &center);
+-    gfx::Rect bounds = scroll->bounds();
+-    bounds.Offset(0, icon_row_->children().front()->bounds().CenterPoint().y() - center.y());
+-    scroll->SetBoundsRect(bounds);
+-  }
+-  if (reveal_active_chip_) {
+-    reveal_active_chip_ = false;
+-    for (const auto& [view, id] : chips_) {
+-      if (id == model_->active_id()) {
+-        view->ScrollViewToVisible();
+-        break;
+-      }
+-    }
+-  }
+-}
+-
+-void SpaceSwitcherView::ShowActionMenu(bool library) {
+-  menu_runner_.reset();
+-  menu_space_.reset();
+-  menu_model_ = std::make_unique<ui::SimpleMenuModel>(this);
+-  if (library) {
+-    menu_model_->AddItem(IDC_RESTORE_TAB, u"Reopen Closed Tab");
+-    menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
+-    menu_model_->AddItem(IDC_SHOW_HISTORY, u"History");
+-    menu_model_->AddItem(IDC_SHOW_BOOKMARK_MANAGER, u"Bookmarks");
+-    menu_model_->AddItem(IDC_SHOW_DOWNLOADS, u"Downloads");
+-    if (!browser_->GetProfile()->IsOffTheRecord()) {
+-      archive_menu_ = std::make_unique<ui::SimpleMenuModel>(this);
+-      for (size_t i = 0; i < kArchiveIntervals.size(); ++i)
+-        archive_menu_->AddRadioItem(kArchiveOption + static_cast<int>(i), kArchiveIntervals[i].label, 1);
+-      menu_model_->AddSubMenu(kArchiveMenu, u"Auto-archive Today tabs after", archive_menu_.get());
+-    }
+-  } else {
+-    menu_model_->AddItem(IDC_NEW_TAB, u"New Tab");
+-    menu_model_->AddItem(kNewSpaceCommand, u"New Space");
+-    if (!browser_->GetProfile()->IsOffTheRecord()) AddFolderActions();
+-    menu_model_->AddItem(IDC_NEW_WINDOW, u"New Window");
+-  }
+-  const auto* anchor = library ? icon_row_->children().front().get()
+-                               : icon_row_->children().back().get();
+-  menu_runner_ = std::make_unique<views::MenuRunner>(menu_model_.get(), 0);
+-  menu_runner_->RunMenuAt(GetWidget(), nullptr, anchor->GetBoundsInScreen(),
+-                          views::MenuAnchorPosition::kTopLeft,
+-                          ui::mojom::MenuSourceType::kNone);
+-}
+-
+-
+-void SpaceSwitcherView::AddFolderActions() {
+-  folder_menus_.clear();
+-  menu_folders_.clear();
+-  menu_model_->AddItem(kNewFolder, u"New Folder");
+-  const auto* rows = model_->FolderRows();
+-  if (!rows) return;
+-  for (int i = 0; i < kActionCount; ++i)
+-    folder_menus_.push_back(std::make_unique<ui::SimpleMenuModel>(this));
+-  // Both sections have their own roots even when newly edited rows follow rows
+-  // from the other section. Display paths disambiguate nested names.
+-  std::vector<std::u16string> pinned_ancestors, today_ancestors;
+-  for (const auto& value : *rows) {
+-    const auto* row = value.GetIfDict();
+-    if (!row) continue;
+-    const auto* name = row->FindString("folder");
+-    const auto* id = row->FindString("id");
+-    if (!id || !name) continue;
+-    auto& path = row->FindBool("pin").value_or(false) ? pinned_ancestors : today_ancestors;
+-    const size_t depth = std::max(0, row->FindInt("depth").value_or(0));
+-    if (path.size() > depth) path.resize(depth);
+-    auto label = path.empty() ? std::u16string() : path.back() + u" / ";
+-    label += base::UTF8ToUTF16(*name);
+-    path.push_back(label);
+-    const int base = kFolderActionBase + static_cast<int>(menu_folders_.size()) * kActionCount;
+-    menu_folders_.push_back(*id);
+-    for (int i = 0; i < kActionCount; ++i)
+-      folder_menus_[i]->AddItem(base + i, label);
+-  }
+-  if (menu_folders_.empty()) return;
+-  menu_model_->AddSubMenu(kMoveFolderMenu, u"Move Current Tab to Folder",
+-                          folder_menus_[kMoveTo].get());
+-  if (model_->ActiveTabInFolder())
+-    menu_model_->AddItem(kUnfileTab, u"Remove Current Tab from Folder");
+-  menu_model_->AddSubMenu(kRenameFolderMenu, u"Rename Folder", folder_menus_[kRename].get());
+-  menu_model_->AddSubMenu(kChildFolderMenu, u"New Subfolder", folder_menus_[kNewChild].get());
+-}
+-
+-void SpaceSwitcherView::BeginFolderName(std::string id, std::string parent,
+-                                        std::u16string name) {
+-  naming_folder_space_ = model_->active_id();
+-  naming_folder_ = std::move(id);
+-  naming_parent_ = std::move(parent);
+-  rename_field_->GetViewAccessibility().SetName(u"Folder name");
+-  rename_field_->SetText(name);
+-  icon_row_->SetVisible(false);
+-  rename_field_->SetVisible(true);
+-  rename_field_->RequestFocus();
+-  rename_field_->SelectAll(false);
+-}
+-
+-void SpaceSwitcherView::ShowContextMenuForViewImpl(
+-    views::View* source,
+-    const gfx::Point& point,
+-    ui::mojom::MenuSourceType source_type) {
+-  const auto it = std::find_if(
+-      chips_.begin(), chips_.end(),
+-      [source](const auto& chip) { return chip.first == source; });
+-  if (it == chips_.end()) {
+-    return;
+-  }
+-  menu_runner_.reset();
+-  menu_space_ = it->second;
+-
+-  menu_model_ = std::make_unique<ui::SimpleMenuModel>(this);
+-  // Each icon with the word it stands for: a bare emoji in a menu row reads
+-  // as a mistake.
+-  static constexpr auto kIconNames = std::to_array<const char16_t*>(
+-      {u"Home", u"Work", u"Study", u"Design", u"Research", u"Music"});
+-  for (size_t i = 0; i < kIconChoices.size(); ++i) {
+-    menu_model_->AddItem(
+-        kFirstIconCommand + static_cast<int>(i),
+-        base::UTF8ToUTF16(std::string(kIconChoices.at(i))) + u"   " +
+-            kIconNames.at(i));
+-  }
+-  menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
+-  menu_model_->AddItem(kMoveTabHereCommand, u"Move Current Tab Here");
+-  menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
+-  static constexpr auto kColorNames = std::to_array<const char16_t*>({
+-      u"Slate", u"Plum", u"Moss", u"Clay", u"Rose"});
+-  for (size_t i = 0; i < kNewSpaceColors.size(); ++i) {
+-    // A swatch of the colour beside its name.
+-    const SkColor color = kNewSpaceColors.at(i);
+-    menu_model_->AddItemWithIcon(
+-        kFirstColorCommand + static_cast<int>(i), kColorNames.at(i),
+-        // A plain image, not a generator: Cocoa's menu controller refuses
+-        // generator-backed icons (NOTREACHED), and a swatch has no theme
+-        // dependence anyway.
+-        ui::ImageModel::FromImageSkia(
+-            gfx::CanvasImageSource::MakeImageSkia<SwatchSource>(color)));
+-  }
+-  menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
+-  menu_model_->AddItem(kMoveSpaceLeftCommand, u"Move Space Left");
+-  menu_model_->AddItem(kMoveSpaceRightCommand, u"Move Space Right");
+-  menu_model_->AddItem(kRenameSpaceCommand, u"Rename Space");
+-  menu_model_->AddItem(kRemoveSpaceCommand, u"Delete Space");
+-
+-  menu_runner_ = std::make_unique<views::MenuRunner>(
+-      menu_model_.get(), views::MenuRunner::CONTEXT_MENU);
+-  menu_runner_->RunMenuAt(GetWidget(), nullptr, gfx::Rect(point, gfx::Size()),
+-                          views::MenuAnchorPosition::kTopLeft, source_type);
+-}
+-
+-void SpaceSwitcherView::ExecuteCommand(int command_id, int event_flags) {
+-  if (!menu_space_) {
+-    if (IsArchiveOption(command_id)) {
+-      browser_->GetProfile()->GetPrefs()->SetInteger(tabs::kBrowsrAutoArchiveHours,
+-          kArchiveIntervals[command_id - kArchiveOption].hours);
+-      return;
+-    }
+-    if (command_id == kNewFolder) {
+-      BeginFolderName({}, {}, u"New Folder");
+-      return;
+-    }
+-    if (command_id == kUnfileTab) {
+-      model_->MoveActiveTabToFolder({});
+-      return;
+-    }
+-    if (command_id >= kFolderActionBase) {
+-      const size_t index = (command_id - kFolderActionBase) / kActionCount;
+-      if (index >= menu_folders_.size()) return;
+-      const auto& id = menu_folders_[index];
+-      const auto action = (command_id - kFolderActionBase) % kActionCount;
+-      if (action == kMoveTo) {
+-        model_->MoveActiveTabToFolder(id);
+-      } else if (action == kNewChild) {
+-        BeginFolderName({}, id, u"New Folder");
+-      } else if (const auto* rows = model_->FolderRows()) {
+-        for (const auto& entry : *rows) {
+-          const auto* row = entry.GetIfDict();
+-          if (row && row->FindString("id") && *row->FindString("id") == id &&
+-              row->FindString("folder")) {
+-            BeginFolderName(id, {}, base::UTF8ToUTF16(*row->FindString("folder")));
+-            break;
+-          }
+-        }
+-      }
+-      return;
+-    }
+-    if (command_id == kNewSpaceCommand) {
+-      OnNewSpacePressed();
+-    } else {
+-      chrome::ExecuteCommand(&*browser_, command_id);
+-    }
+-    return;
+-  }
+-  if (command_id == kMoveTabHereCommand) {
+-    if (tabs::TabInterface* const tab =
+-            browser_->GetTabStripModel()->GetActiveTab()) {
+-      model_->SetSpaceForTab(tab, *menu_space_);
+-      model_->SetActiveSpace(*menu_space_);
+-    }
+-    return;
+-  }
+-  if (command_id == kMoveSpaceLeftCommand || command_id == kMoveSpaceRightCommand) {
+-    model_->MoveSpace(*menu_space_, command_id == kMoveSpaceRightCommand);
+-    return;
+-  }
+-  if (command_id == kRenameSpaceCommand) {
+-    BeginRename(*menu_space_);
+-    return;
+-  }
+-  if (command_id == kRemoveSpaceCommand) {
+-    model_->RemoveSpace(*menu_space_);
+-    return;
+-  }
+-  if (command_id >= kFirstColorCommand && command_id < kRenameSpaceCommand) {
+-    const size_t choice = static_cast<size_t>(command_id - kFirstColorCommand);
+-    if (choice < kNewSpaceColors.size()) {
+-      model_->SetSpaceColor(*menu_space_, kNewSpaceColors.at(choice));
+-    }
+-    return;
+-  }
+-  const size_t choice = static_cast<size_t>(command_id - kFirstIconCommand);
+-  if (choice < kIconChoices.size()) {
+-    model_->SetSpaceIcon(*menu_space_, std::string(kIconChoices.at(choice)));
+-  }
+-}
+-
+-bool SpaceSwitcherView::IsCommandIdChecked(int command_id) const {
+-  if (!IsArchiveOption(command_id)) return false;
+-  return browser_->GetProfile()->GetPrefs()->GetInteger(tabs::kBrowsrAutoArchiveHours) ==
+-      kArchiveIntervals[command_id - kArchiveOption].hours;
+-}
+-
+-bool SpaceSwitcherView::IsCommandIdEnabled(int command_id) const {
+-  if (command_id == kArchiveMenu || IsArchiveOption(command_id)) return true;
+-  if (!menu_space_) {
+-    if (command_id == kMoveFolderMenu || command_id == kUnfileTab ||
+-        (command_id >= kFolderActionBase &&
+-         (command_id - kFolderActionBase) % kActionCount == kMoveTo)) {
+-      const auto* tab = browser_->GetTabStripModel()->GetActiveTab();
+-      return tab && !tab->IsPinned();
+-    }
+-    if ((command_id >= kNewFolder && command_id <= kChildFolderMenu) ||
+-        command_id >= kFolderActionBase) return true;
+-    return command_id == kNewSpaceCommand ||
+-           chrome::IsCommandEnabled(&*browser_, command_id);
+-  }
+-  if (command_id == kMoveSpaceLeftCommand || command_id == kMoveSpaceRightCommand) {
+-    const auto& spaces = model_->spaces();
+-    return *menu_space_ != (command_id == kMoveSpaceLeftCommand
+-                               ? spaces.front()->id() : spaces.back()->id());
+-  }
+-  // The last Space cannot be deleted: a window must always have one.
+-  if (command_id == kRemoveSpaceCommand) {
+-    return model_->size() > 1 && *menu_space_ != model_->active_id();
+-  }
+-  if (command_id == kMoveTabHereCommand) {
+-    // Pinned tabs are the essentials row and are in every Space already, so
+-    // there is nowhere to move one to.
+-    tabs::TabInterface* const tab =
+-        browser_->tab_strip_model()->GetActiveTab();
+-    return menu_space_ && tab && !tab->IsPinned() &&
+-           const_cast<SpaceModel&>(*model_).SpaceForTab(tab) != *menu_space_;
+-  }
+-  return true;
+-}
+-
+-std::optional<SpaceId> SpaceSwitcherView::SpaceAtScreenPoint(
+-    const gfx::Point& point_in_screen) const {
+-  for (const auto& [view, id] : chips_) {
+-    const gfx::Point local_point =
+-        views::View::ConvertPointFromScreen(view, point_in_screen);
+-    if (view->GetVisibleBounds().Contains(local_point)) {
+-      return id;
+-    }
+-  }
+-  return std::nullopt;
+-}
+-
+-void SpaceSwitcherView::BeginRename(const SpaceId& id) {
+-  const Space* const space = model_->GetSpace(id);
+-  if (!space || !rename_field_ || !icon_row_) {
+-    return;
+-  }
+-  renaming_ = id;
+-  rename_field_->GetViewAccessibility().SetName(u"Space name");
+-  rename_field_->SetText(base::UTF8ToUTF16(space->name()));
+-  icon_row_->SetVisible(false);
+-  rename_field_->SetVisible(true);
+-  rename_field_->RequestFocus();
+-  rename_field_->SelectAll(false);
+-}
+-
+-void SpaceSwitcherView::EndRename(bool commit) {
+-  if (naming_folder_space_) {
+-    if (commit && *naming_folder_space_ == model_->active_id()) {
+-      auto name = base::TrimWhitespace(rename_field_->GetText(), base::TRIM_ALL);
+-      if (name.empty()) return;
+-      model_->NameFolder(naming_folder_, naming_parent_, base::UTF16ToUTF8(name));
+-    }
+-    naming_folder_space_.reset();
+-    rename_field_->SetVisible(false);
+-    icon_row_->SetVisible(true);
+-    return;
+-  }
+-  if (!renaming_ || !rename_field_) {
+-    return;
+-  }
+-  if (commit) {
+-    model_->SetSpaceName(*renaming_,
+-                         base::UTF16ToUTF8(rename_field_->GetText()));
+-  }
+-  renaming_.reset();
+-  rename_field_->SetVisible(false);
+-  icon_row_->SetVisible(true);
+-}
+-
+-bool SpaceSwitcherView::HandleKeyEvent(views::Textfield* sender,
+-                                       const ui::KeyEvent& event) {
+-  if (event.type() != ui::EventType::kKeyPressed) {
+-    return false;
+-  }
+-  if (event.key_code() == ui::VKEY_RETURN) {
+-    EndRename(/*commit=*/true);
+-    return true;
+-  }
+-  if (event.key_code() == ui::VKEY_ESCAPE) {
+-    EndRename(/*commit=*/false);
+-    return true;
+-  }
+-  return false;
+-}
+-
+-void SpaceSwitcherView::OnSpacePressed(const SpaceId& id) {
+-  model_->SetActiveSpace(id);
+-}
+-
+-void SpaceSwitcherView::OnNewSpacePressed() {
+-  const size_t index = model_->size() % kNewSpaceColors.size();
+-  Space* const space =
+-      model_->AddSpace(std::string(), kNewSpaceColors.at(index));
+-  // Switching to a new Space is the point of making one: it starts empty, and
+-  // the next tab opened lands in it.
+-  model_->SetActiveSpace(space->id());
+-}
+-
+-void SpaceSwitcherView::OnSpaceAdded(const SpaceId& id) {
+-  Rebuild();
+-}
+-
+-void SpaceSwitcherView::OnSpaceRemoved(const SpaceId& id) {
+-  Rebuild();
+-}
+-
+-void SpaceSwitcherView::OnActiveSpaceChanged(const SpaceId& from,
+-                                             const SpaceId& to) {
+-  if (naming_folder_space_) EndRename(false);
+-  Rebuild();
+-}
+-
+-void SpaceSwitcherView::OnSpaceMetadataChanged(const SpaceId& id) {
+-  Rebuild();
+-}
+-
+-void SpaceSwitcherView::OnThemeChanged() {
+-  views::View::OnThemeChanged();
+-  Rebuild();
+-}
+-
+-BEGIN_METADATA(SpaceSwitcherView)
+-END_METADATA
+-
+-}  // namespace spaces
++// Copyright 2026 The Stedding Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/spaces/space_switcher_view.h"
++
++#include <array>
++#include "base/strings/string_util.h"
++#include "base/values.h"
++#include <memory>
++#include <string>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "chrome/app/chrome_command_ids.h"
++#include "chrome/browser/profiles/profile.h"
++#include "components/prefs/pref_service.h"
++#include "chrome/browser/ui/tabs/tab_strip_prefs.h"
++#include "chrome/browser/ui/browser_commands.h"
++#include "ui/base/mojom/menu_source_type.mojom.h"
++#include "ui/color/color_id.h"
++#include "ui/color/color_provider.h"
++#include "ui/compositor/layer.h"
++#include "ui/views/border.h"
++#include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/controls/scroll_view.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/utf_string_conversions.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/spaces/space.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "components/tabs/public/tab_interface.h"
++#include "third_party/skia/include/core/SkColor.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/gfx/color_utils.h"
++#include "ui/views/background.h"
++#include "cc/paint/paint_flags.h"
++#include "ui/base/models/image_model.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/image/canvas_image_source.h"
++#include "ui/views/controls/button/label_button.h"
++#include "ui/menus/simple_menu_model.h"
++#include "ui/views/controls/menu/menu_runner.h"
++#include "ui/views/controls/textfield/textfield.h"
++#include "ui/gfx/geometry/rect_conversions.h"
++#include "ui/gfx/geometry/transform.h"
++#include "ui/views/layout/fill_layout.h"
++#include "ui/views/layout/flex_layout.h"
++#include "ui/views/layout/layout_types.h"
++
++namespace spaces {
++namespace {
++
++// A 222 DIP sidebar fits the two edge actions and seven Space glyphs.
++constexpr int kIconSize = 20;
++constexpr int kActionSize = 28;
++constexpr int kRowInset = 11;
++constexpr int kRowHeight = 44;
++
++class ShelfActionIcon : public gfx::CanvasImageSource {
++ public:
++  ShelfActionIcon(bool library, SkColor color)
++      : gfx::CanvasImageSource(gfx::Size(16, 16)),
++        library_(library), color_(color) {}
++
++  void Draw(gfx::Canvas* canvas) override {
++    cc::PaintFlags stroke;
++    stroke.setColor(color_);
++    stroke.setAntiAlias(true);
++    stroke.setStyle(cc::PaintFlags::kStroke_Style);
++    stroke.setStrokeWidth(1.25f);
++    if (library_) {
++      canvas->DrawRoundRect(gfx::RectF(2, 5, 12, 10), 1.5f, stroke);
++      canvas->DrawRoundRect(gfx::RectF(1, 1, 14, 4), 1.0f, stroke);
++      canvas->DrawLine(gfx::Point(6, 8), gfx::Point(10, 8), stroke);
++    } else {
++      canvas->DrawLine(gfx::Point(2, 8), gfx::Point(14, 8), stroke);
++      canvas->DrawLine(gfx::Point(8, 2), gfx::Point(8, 14), stroke);
++    }
++  }
++
++ private:
++  const bool library_;
++  const SkColor color_;
++};
++
++class ShelfActionButton : public views::LabelButton {
++  METADATA_HEADER(ShelfActionButton, views::LabelButton)
++
++ public:
++  using Hover = base::RepeatingCallback<void(views::View*, bool)>;
++  ShelfActionButton(PressedCallback pressed, Hover hover)
++      : views::LabelButton(std::move(pressed)), hover_(std::move(hover)) {}
++
++  void OnMouseEntered(const ui::MouseEvent& event) override {
++    views::LabelButton::OnMouseEntered(event);
++    hover_.Run(this, true);
++  }
++  void OnMouseExited(const ui::MouseEvent& event) override {
++    views::LabelButton::OnMouseExited(event);
++    hover_.Run(this, false);
++  }
++
++  void StateChanged(ButtonState old_state) override {
++    views::LabelButton::StateChanged(old_state);
++    if ((GetState() == STATE_HOVERED || GetState() == STATE_PRESSED) &&
++        GetColorProvider()) {
++      SetBackground(views::CreateRoundedRectBackground(
++          SkColorSetA(GetColorProvider()->GetColor(ui::kColorLabelForeground),
++                      GetState() == STATE_PRESSED ? 0x30 : 0x1C), 7));
++    } else {
++      SetBackground(nullptr);
++    }
++  }
++ private:
++  const Hover hover_;
++};
++
++BEGIN_METADATA(ShelfActionButton)
++END_METADATA
++
++// Colours for the Spaces a user makes, walked in order so two Spaces made in a
++// row do not look alike.
++// The icons offered in a Space's context menu. A short, distinct set beats a
++// full emoji picker here: the icon only has to tell one Space from four others
++// in a row of 24 DIP chips.
++constexpr auto kIconChoices = std::to_array<const char*>({
++    "\xF0\x9F\x8F\xA0",  // house
++    "\xF0\x9F\x92\xBC",  // briefcase
++    "\xF0\x9F\x93\x9A",  // books
++    "\xF0\x9F\x8E\xA8",  // palette
++    "\xF0\x9F\x94\xAC",  // microscope
++    "\xF0\x9F\x8E\xB5",  // note
++});
++
++// The colour swatch drawn beside a colour's name in the context menu.
++constexpr int kSwatchSize = 16;
++
++class SwatchSource : public gfx::CanvasImageSource {
++ public:
++  explicit SwatchSource(SkColor color)
++      : gfx::CanvasImageSource(gfx::Size(kSwatchSize, kSwatchSize)),
++        color_(color) {}
++  void Draw(gfx::Canvas* canvas) override {
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    flags.setColor(color_);
++    canvas->DrawCircle(gfx::PointF(kSwatchSize / 2.0f, kSwatchSize / 2.0f),
++                       kSwatchSize / 2.0f - 1, flags);
++  }
++
++ private:
++  const SkColor color_;
++};
++
++// Command ids: the icon choices occupy a block, then the rest.
++constexpr int kFirstIconCommand = 100;
++constexpr int kNewSpaceCommand = 148;
++constexpr int kNewFolder = 210;
++constexpr int kUnfileTab = 211;
++constexpr int kMoveFolderMenu = 212;
++constexpr int kRenameFolderMenu = 213;
++constexpr int kChildFolderMenu = 214;
++// Leaves room for Chromium command IDs in the same shelf menu.
++constexpr int kArchiveMenu = 220;
++constexpr int kArchiveOption = 221;
++struct ArchiveInterval { int hours; const char16_t* label; };
++constexpr std::array<ArchiveInterval, 5> kArchiveIntervals = {{
++    {12, u"12 hours"}, {24, u"24 hours"}, {168, u"7 days"}, {720, u"30 days"}, {0, u"Never"}}};
++bool IsArchiveOption(int id) {
++  return id >= kArchiveOption && id < kArchiveOption + static_cast<int>(kArchiveIntervals.size());
++}
++constexpr int kFolderActionBase = 100000;
++enum FolderAction { kMoveTo, kRename, kNewChild, kActionCount };
++constexpr int kMoveTabHereCommand = 149;
++constexpr int kFirstColorCommand = 150;
++constexpr int kRenameSpaceCommand = 199;
++constexpr int kRemoveSpaceCommand = 200;
++constexpr int kMoveSpaceLeftCommand = 201;
++constexpr int kMoveSpaceRightCommand = 202;
++
++constexpr auto kNewSpaceColors = std::to_array<SkColor>({
++    SkColorSetRGB(0x5B, 0x6B, 0x8C), SkColorSetRGB(0x7A, 0x5B, 0x8C),
++    SkColorSetRGB(0x5B, 0x8C, 0x74), SkColorSetRGB(0x8C, 0x6B, 0x5B),
++    SkColorSetRGB(0x8C, 0x5B, 0x63),
++});
++
++// A chip that reports hover, so the row can float the Space's name above it.
++class SpaceChipButton : public views::LabelButton {
++  METADATA_HEADER(SpaceChipButton, views::LabelButton)
++
++ public:
++  using DropCallback = base::RepeatingCallback<void(const gfx::Point&)>;
++  SpaceChipButton(PressedCallback pressed,
++                  std::u16string icon,
++                  DropCallback drop,
++                  base::RepeatingCallback<void(bool)> hovered)
++      : views::LabelButton(std::move(pressed), std::move(icon)),
++        drop_(std::move(drop)), hovered_(std::move(hovered)) {
++    SetTextSubpixelRenderingEnabled(false);
++  }
++  ~SpaceChipButton() override = default;
++
++  bool OnMousePressed(const ui::MouseEvent& event) override {
++    if (event.IsOnlyLeftMouseButton()) {
++      press_ = ConvertPointToScreen(this, event.location());
++    }
++    return views::LabelButton::OnMousePressed(event);
++  }
++
++  bool OnMouseDragged(const ui::MouseEvent& event) override {
++    const auto point = ConvertPointToScreen(this, event.location());
++    if (press_ && (dragging_ || ExceededDragThreshold(point - *press_))) {
++      dragging_ = true;
++      hovered_.Run(false);
++      gfx::Transform translation;
++      translation.Translate(point.x() - press_->x(), 0);
++      if (layer() && layer()->parent()) {
++        layer()->SetTransform(translation);
++        layer()->parent()->StackAtTop(layer());
++      }
++      return true;
++    }
++    return views::LabelButton::OnMouseDragged(event);
++  }
++
++  void OnMouseReleased(const ui::MouseEvent& event) override {
++    const auto point = ConvertPointToScreen(this, event.location());
++    if (!dragging_) {
++      press_.reset();
++      views::LabelButton::OnMouseReleased(event);
++      return;
++    }
++    OnMouseCaptureLost();
++    // The callback can rebuild the row and destroy this button.
++    auto drop = drop_;
++    drop.Run(point);
++  }
++
++  void OnMouseCaptureLost() override {
++    if (dragging_ && layer()) {
++      layer()->SetTransform(gfx::Transform());
++    }
++    dragging_ = false;
++    press_.reset();
++    views::LabelButton::OnMouseCaptureLost();
++  }
++
++  void OnMouseEntered(const ui::MouseEvent& event) override {
++    views::LabelButton::OnMouseEntered(event);
++    hovered_.Run(true);
++  }
++  void OnMouseExited(const ui::MouseEvent& event) override {
++    views::LabelButton::OnMouseExited(event);
++    hovered_.Run(false);
++  }
++
++ private:
++  DropCallback drop_;
++  std::optional<gfx::Point> press_;
++  bool dragging_ = false;
++  base::RepeatingCallback<void(bool)> hovered_;
++};
++
++BEGIN_METADATA(SpaceChipButton)
++END_METADATA
++
++}  // namespace
++
++SpaceSwitcherView::SpaceSwitcherView(SpaceModel& model, BrowserWindowInterface& browser)
++    : model_(model), browser_(browser) {
++  SetLayoutManager(std::make_unique<views::FillLayout>());
++
++  // Renaming happens in place: the icon row swaps for a field of the same
++  // height, so nothing below moves.
++  auto rename = std::make_unique<views::Textfield>();
++  rename->set_controller(this);
++  rename->SetVisible(false);
++  rename_field_ = AddChildView(std::move(rename));
++
++  auto row = std::make_unique<views::View>();
++  row->SetLayoutManager(std::make_unique<views::FlexLayout>())
++      ->SetOrientation(views::LayoutOrientation::kHorizontal)
++      .SetCrossAxisAlignment(views::LayoutAlignment::kCenter)
++      .SetInteriorMargin(gfx::Insets::VH(0, kRowInset));
++  icon_row_ = AddChildView(std::move(row));
++
++  // The sidebar lays its children out vertically and stretches anything that
++  // does not declare a size. This row is exactly one chip tall.
++  SetPreferredSize(gfx::Size(0, kRowHeight));
++  SetProperty(views::kFlexBehaviorKey,
++              views::FlexSpecification(views::MinimumFlexSizeRule::kPreferred,
++                                       views::MaximumFlexSizeRule::kPreferred));
++
++  observation_.Observe(&model);
++  Rebuild();
++}
++
++SpaceSwitcherView::~SpaceSwitcherView() = default;
++
++void SpaceSwitcherView::Rebuild() {
++  if (!icon_row_) {
++    return;
++  }
++  chips_.clear();
++  icon_row_->RemoveAllChildViews();
++
++  const views::FlexSpecification stretch(
++      views::MinimumFlexSizeRule::kScaleToZero,
++      views::MaximumFlexSizeRule::kUnbounded);
++  const auto make_action = [this](const std::u16string& name, bool library) {
++    auto button = std::make_unique<ShelfActionButton>(
++        base::BindRepeating(&SpaceSwitcherView::ShowActionMenu,
++                            base::Unretained(this), library),
++        base::BindRepeating(
++            [](SpaceSwitcherView* self, const std::u16string& label,
++               views::View* view, bool entered) {
++              if (!self->hover_callback_) {
++                return;
++              }
++              gfx::RectF bounds(view->GetLocalBounds());
++              views::View::ConvertRectToTarget(view, self->parent(), &bounds);
++              self->hover_callback_.Run(entered ? label : std::u16string(),
++                                        gfx::ToEnclosingRect(bounds));
++            },
++            base::Unretained(this), name));
++    const auto* colors = GetColorProvider();
++    const SkColor color = colors ? colors->GetColor(ui::kColorLabelForeground)
++                                 : SK_ColorWHITE;
++    button->SetImageModel(views::Button::STATE_NORMAL,
++        ui::ImageModel::FromImageSkia(
++            gfx::CanvasImageSource::MakeImageSkia<ShelfActionIcon>(library, color)));
++    button->SetHorizontalAlignment(gfx::ALIGN_CENTER);
++    button->SetBorder(views::CreateEmptyBorder(0));
++    button->SetPreferredSize(gfx::Size(kActionSize, kActionSize));
++    // The system tooltip falls below this bottom-edge button on Windows.
++    // Show its accessible name above the shelf through the same Space label.
++    button->SetAccessibleName(name);
++    icon_row_->AddChildView(std::move(button));
++  };
++  make_action(u"Library", true);
++
++  auto scroll = std::make_unique<views::ScrollView>();
++  scroll->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kHiddenButEnabled);
++  scroll->SetVerticalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
++  scroll->SetTreatAllScrollEventsAsHorizontal(true);
++  scroll->SetDrawOverflowIndicator(false);
++  scroll->SetBackgroundColor(std::nullopt);
++  scroll->SetUseContentsPreferredSize(true);
++  scroll->SetProperty(views::kFlexBehaviorKey, stretch);
++  scroll->ClipHeightTo(kActionSize, kActionSize);
++  auto strip = std::make_unique<views::View>();
++  strip->SetLayoutManager(std::make_unique<views::FlexLayout>())
++      ->SetOrientation(views::LayoutOrientation::kHorizontal)
++      .SetCrossAxisAlignment(views::LayoutAlignment::kCenter)
++      .SetMainAxisAlignment(views::LayoutAlignment::kCenter);
++  strip->SetPreferredSize(gfx::Size(static_cast<int>(model_->size()) * kIconSize,
++                                    kActionSize));
++  auto* const glyphs = scroll->SetContents(std::move(strip));
++  icon_row_->AddChildView(std::move(scroll));
++
++  const auto& spaces = model_->spaces();
++  for (size_t i = 0; i < spaces.size(); ++i) {
++    const Space& space = *spaces[i];
++    const bool active = space.id() == model_->active_id();
++
++    const std::u16string name = model_->DisplayName(space.id());
++    // A Space the user has not given an icon still gets a glyph, taken from
++    // the same list the context menu offers, so chips are never blank discs.
++    const std::string glyph =
++        space.icon().empty()
++            ? std::string(kIconChoices.at(i % kIconChoices.size()))
++            : space.icon();
++    auto button = std::make_unique<SpaceChipButton>(
++        base::BindRepeating(&SpaceSwitcherView::OnSpacePressed,
++                            base::Unretained(this), space.id()),
++        base::UTF8ToUTF16(glyph),
++        base::BindRepeating(
++            [](SpaceSwitcherView* self, SpaceId source, const gfx::Point& point) {
++              if (auto target = self->SpaceAtScreenPoint(point)) {
++                self->model_->MoveSpaceTo(source, *target);
++              }
++            },
++            base::Unretained(this), space.id()),
++        base::BindRepeating(
++            [](SpaceSwitcherView* self, size_t chip_index,
++               std::u16string name, bool entered) {
++              if (!self->hover_callback_) {
++                return;
++              }
++              gfx::Rect bounds;
++              if (entered && chip_index < self->chips_.size()) {
++                gfx::RectF rect_f(
++                    self->chips_[chip_index].first->bounds());
++                views::View::ConvertRectToTarget(
++                    self->chips_[chip_index].first->parent(),
++                                                 self->parent(), &rect_f);
++                bounds = gfx::ToEnclosingRect(rect_f);
++              }
++              self->hover_callback_.Run(entered ? name : std::u16string(),
++                                        bounds);
++            },
++            base::Unretained(this), i, name));
++    button->SetHorizontalAlignment(gfx::ALIGN_CENTER);
++    button->SetPreferredSize(gfx::Size(kIconSize, kActionSize));
++    button->SetTooltipText(name);
++    button->set_context_menu_controller(this);
++    button->SetBorder(views::CreateEmptyBorder(0));
++    button->SetAccessibleName(name);
++    button->SetPaintToLayer();
++    button->layer()->SetFillsBoundsOpaquely(false);
++    button->layer()->SetOpacity(active ? 1.0f : 0.48f);
++    chips_.emplace_back(glyphs->AddChildView(std::move(button)), space.id());
++  }
++  make_action(u"Add", false);
++  reveal_active_chip_ = true;
++}
++
++void SpaceSwitcherView::Layout(PassKey) {
++  LayoutSuperclass<views::View>(this);
++  // ScrollView can reserve room for the hidden horizontal bar. Align the
++  // actual Space buttons with the Library and Add hit targets at every DPI.
++  if (!chips_.empty() && icon_row_->children().size() == 3) {
++    auto* scroll = icon_row_->children()[1].get();
++    auto* chip = chips_.front().first;
++    gfx::Point center = chip->GetLocalBounds().CenterPoint();
++    views::View::ConvertPointToTarget(chip, icon_row_, &center);
++    gfx::Rect bounds = scroll->bounds();
++    bounds.Offset(0, icon_row_->children().front()->bounds().CenterPoint().y() - center.y());
++    scroll->SetBoundsRect(bounds);
++  }
++  if (reveal_active_chip_) {
++    reveal_active_chip_ = false;
++    for (const auto& [view, id] : chips_) {
++      if (id == model_->active_id()) {
++        view->ScrollViewToVisible();
++        break;
++      }
++    }
++  }
++}
++
++void SpaceSwitcherView::ShowActionMenu(bool library) {
++  menu_runner_.reset();
++  menu_space_.reset();
++  menu_model_ = std::make_unique<ui::SimpleMenuModel>(this);
++  if (library) {
++    menu_model_->AddItem(IDC_RESTORE_TAB, u"Reopen Closed Tab");
++    menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
++    menu_model_->AddItem(IDC_SHOW_HISTORY, u"History");
++    menu_model_->AddItem(IDC_SHOW_BOOKMARK_MANAGER, u"Bookmarks");
++    menu_model_->AddItem(IDC_SHOW_DOWNLOADS, u"Downloads");
++    if (!browser_->GetProfile()->IsOffTheRecord()) {
++      archive_menu_ = std::make_unique<ui::SimpleMenuModel>(this);
++      for (size_t i = 0; i < kArchiveIntervals.size(); ++i)
++        archive_menu_->AddRadioItem(kArchiveOption + static_cast<int>(i), kArchiveIntervals[i].label, 1);
++      menu_model_->AddSubMenu(kArchiveMenu, u"Auto-archive Today tabs after", archive_menu_.get());
++    }
++  } else {
++    menu_model_->AddItem(IDC_NEW_TAB, u"New Tab");
++    menu_model_->AddItem(kNewSpaceCommand, u"New Space");
++    if (!browser_->GetProfile()->IsOffTheRecord()) AddFolderActions();
++    menu_model_->AddItem(IDC_NEW_WINDOW, u"New Window");
++  }
++  const auto* anchor = library ? icon_row_->children().front().get()
++                               : icon_row_->children().back().get();
++  menu_runner_ = std::make_unique<views::MenuRunner>(menu_model_.get(), 0);
++  menu_runner_->RunMenuAt(GetWidget(), nullptr, anchor->GetBoundsInScreen(),
++                          views::MenuAnchorPosition::kTopLeft,
++                          ui::mojom::MenuSourceType::kNone);
++}
++
++
++void SpaceSwitcherView::AddFolderActions() {
++  folder_menus_.clear();
++  menu_folders_.clear();
++  menu_model_->AddItem(kNewFolder, u"New Folder");
++  const auto* rows = model_->FolderRows();
++  if (!rows) return;
++  for (int i = 0; i < kActionCount; ++i)
++    folder_menus_.push_back(std::make_unique<ui::SimpleMenuModel>(this));
++  // Both sections have their own roots even when newly edited rows follow rows
++  // from the other section. Display paths disambiguate nested names.
++  std::vector<std::u16string> pinned_ancestors, today_ancestors;
++  for (const auto& value : *rows) {
++    const auto* row = value.GetIfDict();
++    if (!row) continue;
++    const auto* name = row->FindString("folder");
++    const auto* id = row->FindString("id");
++    if (!id || !name) continue;
++    auto& path = row->FindBool("pin").value_or(false) ? pinned_ancestors : today_ancestors;
++    const size_t depth = std::max(0, row->FindInt("depth").value_or(0));
++    if (path.size() > depth) path.resize(depth);
++    auto label = path.empty() ? std::u16string() : path.back() + u" / ";
++    label += base::UTF8ToUTF16(*name);
++    path.push_back(label);
++    const int base = kFolderActionBase + static_cast<int>(menu_folders_.size()) * kActionCount;
++    menu_folders_.push_back(*id);
++    for (int i = 0; i < kActionCount; ++i)
++      folder_menus_[i]->AddItem(base + i, label);
++  }
++  if (menu_folders_.empty()) return;
++  menu_model_->AddSubMenu(kMoveFolderMenu, u"Move Current Tab to Folder",
++                          folder_menus_[kMoveTo].get());
++  if (model_->ActiveTabInFolder())
++    menu_model_->AddItem(kUnfileTab, u"Remove Current Tab from Folder");
++  menu_model_->AddSubMenu(kRenameFolderMenu, u"Rename Folder", folder_menus_[kRename].get());
++  menu_model_->AddSubMenu(kChildFolderMenu, u"New Subfolder", folder_menus_[kNewChild].get());
++}
++
++void SpaceSwitcherView::BeginFolderName(std::string id, std::string parent,
++                                        std::u16string name) {
++  naming_folder_space_ = model_->active_id();
++  naming_folder_ = std::move(id);
++  naming_parent_ = std::move(parent);
++  rename_field_->GetViewAccessibility().SetName(u"Folder name");
++  rename_field_->SetText(name);
++  icon_row_->SetVisible(false);
++  rename_field_->SetVisible(true);
++  rename_field_->RequestFocus();
++  rename_field_->SelectAll(false);
++}
++
++void SpaceSwitcherView::ShowContextMenuForViewImpl(
++    views::View* source,
++    const gfx::Point& point,
++    ui::mojom::MenuSourceType source_type) {
++  const auto it = std::find_if(
++      chips_.begin(), chips_.end(),
++      [source](const auto& chip) { return chip.first == source; });
++  if (it == chips_.end()) {
++    return;
++  }
++  menu_runner_.reset();
++  menu_space_ = it->second;
++
++  menu_model_ = std::make_unique<ui::SimpleMenuModel>(this);
++  // Each icon with the word it stands for: a bare emoji in a menu row reads
++  // as a mistake.
++  static constexpr auto kIconNames = std::to_array<const char16_t*>(
++      {u"Home", u"Work", u"Study", u"Design", u"Research", u"Music"});
++  for (size_t i = 0; i < kIconChoices.size(); ++i) {
++    menu_model_->AddItem(
++        kFirstIconCommand + static_cast<int>(i),
++        base::UTF8ToUTF16(std::string(kIconChoices.at(i))) + u"   " +
++            kIconNames.at(i));
++  }
++  menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
++  menu_model_->AddItem(kMoveTabHereCommand, u"Move Current Tab Here");
++  menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
++  static constexpr auto kColorNames = std::to_array<const char16_t*>({
++      u"Slate", u"Plum", u"Moss", u"Clay", u"Rose"});
++  for (size_t i = 0; i < kNewSpaceColors.size(); ++i) {
++    // A swatch of the colour beside its name.
++    const SkColor color = kNewSpaceColors.at(i);
++    menu_model_->AddItemWithIcon(
++        kFirstColorCommand + static_cast<int>(i), kColorNames.at(i),
++        // A plain image, not a generator: Cocoa's menu controller refuses
++        // generator-backed icons (NOTREACHED), and a swatch has no theme
++        // dependence anyway.
++        ui::ImageModel::FromImageSkia(
++            gfx::CanvasImageSource::MakeImageSkia<SwatchSource>(color)));
++  }
++  menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
++  menu_model_->AddItem(kMoveSpaceLeftCommand, u"Move Space Left");
++  menu_model_->AddItem(kMoveSpaceRightCommand, u"Move Space Right");
++  menu_model_->AddItem(kRenameSpaceCommand, u"Rename Space");
++  menu_model_->AddItem(kRemoveSpaceCommand, u"Delete Space");
++
++  menu_runner_ = std::make_unique<views::MenuRunner>(
++      menu_model_.get(), views::MenuRunner::CONTEXT_MENU);
++  menu_runner_->RunMenuAt(GetWidget(), nullptr, gfx::Rect(point, gfx::Size()),
++                          views::MenuAnchorPosition::kTopLeft, source_type);
++}
++
++void SpaceSwitcherView::ExecuteCommand(int command_id, int event_flags) {
++  if (!menu_space_) {
++    if (IsArchiveOption(command_id)) {
++      browser_->GetProfile()->GetPrefs()->SetInteger(tabs::kBrowsrAutoArchiveHours,
++          kArchiveIntervals[command_id - kArchiveOption].hours);
++      return;
++    }
++    if (command_id == kNewFolder) {
++      BeginFolderName({}, {}, u"New Folder");
++      return;
++    }
++    if (command_id == kUnfileTab) {
++      model_->MoveActiveTabToFolder({});
++      return;
++    }
++    if (command_id >= kFolderActionBase) {
++      const size_t index = (command_id - kFolderActionBase) / kActionCount;
++      if (index >= menu_folders_.size()) return;
++      const auto& id = menu_folders_[index];
++      const auto action = (command_id - kFolderActionBase) % kActionCount;
++      if (action == kMoveTo) {
++        model_->MoveActiveTabToFolder(id);
++      } else if (action == kNewChild) {
++        BeginFolderName({}, id, u"New Folder");
++      } else if (const auto* rows = model_->FolderRows()) {
++        for (const auto& entry : *rows) {
++          const auto* row = entry.GetIfDict();
++          if (row && row->FindString("id") && *row->FindString("id") == id &&
++              row->FindString("folder")) {
++            BeginFolderName(id, {}, base::UTF8ToUTF16(*row->FindString("folder")));
++            break;
++          }
++        }
++      }
++      return;
++    }
++    if (command_id == kNewSpaceCommand) {
++      OnNewSpacePressed();
++    } else {
++      chrome::ExecuteCommand(&*browser_, command_id);
++    }
++    return;
++  }
++  if (command_id == kMoveTabHereCommand) {
++    if (tabs::TabInterface* const tab =
++            browser_->GetTabStripModel()->GetActiveTab()) {
++      model_->SetSpaceForTab(tab, *menu_space_);
++      model_->SetActiveSpace(*menu_space_);
++    }
++    return;
++  }
++  if (command_id == kMoveSpaceLeftCommand || command_id == kMoveSpaceRightCommand) {
++    model_->MoveSpace(*menu_space_, command_id == kMoveSpaceRightCommand);
++    return;
++  }
++  if (command_id == kRenameSpaceCommand) {
++    BeginRename(*menu_space_);
++    return;
++  }
++  if (command_id == kRemoveSpaceCommand) {
++    model_->RemoveSpace(*menu_space_);
++    return;
++  }
++  if (command_id >= kFirstColorCommand && command_id < kRenameSpaceCommand) {
++    const size_t choice = static_cast<size_t>(command_id - kFirstColorCommand);
++    if (choice < kNewSpaceColors.size()) {
++      model_->SetSpaceColor(*menu_space_, kNewSpaceColors.at(choice));
++    }
++    return;
++  }
++  const size_t choice = static_cast<size_t>(command_id - kFirstIconCommand);
++  if (choice < kIconChoices.size()) {
++    model_->SetSpaceIcon(*menu_space_, std::string(kIconChoices.at(choice)));
++  }
++}
++
++bool SpaceSwitcherView::IsCommandIdChecked(int command_id) const {
++  if (!IsArchiveOption(command_id)) return false;
++  return browser_->GetProfile()->GetPrefs()->GetInteger(tabs::kBrowsrAutoArchiveHours) ==
++      kArchiveIntervals[command_id - kArchiveOption].hours;
++}
++
++bool SpaceSwitcherView::IsCommandIdEnabled(int command_id) const {
++  if (command_id == kArchiveMenu || IsArchiveOption(command_id)) return true;
++  if (!menu_space_) {
++    if (command_id == kMoveFolderMenu || command_id == kUnfileTab ||
++        (command_id >= kFolderActionBase &&
++         (command_id - kFolderActionBase) % kActionCount == kMoveTo)) {
++      const auto* tab = browser_->GetTabStripModel()->GetActiveTab();
++      return tab && !tab->IsPinned();
++    }
++    if ((command_id >= kNewFolder && command_id <= kChildFolderMenu) ||
++        command_id >= kFolderActionBase) return true;
++    return command_id == kNewSpaceCommand ||
++           chrome::IsCommandEnabled(&*browser_, command_id);
++  }
++  if (command_id == kMoveSpaceLeftCommand || command_id == kMoveSpaceRightCommand) {
++    const auto& spaces = model_->spaces();
++    return *menu_space_ != (command_id == kMoveSpaceLeftCommand
++                               ? spaces.front()->id() : spaces.back()->id());
++  }
++  // The last Space cannot be deleted: a window must always have one.
++  if (command_id == kRemoveSpaceCommand) {
++    return model_->size() > 1 && *menu_space_ != model_->active_id();
++  }
++  if (command_id == kMoveTabHereCommand) {
++    // Pinned tabs are the essentials row and are in every Space already, so
++    // there is nowhere to move one to.
++    tabs::TabInterface* const tab =
++        browser_->tab_strip_model()->GetActiveTab();
++    return menu_space_ && tab && !tab->IsPinned() &&
++           const_cast<SpaceModel&>(*model_).SpaceForTab(tab) != *menu_space_;
++  }
++  return true;
++}
++
++std::optional<SpaceId> SpaceSwitcherView::SpaceAtScreenPoint(
++    const gfx::Point& point_in_screen) const {
++  for (const auto& [view, id] : chips_) {
++    const gfx::Point local_point =
++        views::View::ConvertPointFromScreen(view, point_in_screen);
++    if (view->GetVisibleBounds().Contains(local_point)) {
++      return id;
++    }
++  }
++  return std::nullopt;
++}
++
++void SpaceSwitcherView::BeginRename(const SpaceId& id) {
++  const Space* const space = model_->GetSpace(id);
++  if (!space || !rename_field_ || !icon_row_) {
++    return;
++  }
++  renaming_ = id;
++  rename_field_->GetViewAccessibility().SetName(u"Space name");
++  rename_field_->SetText(base::UTF8ToUTF16(space->name()));
++  icon_row_->SetVisible(false);
++  rename_field_->SetVisible(true);
++  rename_field_->RequestFocus();
++  rename_field_->SelectAll(false);
++}
++
++void SpaceSwitcherView::EndRename(bool commit) {
++  if (naming_folder_space_) {
++    if (commit && *naming_folder_space_ == model_->active_id()) {
++      auto name = base::TrimWhitespace(rename_field_->GetText(), base::TRIM_ALL);
++      if (name.empty()) return;
++      model_->NameFolder(naming_folder_, naming_parent_, base::UTF16ToUTF8(name));
++    }
++    naming_folder_space_.reset();
++    rename_field_->SetVisible(false);
++    icon_row_->SetVisible(true);
++    return;
++  }
++  if (!renaming_ || !rename_field_) {
++    return;
++  }
++  if (commit) {
++    model_->SetSpaceName(*renaming_,
++                         base::UTF16ToUTF8(rename_field_->GetText()));
++  }
++  renaming_.reset();
++  rename_field_->SetVisible(false);
++  icon_row_->SetVisible(true);
++}
++
++bool SpaceSwitcherView::HandleKeyEvent(views::Textfield* sender,
++                                       const ui::KeyEvent& event) {
++  if (event.type() != ui::EventType::kKeyPressed) {
++    return false;
++  }
++  if (event.key_code() == ui::VKEY_RETURN) {
++    EndRename(/*commit=*/true);
++    return true;
++  }
++  if (event.key_code() == ui::VKEY_ESCAPE) {
++    EndRename(/*commit=*/false);
++    return true;
++  }
++  return false;
++}
++
++void SpaceSwitcherView::OnSpacePressed(const SpaceId& id) {
++  model_->SetActiveSpace(id);
++}
++
++void SpaceSwitcherView::OnNewSpacePressed() {
++  const size_t index = model_->size() % kNewSpaceColors.size();
++  Space* const space =
++      model_->AddSpace(std::string(), kNewSpaceColors.at(index));
++  // Switching to a new Space is the point of making one: it starts empty, and
++  // the next tab opened lands in it.
++  model_->SetActiveSpace(space->id());
++}
++
++void SpaceSwitcherView::OnSpaceAdded(const SpaceId& id) {
++  Rebuild();
++}
++
++void SpaceSwitcherView::OnSpaceRemoved(const SpaceId& id) {
++  Rebuild();
++}
++
++void SpaceSwitcherView::OnActiveSpaceChanged(const SpaceId& from,
++                                             const SpaceId& to) {
++  if (naming_folder_space_) EndRename(false);
++  Rebuild();
++}
++
++void SpaceSwitcherView::OnSpaceMetadataChanged(const SpaceId& id) {
++  Rebuild();
++}
++
++void SpaceSwitcherView::OnThemeChanged() {
++  views::View::OnThemeChanged();
++  Rebuild();
++}
++
++BEGIN_METADATA(SpaceSwitcherView)
++END_METADATA
++
++}  // namespace spaces
+diff --git a/chrome/browser/ui/spaces/space_model.cc b/chrome/browser/ui/spaces/space_model.cc
+--- a/chrome/browser/ui/spaces/space_model.cc
++++ b/chrome/browser/ui/spaces/space_model.cc
+@@ -412,7 +412,22 @@
+   if (it == spaces_.end() || (right ? it + 1 == spaces_.end() : it == spaces_.begin())) {
+     return false;
+   }
+-  std::iter_swap(it, right ? it + 1 : it - 1);
++  return MoveSpaceTo(id, (*(right ? it + 1 : it - 1))->id());
++}
++
++bool SpaceModel::MoveSpaceTo(const SpaceId& id, const SpaceId& target) {
++  const auto from = std::ranges::find_if(spaces_,
++      [&](const auto& space) { return space->id() == id; });
++  const auto to = std::ranges::find_if(spaces_,
++      [&](const auto& space) { return space->id() == target; });
++  if (from == spaces_.end() || to == spaces_.end() || from == to) {
++    return false;
++  }
++  if (from < to) {
++    std::rotate(from, from + 1, to + 1);
++  } else {
++    std::rotate(to, from, from + 1);
++  }
+   PublishDefinitions();
+   observers_.Notify(&Observer::OnSpaceMetadataChanged, id);
+   SaveToSession();
+diff --git a/chrome/browser/ui/spaces/space_model.h b/chrome/browser/ui/spaces/space_model.h
+--- a/chrome/browser/ui/spaces/space_model.h
++++ b/chrome/browser/ui/spaces/space_model.h
+@@ -1,283 +1,284 @@
+-// Copyright 2026 The Stedding Authors
+-// Use of this source code is governed by a BSD-style license that can be
+-// found in the LICENSE file.
+-
+-#ifndef CHROME_BROWSER_UI_SPACES_SPACE_MODEL_H_
+-#define CHROME_BROWSER_UI_SPACES_SPACE_MODEL_H_
+-
+-#include <map>
+-#include <memory>
+-#include <optional>
+-#include <set>
+-#include <string>
+-#include <vector>
+-
+-#include "base/callback_list.h"
+-#include "base/memory/raw_ptr.h"
+-#include "base/memory/weak_ptr.h"
+-#include "base/observer_list.h"
+-#include "base/observer_list_types.h"
+-#include "chrome/browser/sessions/stedding_session_rebuild.h"
+-#include "chrome/browser/ui/spaces/space.h"
+-#include "chrome/browser/ui/spaces/space_id.h"
+-#include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
+-#include "components/sessions/core/session_id.h"
+-#include "components/tabs/public/tab_interface.h"
+-#include "url/gurl.h"
+-#include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
+-
+-class BrowserWindowInterface;
+-class PrefChangeRegistrar;
+-class PrefService;
+-class Profile;
+-class SessionService;
+-
+-namespace base {
+-class ListValue;
+-}
+-class TabStripModel;
+-
+-namespace spaces {
+-
+-// The key Spaces are written under in the session's per-window extra data.
+-inline constexpr char kSessionSpacesKey[] = "stedding.spaces";
+-
+-// The key a tab's per-Space pin is written under in per-tab extra data.
+-inline constexpr char kSessionTabSpacePinKey[] = "stedding.spacepin";
+-
+-// The Spaces belonging to one browser window, and which of them is active.
+-//
+-// One window has exactly one SpaceModel and always at least one Space, so
+-// "no Space" is not a state any caller has to handle.
+-//
+-// Deliberately not a window and not a tab group. A Space is a set of tabs the
+-// user switches between inside one window; every tab stays in that window's one
+-// TabStripModel, and switching changes only which of them are shown. See
+-// ADR 0015 for why filtering beats parking, and docs/features/spaces.md for
+-// the behaviours this object is responsible for (B1-B8).
+-//
+-// The model observes the tab strip so that membership is decided when a tab
+-// arrives, not when something happens to ask: a tab opened in a Space belongs
+-// to that Space from its first frame (B1), and a tab that leaves is forgotten.
+-class SpaceModel : public TabStripModelObserver {
+- public:
+-  DECLARE_USER_DATA(SpaceModel);
+-
+-  // The SpaceModel for `browser`, or null in a window that has none (popups,
+-  // app windows). Spaces belong to a window: the same tab strip is filtered by
+-  // whichever Space is active, per ADR 0015.
+-  static SpaceModel* From(BrowserWindowInterface* browser);
+-
+-  class Observer : public base::CheckedObserver {
+-   public:
+-    virtual void OnSpaceModelDestroying() {}
+-    virtual void OnSpaceAdded(const SpaceId& id) {}
+-    virtual void OnSpaceRemoved(const SpaceId& id) {}
+-    virtual void OnActiveSpaceChanged(const SpaceId& from, const SpaceId& to) {}
+-    virtual void OnSpaceMetadataChanged(const SpaceId& id) {}
+-    // `tab` now belongs to a different Space than it did. Views that filter by
+-    // Space refresh on this so a move shows without a switch (B8).
+-    virtual void OnTabSpaceChanged(tabs::TabInterface* tab) {}
+-  };
+-
+-  // A model with no window: nothing is observed and no tab is ever activated.
+-  // For tests and for windows that have Spaces in name only.
+-  SpaceModel();
+-  explicit SpaceModel(BrowserWindowInterface& browser);
+-  ~SpaceModel() override;
+-  SpaceModel(const SpaceModel&) = delete;
+-  SpaceModel& operator=(const SpaceModel&) = delete;
+-
+-  void AddObserver(Observer* observer);
+-  void RemoveObserver(Observer* observer);
+-
+-  // Never empty: a default Space is created on construction.
+-  const std::vector<std::unique_ptr<Space>>& spaces() const { return spaces_; }
+-  size_t size() const { return spaces_.size(); }
+-
+-  const SpaceId& active_id() const { return active_id_; }
+-  Space* active_space();
+-
+-  // Null if no Space carries this id.
+-  Space* GetSpace(const SpaceId& id);
+-
+-  // The name to show for `id`: the Space's own name, or "Space N" (1-based
+-  // position) for a Space the user has not named. Every surface that names a
+-  // Space uses this, so the hover pill and the command bar agree.
+-  std::u16string DisplayName(const SpaceId& id) const;
+-
+-  // Session rebuild provider (stedding_session_rebuild.h): the window's Space
+-  // list and every tab's membership and per-Space pin.
+-  static void AppendRebuildCommands(BrowserWindowInterface* browser,
+-                                    stedding::SessionRebuildCommands* commands);
+-
+-  Space* AddSpace(std::string name, SkColor color);
+-
+-  // Removing the active Space, or the last one, is refused: a window must
+-  // always have somewhere for its tabs to be. Returns false without changing
+-  // anything. Otherwise the Space's tabs move to the active Space (B5).
+-  bool RemoveSpace(SpaceId id);
+-  bool MoveSpace(const SpaceId& id, bool right);
+-
+-  // Makes `id` the active Space, and makes sure the active tab is one the
+-  // user can now see: the tab that was last active in `id`, else the first tab
+-  // in `id`, else an essentials tab, else a new tab opened in `id` (B3).
+-  // Observers hear about the switch after the active tab has been settled, so
+-  // nothing paints a hidden tab as active.
+-  void SetActiveSpace(const SpaceId& id);
+-
+-  // switcher X1: the tabs of `id` in most-recently-active order, the active
+-  // tab first when it is in `id`, then the Space's tabs the user never
+-  // activated in sidebar order (a fresh window has no history yet), at most
+-  // `limit` of them. An essentials tab counts in the Space it was used in; a
+-  // closed tab drops out; a split's panes are one entry (splits J2); tabs
+-  // hidden in a collapsed folder are reached only through the history.
+-  // Empty without a window.
+-  std::vector<tabs::TabInterface*> RecentTabs(const SpaceId& id,
+-                                              size_t limit = 5) const;
+-
+-  // switcher X1, X2: Ctrl-Tab. The first call of a run starts it: the recent
+-  // list of the active Space freezes so a held Ctrl walks it -- one step is
+-  // the previous tab, the next the one before that, wrapping -- and `delta`
+-  // moves the position. EndCycle() commits the run: the tab the user is on
+-  // becomes the most recent. CancelCycle() goes back to the tab the run
+-  // started on. False without a window or with fewer than two tabs to walk.
+-  bool CycleRecent(int delta);
+-  void EndCycle();
+-  void CancelCycle();
+-  bool in_cycle() const { return cycle_.has_value(); }
+-  // The run's frozen list and the position on it, for the strip.
+-  std::vector<tabs::TabInterface*> cycle_tabs() const;
+-  size_t cycle_position() const;
+-
+-  void SetSpaceName(const SpaceId& id, std::string name);
+-  void SetSpaceColor(const SpaceId& id, SkColor color);
+-  void SetSpaceIcon(const SpaceId& id, std::string icon);
+-
+-  // The Spaces and which is active, as JSON, for the session to keep.
+-  std::string Serialize() const;
+-
+-  // Replaces the Spaces with those in `data`, which must have come from
+-  // Serialize(). Does nothing if it cannot be read, so a session written by a
+-  // different version leaves the window with its default Space rather than
+-  // none.
+-  void RestoreFrom(const std::string& data);
+-
+-  // Which Space `tab` belongs to.
+-  //
+-  // Membership is normally decided when the tab is inserted into the strip.
+-  // A tab this model has somehow not seen joins the Space it was restored
+-  // from if that Space exists, and otherwise the active Space (B2). Tabs are
+-  // keyed by handle rather than pointer so a closed tab cannot be confused with
+-  // a later one at the same address.
+-  const SpaceId& SpaceForTab(tabs::TabInterface* tab);
+-
+-  // Moves `tab` to `id`. Does nothing if `id` is not a Space in this model.
+-  void SetSpaceForTab(tabs::TabInterface* tab, const SpaceId& id);
+-
+-  // Arc's second pin tier: pinned within its Space, shown above the Clear
+-  // line there, and skipped by Clear -- unlike Chromium-pinned tabs, which are
+-  // the essentials row and sit above every Space.
+-  void RememberTabActivity(tabs::TabInterface* tab, base::Time now);
+-  GURL PinHome(const tabs::TabInterface* tab) const;
+-  bool IsSpacePinned(const tabs::TabInterface* tab) const;
+-  const base::ListValue* FolderRows() const;
+-  void NameFolder(const std::string& id, const std::string& parent, const std::string& name);
+-  void MoveActiveTabToFolder(const std::string& folder);
+-  bool ActiveTabInFolder() const;
+-  void SetSpacePinned(tabs::TabInterface* tab, bool pinned);
+-
+-  // True if `tab` is in the active Space, and so should be visible. Essentials
+-  // (Chromium-pinned) tabs are in every Space (B6). Tabs this model has never
+-  // seen count as visible: a window whose tabs predate Spaces must not blink
+-  // out of existence.
+-  // The internal backing page for an empty Space has no sidebar or MRU row.
+-  static bool IsEmptySpaceSurface(const tabs::TabInterface* tab);
+-
+-  bool IsTabInActiveSpace(const tabs::TabInterface* tab) const;
+-
+-  // TabStripModelObserver:
+-  void OnTabStripModelChanged(
+-      TabStripModel* tab_strip_model,
+-      const TabStripModelChange& change,
+-      const TabStripSelectionChange& selection) override;
+-  void OnTabStripModelDestroyed(TabStripModel* tab_strip_model) override;
+-
+- private:
+-  void OnTabPinnedStateChanged(tabs::TabInterface* tab, int index) override;
+-  void OnTabChangedAt(tabs::TabInterface* tab, TabChangeType change) override;
+-  void QueuePinReconcile();
+-  void ReconcilePins();
+-  void OnPinsRestoreFinished(Profile* profile, int count);
+-  void SavePinIdentity(tabs::TabInterface* tab, const std::string& id);
+-  void PublishPinChange(tabs::TabInterface* tab);
+-  raw_ptr<BrowserWindowInterface> pin_window_ = nullptr;
+-  bool pin_reconcile_queued_ = false;
+-  bool applying_pins_ = false;
+-  bool publish_pin_order_ = false;
+-  base::CallbackListSubscription pin_restore_subscription_;
+-
+-  base::ListValue EncodeDefinitions() const;
+-  void InitializeSharedSpaces(PrefService* prefs);
+-  void PublishDefinitions(bool provisional = false);
+-  void ApplySharedDefinitions();
+-  raw_ptr<PrefService> shared_prefs_ = nullptr;
+-  std::unique_ptr<PrefChangeRegistrar> shared_observer_;
+-  enum class RestoredCatalog { kNone, kLegacy, kShared };
+-  RestoredCatalog restored_catalog_ = RestoredCatalog::kNone;
+-
+-  // Writes the Spaces into the session, so they come back after a restart.
+-  void SaveToSession();
+-
+-  // Which Space a tab that this model has not seen should join: the one it was
+-  // in when the session was written, if that Space came back, and otherwise
+-  // whichever is active.
+-  SpaceId SpaceIdForNewTab(tabs::TabInterface* tab);
+-
+-  // Writes `id` as `tab`'s Space in the session.
+-  void SaveTabToSession(tabs::TabInterface* tab, const SpaceId& id);
+-
+-  // If the active tab is not visible in the active Space, activates one that
+-  // is, opening a new tab when the Space has none (B3, B4). No-op without a
+-  // tab strip, while the window is closing, or when the strip is empty.
+-  void EnsureActiveSpaceHasAVisibleTab();
+-  void SelectVisibleTabForActiveSpace(bool switching_spaces);
+-
+-  std::vector<std::unique_ptr<Space>> spaces_;
+-  SpaceId active_id_;
+-  base::ObserverList<Observer> observers_;
+-
+-  std::map<tabs::TabHandle, SpaceId> tab_spaces_;
+-  std::set<tabs::TabHandle> space_pinned_;
+-  std::map<tabs::TabHandle, GURL> pin_homes_;
+-  // The tab the user last had active in each Space, so coming back to a Space
+-  // lands where they left it rather than on whichever tab sorts first.
+-  std::map<SpaceId, tabs::TabHandle> last_active_;
+-  // switcher X1: per Space, the tabs in most-recently-active order. `tab`
+-  // was just activated in the active Space; a run in progress freezes it.
+-  void RecordActivation(tabs::TabInterface* tab);
+-  std::map<SpaceId, std::vector<tabs::TabHandle>> history_;
+-  struct Cycle {
+-    explicit Cycle(SpaceId in_space);
+-    Cycle(Cycle&& other);
+-    Cycle& operator=(Cycle&& other);
+-    ~Cycle();
+-    SpaceId space;
+-    std::vector<tabs::TabHandle> tabs;
+-    size_t position = 0;
+-  };
+-  std::optional<Cycle> cycle_;
+-
+-  raw_ptr<TabStripModel> tab_strip_model_ = nullptr;
+-  bool wrote_window_state_ = false;
+-  // SessionService can shut down before the window or its observers.
+-  SessionService* SessionForWrite() const;
+-  base::WeakPtr<Profile> session_profile_;
+-  SessionID session_id_ = SessionID::InvalidValue();
+-  std::optional<ui::ScopedUnownedUserData<SpaceModel>> scoped_user_data_;
+-  base::WeakPtrFactory<SpaceModel> weak_factory_{this};
+-};
+-
+-}  // namespace spaces
+-
+-#endif  // CHROME_BROWSER_UI_SPACES_SPACE_MODEL_H_
++// Copyright 2026 The Stedding Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_SPACES_SPACE_MODEL_H_
++#define CHROME_BROWSER_UI_SPACES_SPACE_MODEL_H_
++
++#include <map>
++#include <memory>
++#include <optional>
++#include <set>
++#include <string>
++#include <vector>
++
++#include "base/callback_list.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/observer_list.h"
++#include "base/observer_list_types.h"
++#include "chrome/browser/sessions/stedding_session_rebuild.h"
++#include "chrome/browser/ui/spaces/space.h"
++#include "chrome/browser/ui/spaces/space_id.h"
++#include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
++#include "components/sessions/core/session_id.h"
++#include "components/tabs/public/tab_interface.h"
++#include "url/gurl.h"
++#include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
++
++class BrowserWindowInterface;
++class PrefChangeRegistrar;
++class PrefService;
++class Profile;
++class SessionService;
++
++namespace base {
++class ListValue;
++}
++class TabStripModel;
++
++namespace spaces {
++
++// The key Spaces are written under in the session's per-window extra data.
++inline constexpr char kSessionSpacesKey[] = "stedding.spaces";
++
++// The key a tab's per-Space pin is written under in per-tab extra data.
++inline constexpr char kSessionTabSpacePinKey[] = "stedding.spacepin";
++
++// The Spaces belonging to one browser window, and which of them is active.
++//
++// One window has exactly one SpaceModel and always at least one Space, so
++// "no Space" is not a state any caller has to handle.
++//
++// Deliberately not a window and not a tab group. A Space is a set of tabs the
++// user switches between inside one window; every tab stays in that window's one
++// TabStripModel, and switching changes only which of them are shown. See
++// ADR 0015 for why filtering beats parking, and docs/features/spaces.md for
++// the behaviours this object is responsible for (B1-B8).
++//
++// The model observes the tab strip so that membership is decided when a tab
++// arrives, not when something happens to ask: a tab opened in a Space belongs
++// to that Space from its first frame (B1), and a tab that leaves is forgotten.
++class SpaceModel : public TabStripModelObserver {
++ public:
++  DECLARE_USER_DATA(SpaceModel);
++
++  // The SpaceModel for `browser`, or null in a window that has none (popups,
++  // app windows). Spaces belong to a window: the same tab strip is filtered by
++  // whichever Space is active, per ADR 0015.
++  static SpaceModel* From(BrowserWindowInterface* browser);
++
++  class Observer : public base::CheckedObserver {
++   public:
++    virtual void OnSpaceModelDestroying() {}
++    virtual void OnSpaceAdded(const SpaceId& id) {}
++    virtual void OnSpaceRemoved(const SpaceId& id) {}
++    virtual void OnActiveSpaceChanged(const SpaceId& from, const SpaceId& to) {}
++    virtual void OnSpaceMetadataChanged(const SpaceId& id) {}
++    // `tab` now belongs to a different Space than it did. Views that filter by
++    // Space refresh on this so a move shows without a switch (B8).
++    virtual void OnTabSpaceChanged(tabs::TabInterface* tab) {}
++  };
++
++  // A model with no window: nothing is observed and no tab is ever activated.
++  // For tests and for windows that have Spaces in name only.
++  SpaceModel();
++  explicit SpaceModel(BrowserWindowInterface& browser);
++  ~SpaceModel() override;
++  SpaceModel(const SpaceModel&) = delete;
++  SpaceModel& operator=(const SpaceModel&) = delete;
++
++  void AddObserver(Observer* observer);
++  void RemoveObserver(Observer* observer);
++
++  // Never empty: a default Space is created on construction.
++  const std::vector<std::unique_ptr<Space>>& spaces() const { return spaces_; }
++  size_t size() const { return spaces_.size(); }
++
++  const SpaceId& active_id() const { return active_id_; }
++  Space* active_space();
++
++  // Null if no Space carries this id.
++  Space* GetSpace(const SpaceId& id);
++
++  // The name to show for `id`: the Space's own name, or "Space N" (1-based
++  // position) for a Space the user has not named. Every surface that names a
++  // Space uses this, so the hover pill and the command bar agree.
++  std::u16string DisplayName(const SpaceId& id) const;
++
++  // Session rebuild provider (stedding_session_rebuild.h): the window's Space
++  // list and every tab's membership and per-Space pin.
++  static void AppendRebuildCommands(BrowserWindowInterface* browser,
++                                    stedding::SessionRebuildCommands* commands);
++
++  Space* AddSpace(std::string name, SkColor color);
++
++  // Removing the active Space, or the last one, is refused: a window must
++  // always have somewhere for its tabs to be. Returns false without changing
++  // anything. Otherwise the Space's tabs move to the active Space (B5).
++  bool RemoveSpace(SpaceId id);
++  bool MoveSpace(const SpaceId& id, bool right);
++  bool MoveSpaceTo(const SpaceId& id, const SpaceId& target);
++
++  // Makes `id` the active Space, and makes sure the active tab is one the
++  // user can now see: the tab that was last active in `id`, else the first tab
++  // in `id`, else an essentials tab, else a new tab opened in `id` (B3).
++  // Observers hear about the switch after the active tab has been settled, so
++  // nothing paints a hidden tab as active.
++  void SetActiveSpace(const SpaceId& id);
++
++  // switcher X1: the tabs of `id` in most-recently-active order, the active
++  // tab first when it is in `id`, then the Space's tabs the user never
++  // activated in sidebar order (a fresh window has no history yet), at most
++  // `limit` of them. An essentials tab counts in the Space it was used in; a
++  // closed tab drops out; a split's panes are one entry (splits J2); tabs
++  // hidden in a collapsed folder are reached only through the history.
++  // Empty without a window.
++  std::vector<tabs::TabInterface*> RecentTabs(const SpaceId& id,
++                                              size_t limit = 5) const;
++
++  // switcher X1, X2: Ctrl-Tab. The first call of a run starts it: the recent
++  // list of the active Space freezes so a held Ctrl walks it -- one step is
++  // the previous tab, the next the one before that, wrapping -- and `delta`
++  // moves the position. EndCycle() commits the run: the tab the user is on
++  // becomes the most recent. CancelCycle() goes back to the tab the run
++  // started on. False without a window or with fewer than two tabs to walk.
++  bool CycleRecent(int delta);
++  void EndCycle();
++  void CancelCycle();
++  bool in_cycle() const { return cycle_.has_value(); }
++  // The run's frozen list and the position on it, for the strip.
++  std::vector<tabs::TabInterface*> cycle_tabs() const;
++  size_t cycle_position() const;
++
++  void SetSpaceName(const SpaceId& id, std::string name);
++  void SetSpaceColor(const SpaceId& id, SkColor color);
++  void SetSpaceIcon(const SpaceId& id, std::string icon);
++
++  // The Spaces and which is active, as JSON, for the session to keep.
++  std::string Serialize() const;
++
++  // Replaces the Spaces with those in `data`, which must have come from
++  // Serialize(). Does nothing if it cannot be read, so a session written by a
++  // different version leaves the window with its default Space rather than
++  // none.
++  void RestoreFrom(const std::string& data);
++
++  // Which Space `tab` belongs to.
++  //
++  // Membership is normally decided when the tab is inserted into the strip.
++  // A tab this model has somehow not seen joins the Space it was restored
++  // from if that Space exists, and otherwise the active Space (B2). Tabs are
++  // keyed by handle rather than pointer so a closed tab cannot be confused with
++  // a later one at the same address.
++  const SpaceId& SpaceForTab(tabs::TabInterface* tab);
++
++  // Moves `tab` to `id`. Does nothing if `id` is not a Space in this model.
++  void SetSpaceForTab(tabs::TabInterface* tab, const SpaceId& id);
++
++  // Arc's second pin tier: pinned within its Space, shown above the Clear
++  // line there, and skipped by Clear -- unlike Chromium-pinned tabs, which are
++  // the essentials row and sit above every Space.
++  void RememberTabActivity(tabs::TabInterface* tab, base::Time now);
++  GURL PinHome(const tabs::TabInterface* tab) const;
++  bool IsSpacePinned(const tabs::TabInterface* tab) const;
++  const base::ListValue* FolderRows() const;
++  void NameFolder(const std::string& id, const std::string& parent, const std::string& name);
++  void MoveActiveTabToFolder(const std::string& folder);
++  bool ActiveTabInFolder() const;
++  void SetSpacePinned(tabs::TabInterface* tab, bool pinned);
++
++  // True if `tab` is in the active Space, and so should be visible. Essentials
++  // (Chromium-pinned) tabs are in every Space (B6). Tabs this model has never
++  // seen count as visible: a window whose tabs predate Spaces must not blink
++  // out of existence.
++  // The internal backing page for an empty Space has no sidebar or MRU row.
++  static bool IsEmptySpaceSurface(const tabs::TabInterface* tab);
++
++  bool IsTabInActiveSpace(const tabs::TabInterface* tab) const;
++
++  // TabStripModelObserver:
++  void OnTabStripModelChanged(
++      TabStripModel* tab_strip_model,
++      const TabStripModelChange& change,
++      const TabStripSelectionChange& selection) override;
++  void OnTabStripModelDestroyed(TabStripModel* tab_strip_model) override;
++
++ private:
++  void OnTabPinnedStateChanged(tabs::TabInterface* tab, int index) override;
++  void OnTabChangedAt(tabs::TabInterface* tab, TabChangeType change) override;
++  void QueuePinReconcile();
++  void ReconcilePins();
++  void OnPinsRestoreFinished(Profile* profile, int count);
++  void SavePinIdentity(tabs::TabInterface* tab, const std::string& id);
++  void PublishPinChange(tabs::TabInterface* tab);
++  raw_ptr<BrowserWindowInterface> pin_window_ = nullptr;
++  bool pin_reconcile_queued_ = false;
++  bool applying_pins_ = false;
++  bool publish_pin_order_ = false;
++  base::CallbackListSubscription pin_restore_subscription_;
++
++  base::ListValue EncodeDefinitions() const;
++  void InitializeSharedSpaces(PrefService* prefs);
++  void PublishDefinitions(bool provisional = false);
++  void ApplySharedDefinitions();
++  raw_ptr<PrefService> shared_prefs_ = nullptr;
++  std::unique_ptr<PrefChangeRegistrar> shared_observer_;
++  enum class RestoredCatalog { kNone, kLegacy, kShared };
++  RestoredCatalog restored_catalog_ = RestoredCatalog::kNone;
++
++  // Writes the Spaces into the session, so they come back after a restart.
++  void SaveToSession();
++
++  // Which Space a tab that this model has not seen should join: the one it was
++  // in when the session was written, if that Space came back, and otherwise
++  // whichever is active.
++  SpaceId SpaceIdForNewTab(tabs::TabInterface* tab);
++
++  // Writes `id` as `tab`'s Space in the session.
++  void SaveTabToSession(tabs::TabInterface* tab, const SpaceId& id);
++
++  // If the active tab is not visible in the active Space, activates one that
++  // is, opening a new tab when the Space has none (B3, B4). No-op without a
++  // tab strip, while the window is closing, or when the strip is empty.
++  void EnsureActiveSpaceHasAVisibleTab();
++  void SelectVisibleTabForActiveSpace(bool switching_spaces);
++
++  std::vector<std::unique_ptr<Space>> spaces_;
++  SpaceId active_id_;
++  base::ObserverList<Observer> observers_;
++
++  std::map<tabs::TabHandle, SpaceId> tab_spaces_;
++  std::set<tabs::TabHandle> space_pinned_;
++  std::map<tabs::TabHandle, GURL> pin_homes_;
++  // The tab the user last had active in each Space, so coming back to a Space
++  // lands where they left it rather than on whichever tab sorts first.
++  std::map<SpaceId, tabs::TabHandle> last_active_;
++  // switcher X1: per Space, the tabs in most-recently-active order. `tab`
++  // was just activated in the active Space; a run in progress freezes it.
++  void RecordActivation(tabs::TabInterface* tab);
++  std::map<SpaceId, std::vector<tabs::TabHandle>> history_;
++  struct Cycle {
++    explicit Cycle(SpaceId in_space);
++    Cycle(Cycle&& other);
++    Cycle& operator=(Cycle&& other);
++    ~Cycle();
++    SpaceId space;
++    std::vector<tabs::TabHandle> tabs;
++    size_t position = 0;
++  };
++  std::optional<Cycle> cycle_;
++
++  raw_ptr<TabStripModel> tab_strip_model_ = nullptr;
++  bool wrote_window_state_ = false;
++  // SessionService can shut down before the window or its observers.
++  SessionService* SessionForWrite() const;
++  base::WeakPtr<Profile> session_profile_;
++  SessionID session_id_ = SessionID::InvalidValue();
++  std::optional<ui::ScopedUnownedUserData<SpaceModel>> scoped_user_data_;
++  base::WeakPtrFactory<SpaceModel> weak_factory_{this};
++};
++
++}  // namespace spaces
++
++#endif  // CHROME_BROWSER_UI_SPACES_SPACE_MODEL_H_

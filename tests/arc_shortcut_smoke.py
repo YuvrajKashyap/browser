@@ -37,7 +37,14 @@ def check(executable, scratch):
                 foreach ($entry in $processes) {
                   $p = Get-Process -Id $entry.ProcessId -ErrorAction SilentlyContinue
                   if ($p) {
-                    [void]$p.CloseMainWindow()
+                    # Import can finish before Windows publishes the main HWND.
+                    $deadline = (Get-Date).AddSeconds(30)
+                    while (!$p.HasExited -and $p.MainWindowHandle -eq [IntPtr]::Zero -and (Get-Date) -lt $deadline) {
+                      Start-Sleep -Milliseconds 150
+                      $p.Refresh()
+                    }
+                    if ($p.HasExited) { continue }
+                    if (!$p.CloseMainWindow()) { throw 'Could not close the disposable import window' }
                     if (!$p.WaitForExit(18000)) { throw 'The disposable fixture is still open' }
                   }
                 }

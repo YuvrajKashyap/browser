@@ -1,0 +1,34 @@
+diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+@@ -43,7 +43,9 @@
+ #include "content/public/browser/navigation_controller.h"
+ #include "ui/base/class_property.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/color/color_id.h"
+ #include "ui/compositor/layer.h"
++#include "ui/native_theme/native_theme.h"
+ #include "ui/gfx/animation/tween.h"
+ #include "ui/gfx/geometry/rect.h"
+ #include "ui/gfx/canvas.h"
+@@ -164,6 +166,20 @@
+         highlight_(std::move(highlight)) {
+     label()->SetFontList(gfx::FontList({"Segoe UI"}, gfx::Font::NORMAL, 14,
+                                       gfx::Font::Weight::NORMAL));
++  }
++
++  void OnThemeChanged() override {
++    views::LabelButton::OnThemeChanged();
++    const bool forced = GetNativeTheme()->forced_colors() !=
++                        ui::ColorProviderKey::ForcedColors::kNone;
++    if (forced) {
++      SetEnabledTextColors(ui::kColorLabelForeground);
++    } else {
++      SetEnabledTextColors(kColorTabForegroundInactiveFrameActive);
++    }
++    if (layer()) {
++      layer()->SetOpacity(forced ? 1.0f : 0.50f);
++    }
+   }
+ 
+   void OnFocus() override {

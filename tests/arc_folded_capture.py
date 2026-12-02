@@ -60,6 +60,17 @@ def capture(pid, hwnd, destination):
                 measurement["dpi"] = user32.GetDpiForWindow(wintypes.HWND(hwnd))
                 image.save(destination)
                 destination.with_suffix('.json').write_text(json.dumps(measurement, indent=2), encoding='utf-8')
+                if destination.stem == 'folded':
+                    # In the six-DIP hover rail, the shelf Add glyph used to
+                    # remain visible after the sidebar had finished folding.
+                    left, top, _, bottom = measurement["viewport_edges_px"]
+                    scale = measurement["dpi"] / 96
+                    for x in range(left - round(5 * scale), left):
+                        rail = image.getpixel((x, (top + bottom) // 2))
+                        for y in range(bottom - round(48 * scale), bottom - round(8 * scale)):
+                            pixel = image.getpixel((x, y))
+                            if min(a - b for a, b in zip(pixel, rail)) > 65:
+                                raise AssertionError(f"Folded sidebar artwork remains at {(x, y)}")
                 print(f'{destination.name} captured at {w} x {h}, {user32.GetDpiForWindow(wintypes.HWND(hwnd))} DPI')
                 return
         time.sleep(.2)

@@ -21,13 +21,18 @@ from tests.arc_visual_smoke import print_window, visible_window, windows
 from tests.timed_archive_smoke import launched, wait_for
 
 
-def run(exe, scratch):
+def run(exe, scratch, transparent=False):
     colors = {"captured": (245, 25, 18), "static": (25, 70, 230),
               "badge": (255, 214, 16), "away": (188, 24, 227)}
     png = {}
     for name, color in colors.items():
         data = io.BytesIO()
-        Image.new("RGB", (32, 32), color).save(data, format="PNG")
+        icon = Image.new("RGBA", (32, 32), (*color, 255))
+        if transparent and name == "captured":
+            for y in range(11, 21):
+                for x in range(11, 21):
+                    icon.putpixel((x, y), (0, 0, 0, 0))
+        icon.save(data, format="PNG")
         png[name] = data.getvalue()
     state = {"step": "home"}
     class Site(BaseHTTPRequestHandler):
@@ -109,7 +114,7 @@ if(stage==='away')location.href=REDIRECT;
                                 return handle
                     hwnd = wait_for(browser_window)
                     user32.ShowWindow(hwnd, 4)  # A restored tab can still have its saved title.
-                    def expect(label, name):
+                    def expect(label, name, inspect_mask=False):
                         def measured():
                             frame = print_window(hwnd)
                             if len(frame.resize((40,30)).getcolors(1200)) < 4:
@@ -119,10 +124,32 @@ if(stage==='away')location.href=REDIRECT;
                             count = sum(1 for p in tile.getdata() if max(abs(x-y) for x,y in zip(p,colors[name]))<=10)
                             if count < 40: return False
                             tile.save(scratch / f"icon-{label}.png")
+                            if inspect_mask:
+                                points = [(x, y) for y in range(tile.height) for x in range(tile.width)
+                                          if max(abs(a-b) for a,b in zip(tile.getpixel((x,y)), colors[name])) <= 10]
+                                left, right = min(x for x,y in points), max(x for x,y in points)
+                                top, bottom = min(y for x,y in points), max(y for x,y in points)
+                                # The native loading animation can paint a smaller icon first.
+                                if right-left < 12 or bottom-top < 12:
+                                    return False
+                                # An unmasked opaque square fills its bounding-box corner.
+                                for x,y in ((left,top), (right,top), (left,bottom), (right,bottom)):
+                                    assert max(abs(a-b) for a,b in zip(tile.getpixel((x,y)), colors[name])) > 10, (label, x, y)
+                                cx, cy = (left+right)//2, (top+bottom)//2
+                                center = tile.getpixel((cx,cy))
+                                if transparent:
+                                    background = tile.getpixel((left-3, cy))
+                                    assert max(abs(a-b) for a,b in zip(center, background)) <= 10, (center, background)
+                                else:
+                                    assert max(abs(a-b) for a,b in zip(center, colors[name])) <= 10, center
+                                print(label, 'icon bounds', (left, top, right, bottom), 'center', center, flush=True)
                             return count
                         print(label, name, wait_for(measured, 25), "native pixels", flush=True)
                     if first:
-                        expect("import", "captured")
+                        expect("transparent" if transparent else "import", "captured", inspect_mask=True)
+                        if transparent:
+                            print("PASS transparent favicon interior remains transparent", flush=True)
+                            return
                         time.sleep(2)
                         state["step"] = "badge"
                         expect("live-badge", "badge")
@@ -217,3 +244,4 @@ if __name__ == "__main__":
     p.add_argument("--scratch", type=Path, required=True)
     args = p.parse_args()
     run(args.executable, args.scratch)
+    run(args.executable, args.scratch, transparent=True)

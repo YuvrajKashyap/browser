@@ -89,6 +89,16 @@ foreach ($mode in @('arc','standard')) {
                 $null = Wait-Until { $automation::FocusedElement.Current.Name -eq 'Browsr menu' } "F10 did not focus $state left glyph."
                 Send-FixtureKey '{ENTER}'
                 Assert-Menu $state
+                if ($state -eq 'anchored') {
+                    Send-FixtureKey '{HOME}'
+                    for ($i = 0; $i -lt 24 -and $automation::FocusedElement.Current.Name -notmatch '^Help\b'; $i++) {
+                        Send-FixtureKey '{DOWN}'
+                    }
+                    if ($automation::FocusedElement.Current.Name -notmatch '^Help\b') { throw 'Could not focus Help' }
+                    Send-FixtureKey '{RIGHT}'
+                    [void](Wait-Until { @(Get-MenuNames) -match '^About Browsr\b' } 'Help is missing About Browsr')
+                    Send-FixtureKey '{LEFT}'
+                }
                 Send-FixtureKey '{ESC}'
                 $null = Wait-Until { -not (@(Get-MenuNames) -match '^Settings') } 'Escape left menu open'
                 Send-FixtureKey '%f'
