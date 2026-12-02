@@ -15,7 +15,7 @@ The smoke installs through the EXE into a temporary directory containing spaces,
 
 ## macOS on Apple Silicon and Intel
 
-The Mac build uses the same pinned Chromium commit and common patches as Windows, followed by the patches in `patches/macos-series`. Use a dedicated APFS checkout with its dependencies synced to `CHROMIUM_REVISION`, Xcode and the matching macOS SDK. Use an Apple Silicon host for the arm64 build and an Intel host for x64. Each architecture requires its own native test run. [Chromium’s macOS build instructions](https://chromium.googlesource.com/chromium/src/+/main/docs/mac_build_instructions.md)
+The Mac build uses the same pinned Chromium commit and common patches as Windows, followed by the patches in `patches/macos-series`. Use a dedicated APFS checkout with its dependencies synced to `CHROMIUM_REVISION`, Xcode and the matching macOS SDK. Install same-architecture Python 3.11 or newer with Tk and PyInstaller 6.x on the builder. The build embeds the importer before sealing the development app. Users need no Python installation. Use an Apple Silicon host for the arm64 build and an Intel host for x64. Each architecture requires its own native test run. [Chromium’s macOS build instructions](https://chromium.googlesource.com/chromium/src/+/main/docs/mac_build_instructions.md)
 
     bash tools/build_macos.sh /path/to/chromium/src /path/to/depot_tools arm64
     python3 -m tools.package_macos_download /path/to/chromium/src/out/Browsr-arm64/Browsr.app /path/to/downloads

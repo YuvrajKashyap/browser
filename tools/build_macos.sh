@@ -38,4 +38,10 @@ gclient runhooks
 out="out/Browsr-$cpu"
 gn gen "$out" --args="is_debug=false is_component_build=false target_cpu=\"$cpu\" symbol_level=0"
 autoninja -C "$out" chrome
-test -x "$out/Browsr.app/Contents/MacOS/Browsr"
+app="$src/$out/Browsr.app"
+test -x "$app/Contents/MacOS/Browsr"
+(cd "$repo" && python3 -m tools.install_macos_importer "$app" --arch "$cpu")
+# Chromium and the helper already signed their nested components. Seal the
+# changed development bundle while preserving its browser entitlements.
+codesign --force --sign - --timestamp=none --preserve-metadata=identifier,entitlements,flags,runtime "$app"
+codesign --verify --deep --strict "$app"

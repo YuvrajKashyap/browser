@@ -37,6 +37,14 @@ def identity(app):
                  frozenset(["arm64", "x86_64"]): "universal"}
     if frozenset(archs) not in platforms:
         raise ValueError(f"Unsupported Mach-O architectures: {archs}")
+    helper = app / "Contents/Helpers/Browsr Arc Importer.app/Contents"
+    helper_name = "Browsr Arc Importer"
+    if not (helper / "Info.plist").is_file():
+        raise ValueError("The macOS Arc importer is missing")
+    nested_info = plistlib.loads((helper / "Info.plist").read_bytes())
+    if (nested_info.get("CFBundleIdentifier") != BUNDLE_ID + ".ArcImporter" or
+            nested_info.get("CFBundleExecutable") != helper_name or not (helper / "MacOS" / helper_name).is_file()):
+        raise ValueError("The macOS Arc importer identity is incomplete")
     for path in (app / "Contents").rglob("*"):
         if path.is_symlink() or not path.is_file() or path == app / "Contents/MacOS" / exe:
             continue
