@@ -13,6 +13,7 @@ import tempfile
 from zipfile import BadZipFile
 
 from tools.arc_icons import add_sidebar_icons
+from tools.arc_easels import preview_easels, save_easels
 from tools.arc_profiles import extension_inventory
 from tools.arc_import import inspect_workspace
 from tools.arc_snapshot import FILES, restore, snapshot
@@ -148,7 +149,7 @@ def preview(source, scratch):
     return Preview(source, frozen, digest(frozen), cards, transfers, missing, folders, notes)
 
 
-def stage(frozen, destination, numbers, include_chromium=False):
+def stage(frozen, destination, numbers, include_chromium=False, easels=None):
     destination = destination.absolute()
     if os.path.lexists(destination):
         raise FileExistsError(f"Choose a new folder. {destination} already exists.")
@@ -191,6 +192,10 @@ def stage(frozen, destination, numbers, include_chromium=False):
             (path / "Workspace inventory.txt").write_text(inventory, encoding="utf-8")
             summaries.append(summary)
         report = {"profiles": summaries, "backup_sha256": frozen.checksum, "missing_source_documents": frozen.missing}
+        if easels is not None:
+            save_easels(easels, staged / "Easels")
+            report["easels"] = {"archive": "Easels/Arc Easels.zip", "pages": len(easels.pages),
+                                "files": len(easels.entries), "sha256": easels.checksum}
         if frozen.notes:
             report["notes"] = frozen.notes
             report["source_backup"] = backup.name
@@ -256,6 +261,7 @@ def main():
         sub.add_argument("--source", type=Path, help="Arc folder, verified workspace ZIP or Arc Markdown export")
         if action == "stage":
             sub.add_argument("--destination", type=Path, required=True, help="A new private local folder")
+            sub.add_argument("--easels", type=Path, help="Also preserve a separately exported Arc Easels ZIP")
             sub.add_argument("--include-chromium", action="store_true", help="Also stage matching bookmarks, history and download records")
             selection = sub.add_mutually_exclusive_group(required=True)
             selection.add_argument("--profiles", type=int, nargs="+", metavar="NUMBER")
@@ -266,12 +272,21 @@ def main():
     launch = actions.add_parser("open", help="Explicitly open the live pages from one staged profile")
     launch.add_argument("--browser", required=True, type=Path)
     launch.add_argument("--profile", required=True, type=Path)
+    easel_action = actions.add_parser("easels", help="Save an offline Easel collection without an Arc profile")
+    easel_action.add_argument("--source", type=Path, required=True, help="The exported Easels ZIP")
+    easel_action.add_argument("--destination", type=Path, required=True, help="A new local collection folder")
     args = parser.parse_args()
     if args.action in (None, "gui"):
         from tools.arc_migrate_window import run
         return run(getattr(args, "browser", None), getattr(args, "source", None))
     if args.action == "open":
         return open_staged(args.browser, args.profile)
+    if args.action == "easels":
+        with tempfile.TemporaryDirectory() as temp:
+            collection = preview_easels(args.source, Path(temp))
+            saved = save_easels(collection, args.destination)
+            print(f"Preserved {len(collection.pages)} HTML pages in {saved}.")
+        return
     if args.source is None:
         args.source = default_arc_folder()
     if args.source is None:
@@ -287,7 +302,8 @@ def main():
             print("Absent source documents:", ", ".join(frozen.missing))
         if args.action == "stage":
             numbers = range(1, len(frozen.cards) + 1) if args.all else args.profiles
-            for path in stage(frozen, args.destination, numbers, args.include_chromium):
+            collection = preview_easels(args.easels, Path(temp)) if args.easels else None
+            for path in stage(frozen, args.destination, numbers, args.include_chromium, collection):
                 print("Ready for explicit first launch:", path)
 
 

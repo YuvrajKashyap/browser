@@ -6,6 +6,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from tools.arc_migrate import SCOPE, default_arc_folder, open_staged, preview, stage
+from tools.arc_easels import preview_easels, save_easels
 
 
 def run(browser=None, initial_source=None):
@@ -94,7 +95,26 @@ def run(browser=None, initial_source=None):
                  filetypes=[("Arc exports and backups", "*.md *.zip"), ("Arc Markdown export", "*.md"),
                             ("Workspace ZIP", "*.zip")], parent=window))
 
-        for i, (label, action) in enumerate([("Arc folder…", choose_folder), ("Export or ZIP…", choose_file)]):
+        def choose_easels():
+            path = filedialog.askopenfilename(title="Choose your exported Arc Easels ZIP",
+                filetypes=[("Easels ZIP", "*.zip")], parent=window)
+            if not path:
+                return
+            scratch = Path(tempfile.mkdtemp(dir=tmp))
+
+            def choose_destination(collection):
+                status.set(f"Easel export contains {len(collection.pages)} HTML pages and "
+                           f"{len(collection.entries)} files. All pages stayed closed.")
+                target = filedialog.asksaveasfilename(title="Name a new folder for the offline Easel collection",
+                    initialfile="Browsr Easels", confirmoverwrite=False, parent=window)
+                if target:
+                    task("Saving the verified Easel archive…", lambda: save_easels(collection, Path(target)),
+                         lambda saved: status.set(f"Saved {len(collection.pages)} HTML pages in {saved}. "
+                                                 "Inventory.json lists the pages and assets."))
+            task("Checking the Easel export…", lambda: preview_easels(Path(path), scratch), choose_destination)
+
+        for i, (label, action) in enumerate([("Arc folder…", choose_folder), ("Export or ZIP…", choose_file),
+                                             ("Save Easels ZIP…", choose_easels)]):
             button = ttk.Button(source_row, text=label, command=action)
             button.grid(row=0, column=i + 1, padx=(5, 0))
             buttons.append(button)

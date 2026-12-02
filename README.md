@@ -73,6 +73,12 @@ For a command-line preview and staging, run:
     python -m tools.arc_migrate preview
     python -m tools.arc_migrate stage --all --destination C:/path/to/new-workspace --include-chromium
 
+For Easels, choose **Save Easels ZIP…** in the picker and select an export from Arc’s **Export All Easels** command. This works without an Arc installation. The destination contains the original **Arc Easels.zip** and **Inventory.json**, which lists its HTML pages and assets. To browse the collection yourself, extract the whole ZIP together and open Arc’s included browsing page. The importer keeps all pages closed. Arc’s export covers Easels you created and omits sharing permissions and shared-only Easels. [Arc’s export guide](https://resources.arc.net/hc/en-us/articles/25583851606039-How-Do-I-Export-My-Data-from-Arc)
+
+    python -m tools.arc_migrate easels --source "C:/exports/Arc Easels.zip" --destination C:/exports/Browsr-Easels
+
+Add `--easels "C:/exports/Arc Easels.zip"` to the workspace staging command to save the collection under its **Easels** folder.
+
 Use the same user-data directory on later launches. The initial development launch accepts the staged transfer with `--browsr-import-workspace`. The native migration and keyboard checks use disposable loopback pages. Private workspace backups, browsing records and visual references should stay outside the repository.
 
 ## Back up a Browsr workspace on Windows
