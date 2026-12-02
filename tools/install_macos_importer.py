@@ -34,7 +34,7 @@ def install(app, arch, identity=None):
     if identifier(app) != "io.github.yuvrajkashyap.Browsr":
         raise ValueError("Choose the Mac-overlay Browsr.app build before final signing.")
     browser = app / "Contents/MacOS/Browsr"
-    subprocess.run(["lipo", "-verify_arch", arch, str(browser)], check=True)
+    subprocess.run(["lipo", str(browser), "-verify_arch", arch], check=True)
     helpers = app / "Contents/Helpers"
     helpers.mkdir(exist_ok=True)
     if helpers.is_symlink():
@@ -56,7 +56,7 @@ def install(app, arch, identity=None):
         built = dist / BUNDLE
         if identifier(built) != IDENTIFIER:
             raise ValueError("PyInstaller produced an unexpected helper bundle.")
-        subprocess.run(["lipo", "-verify_arch", arch, str(built / "Contents/MacOS" / NAME)], check=True)
+        subprocess.run(["lipo", str(built / "Contents/MacOS" / NAME), "-verify_arch", arch], check=True)
         with TemporaryDirectory(dir=helpers) as staging:
             ready = Path(staging) / BUNDLE
             subprocess.run(["ditto", str(built), str(ready)], check=True)
