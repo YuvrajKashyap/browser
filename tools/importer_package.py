@@ -85,6 +85,7 @@ main()
     launcher.write_bytes(b'@echo off\r\nsetlocal DisableDelayedExpansion\r\n'
                          b'start "" "%~dp0arc-importer\\pythonw.exe" -I -B -m browsr_arc_importer gui --browser "%~dp0chrome.exe"\r\n')
     files[Path(launcher.name)] = launcher
+    files[Path("Uninstall Browsr.ps1")] = repo / "tools/distribution/uninstall_windows.ps1"
 
     for rel in ("LICENSE", "LICENSE.chromium", "third_party/ardia/LICENSE.Apache-2.0",
                 "third_party/ardia/NOTICE", "third_party/stedding/LICENSE"):

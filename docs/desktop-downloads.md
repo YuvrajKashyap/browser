@@ -4,6 +4,8 @@
 
 The standalone **Install Browsr** executable carries the browser, its Arc importer and the per-user installer. Opening it prompts for confirmation and installs Browsr in the Windows Start menu. The ZIP contains the same runtime. Extract it and double-click **Install Browsr.cmd**. Both routes preserve the workspace selected by an existing Browsr shortcut. Windows retains the user's HTTP and HTTPS default choices.
 
+To remove it, close Browsr and its importer, then open **Settings → Apps → Installed apps → Browsr → Uninstall**. The uninstaller checks each installed version's manifest before removing its files. Edited or unlisted files, profiles and imported workspaces stay on disk. Reinstalling Browsr can reuse them. Updates currently use a newer installer.
+
 To create a candidate, build and install from the same committed source tree and keep its JSON receipt. The packager verifies each installed file against that receipt, embeds the source archive and compiles the small native Windows setup launcher using the system .NET Framework compiler. Use a new output directory. Nothing is uploaded by these commands.
 
     python -m tools.package_windows_download C:/path/to/install.json C:/path/to/downloads

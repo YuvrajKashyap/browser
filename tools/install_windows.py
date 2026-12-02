@@ -339,7 +339,10 @@ def install(args, *, packaged_inventory=None):
                 registrations.enter_context(notification_registration(helper, dest))
                 if canonical:
                     from tools.windows_browser_registration import browser_registration
+                    from tools.windows_uninstall_registration import uninstall_registration
                     registrations.enter_context(browser_registration(exe, profile, pending))
+                    registrations.enter_context(uninstall_registration(
+                        exe, shortcut, version, sum(item["bytes"] for item in inventory.values())))
                 make_shortcut(shortcut, exe, profile, dest, pending)
             if canonical:
                 ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, None, None)  # SHCNE_ASSOCCHANGED

@@ -12,7 +12,8 @@ from tools.install_windows import digest, full_path, version_of
 
 
 ROOT = Path(__file__).resolve().parents[1]
-BOOTSTRAP = ("install_windows.py", "windows_browser_registration.py", "windows_shortcut_identity.py")
+BOOTSTRAP = ("install_windows.py", "windows_browser_registration.py", "windows_shortcut_identity.py",
+             "windows_uninstall_registration.py")
 
 
 def append_runtime(bundle, installed, manifest):
@@ -41,7 +42,8 @@ def package(receipt_file, output):
         raise ValueError("Installed version or manifest does not match the receipt")
     inventory = json.loads(raw_inventory)
     required = {"chrome.exe", "chrome.dll", "notification_helper.exe", "arc-importer/pythonw.exe",
-                "arc-importer/LICENSE.txt", "licenses/LICENSE", "licenses/LICENSE.chromium"}
+                "arc-importer/LICENSE.txt", "licenses/LICENSE", "licenses/LICENSE.chromium",
+                "Uninstall Browsr.ps1"}
     if not required.issubset(inventory):
         raise ValueError("Installed runtime is missing required browser, installer or license files")
     rev = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
