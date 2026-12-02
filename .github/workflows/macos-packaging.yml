@@ -1,0 +1,17 @@
+name: macOS disk-image packaging test
+on:
+  push:
+    paths: ['tools/package_macos_download.py', 'tests/test_macos_download.py', '.github/workflows/macos-packaging.yml']
+  pull_request:
+    paths: ['tools/package_macos_download.py', 'tests/test_macos_download.py', '.github/workflows/macos-packaging.yml']
+permissions:
+  contents: read
+jobs:
+  package-fixture:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest tests.test_macos_download

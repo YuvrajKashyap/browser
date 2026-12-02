@@ -229,7 +229,7 @@ def check_acl(folder):
     """, BROWSR_FOLDER=folder)
 
 
-def install(args):
+def install(args, *, packaged_inventory=None):
     import msvcrt
     build, dest = map(full_path, (args.build, args.destination))
     shortcut = full_path(args.shortcut or shortcut_path())
@@ -262,7 +262,16 @@ def install(args):
         raise ValueError("Profile path must be a directory")
     if evidence:
         evidence.parent.mkdir(parents=True, exist_ok=True)
-    files = runtime_files(build)
+    if packaged_inventory is None:
+        files = runtime_files(build)
+    else:
+        files = {}
+        for name in packaged_inventory:
+            rel = Path(name)
+            if (rel.is_absolute() or rel.drive or rel.as_posix() != name or
+                    ".." in rel.parts or ":" in name or not rel.name):
+                raise ValueError("Invalid packaged runtime path")
+            files[rel] = full_path(build / rel)
     version = version_of(build / "chrome.exe")
     dest.mkdir(parents=True, exist_ok=True)
     lock = dest / ".browsr-install.lock"
@@ -274,11 +283,12 @@ def install(args):
         # mkdtemp and the final version directory share a filesystem. The
         # shortcut is replaced after all files and ACLs have been verified.
         with tempfile.TemporaryDirectory(prefix=".browsr-stage-", dir=dest) as temporary:
-            from tools.importer_package import importer_files
-            additional = importer_files(Path(temporary))
-            if files.keys() & additional.keys():
-                raise ValueError("Importer components overlap the Chromium archive manifest")
-            files.update(additional)
+            if packaged_inventory is None:
+                from tools.importer_package import importer_files
+                additional = importer_files(Path(temporary))
+                if files.keys() & additional.keys():
+                    raise ValueError("Importer components overlap the Chromium archive manifest")
+                files.update(additional)
             stage = Path(temporary) / "runtime"
             stage.mkdir()
             inventory = {}
@@ -293,6 +303,8 @@ def install(args):
                 if checksum != digest(source):
                     raise OSError(f"Build changed during installation: {rel}")
                 inventory[rel.as_posix()] = {"bytes": facts.st_size, "sha256": checksum}
+            if packaged_inventory is not None and inventory != packaged_inventory:
+                raise OSError("The downloaded runtime differs from its package manifest")
             for source, before in observations.items():
                 now = source.stat()
                 if before != (now.st_size, now.st_mtime_ns):
