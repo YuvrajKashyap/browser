@@ -1,0 +1,171 @@
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -427,6 +427,15 @@
+     return top_button_container_->IsPositionInWindowCaption(point_in_child);
+   }
+ 
++  // A normal browser's content area is the active Space's context-menu
++  // background. Check it before the flexible new-tab container, whose empty
++  // space normally belongs to the window caption for dragging. Keeping this
++  // inside the Space branch leaves popup windows without Spaces unchanged.
++  if (space_switcher_ && content_area_view_->GetVisible() &&
++      IsHitInView(content_area_view_, point)) {
++    return false;
++  }
++
+   if (content_area_view_->GetVisible() &&
+       IsHitInView(bottom_button_container_, point)) {
+     gfx::Point point_in_child = point;
+@@ -463,9 +472,6 @@
+       return false;
+     }
+   }
+-
+-  if (space_switcher_ && IsHitInView(content_area_view_, point))
+-    return false;
+ 
+   // Unoccupied areas outside the sidebar remain draggable.
+   return true;
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view_browsertest.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view_browsertest.cc
+index 6fa7284d31..6631bf66c6 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view_browsertest.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view_browsertest.cc
+@@ -21,6 +21,7 @@
+ #include "chrome/browser/ui/browser_element_identifiers.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/spaces/space_model.h"
+ #include "chrome/browser/ui/tabs/features.h"
+ #include "chrome/browser/ui/tabs/organizer/organizer_panel_controller.h"
+ #include "chrome/browser/ui/tabs/organizer/organizer_panel_utils.h"
+@@ -74,12 +75,33 @@
+ #include "ui/views/view_utils.h"
+ #include "ui/views/widget/widget.h"
+ 
++#if BUILDFLAG(IS_WIN)
++#include <windows.h>
++
++#include "ui/display/win/screen_win.h"
++#include "ui/views/win/hwnd_util.h"
++#endif
++
+ namespace {
+ 
+ constexpr int kMinTabHeightForLayout = 30;
+ constexpr int kOverflowTabCount = 40;
+ constexpr int kClippedScrollViewHeight = 400;
+ 
++#if BUILDFLAG(IS_WIN)
++int SendNativeNonClientHitTest(BrowserView* browser_view,
++                               views::View* target,
++                               gfx::Point point_in_target) {
++  views::View::ConvertPointToScreen(target, &point_in_target);
++  point_in_target =
++      display::win::GetScreenWin()->DIPToScreenPoint(point_in_target);
++  const HWND hwnd = views::HWNDForWidget(browser_view->GetWidget());
++  return static_cast<int>(::SendMessageW(
++      hwnd, WM_NCHITTEST, 0,
++      MAKELPARAM(point_in_target.x(), point_in_target.y())));
++}
++#endif
++
+ }  // namespace
+ 
+ class VerticalTabStripRegionViewTest
+@@ -502,6 +524,7 @@ class VerticalTabStripRegionViewOrganizerPanelTest
+ 
+ IN_PROC_BROWSER_TEST_F(VerticalTabStripRegionViewOrganizerPanelTest,
+                        IsPositionInWindowCaptionIgnoresHiddenContentAreaViews) {
++  ASSERT_NE(spaces::SpaceModel::From(browser()), nullptr);
+   RunScheduledLayouts();
+ 
+   views::View* tab_view = GetTabViewAt(0);
+@@ -531,12 +554,13 @@ IN_PROC_BROWSER_TEST_F(VerticalTabStripRegionViewOrganizerPanelTest,
+                                     region_view(), &point_in_resize_area);
+ 
+   // When the organizer panel is not shown, hits on the tab view, new tab
+-  // button, and resize area are not in the window caption, while empty space in
+-  // the bottom container is in the window caption.
++  // button, and resize area are not in the window caption. In a normal window
++  // with Spaces, the empty bottom-container area is also client space so it can
++  // open the active Space context menu.
+   EXPECT_FALSE(region_view()->IsPositionInWindowCaption(point_in_tab));
+   EXPECT_FALSE(
+       region_view()->IsPositionInWindowCaption(point_in_new_tab_button));
+-  EXPECT_TRUE(
++  EXPECT_FALSE(
+       region_view()->IsPositionInWindowCaption(point_in_bottom_container));
+   EXPECT_FALSE(region_view()->IsPositionInWindowCaption(point_in_resize_area));
+ 
+@@ -579,6 +603,70 @@ IN_PROC_BROWSER_TEST_F(VerticalTabStripRegionViewOrganizerPanelTest,
+   EXPECT_TRUE(region_view()->IsPositionInWindowCaption(point_in_resize_area));
+ }
+ 
++#if BUILDFLAG(IS_WIN)
++IN_PROC_BROWSER_TEST_F(VerticalTabStripRegionViewTest,
++                       Win32HitTestKeepsSpaceBackgroundInteractive) {
++  BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
++  ASSERT_NE(spaces::SpaceModel::From(browser()), nullptr);
++  RunScheduledLayouts();
++
++  auto* bottom_container = region_view()->GetBottomContainer();
++  ASSERT_NE(bottom_container, nullptr);
++  ASSERT_FALSE(bottom_container->children().empty());
++  views::View* new_tab_button = bottom_container->children()[0];
++  ASSERT_TRUE(new_tab_button->GetVisible());
++
++  gfx::Point blank_point =
++      bottom_container->GetLocalBounds().bottom_center() - gfx::Vector2d(0, 5);
++  ASSERT_TRUE(bottom_container->GetLocalBounds().Contains(blank_point));
++  ASSERT_FALSE(new_tab_button->GetBounds().Contains(blank_point));
++  EXPECT_EQ(HTCLIENT, SendNativeNonClientHitTest(
++                          browser_view, bottom_container, blank_point));
++
++  EXPECT_EQ(HTCLIENT,
++            SendNativeNonClientHitTest(
++                browser_view, new_tab_button,
++                new_tab_button->GetLocalBounds().CenterPoint()));
++
++  content::WebContents* pinned_contents = AppendPinnedTab();
++  RunScheduledLayouts();
++  const int pinned_index =
++      browser()->GetTabStripModel()->GetIndexOfWebContents(pinned_contents);
++  views::View* pinned_row = GetTabViewAt(pinned_index);
++  ASSERT_NE(pinned_row, nullptr);
++  EXPECT_EQ(HTCLIENT, SendNativeNonClientHitTest(
++                          browser_view, pinned_row,
++                          pinned_row->GetLocalBounds().CenterPoint()));
++
++  auto* top_container = region_view()->GetTopContainer();
++  gfx::Point drag_point;
++  bool found_drag_point = false;
++  for (int y = 12; y < top_container->height() - 12 && !found_drag_point;
++       y += 4) {
++    for (int x = 12; x < top_container->width() - 12; x += 4) {
++      const gfx::Point candidate(x, y);
++      if (top_container->IsPositionInWindowCaption(candidate) &&
++          SendNativeNonClientHitTest(browser_view, top_container, candidate) ==
++              HTCAPTION) {
++        drag_point = candidate;
++        found_drag_point = true;
++        break;
++      }
++    }
++  }
++  ASSERT_TRUE(found_drag_point);
++  EXPECT_EQ(HTCAPTION,
++            SendNativeNonClientHitTest(browser_view, top_container, drag_point));
++
++  views::View* collapse_button = top_container->GetCollapseButton();
++  ASSERT_NE(collapse_button, nullptr);
++  EXPECT_EQ(HTCLIENT,
++            SendNativeNonClientHitTest(
++                browser_view, collapse_button,
++                collapse_button->GetLocalBounds().CenterPoint()));
++}
++#endif  // BUILDFLAG(IS_WIN)
++
+ IN_PROC_BROWSER_TEST_F(VerticalTabStripRegionViewTest,
+                        RestoreUncollapsedWidth) {
+   const int initial_width = tabs::kVerticalTabStripDefaultUncollapsedWidth;
