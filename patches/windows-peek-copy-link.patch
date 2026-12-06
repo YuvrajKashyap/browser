@@ -1,0 +1,39 @@
+diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -69,6 +69,7 @@
+ #include "chrome/browser/ui/actions/command_action_updater.h"
+ #include "chrome/browser/ui/browser_actions.h"
+ #include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/browser_location_bar_model_delegate.h"
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/time/time.h"
+ #include "chrome/browser/ui/stedding_ui_metrics.h"
+@@ -1629,9 +1630,13 @@
+       DuplicateKeyboardFocusedTab(browser_);
+       break;
+     // Hosted App commands
+-    case IDC_COPY_URL:
+-      CopyURL(browser_, browser_->tab_strip_model()->GetActiveWebContents());
+-      break;
++    case IDC_COPY_URL: {
++      auto* contents = BrowserLocationBarModelDelegate::GetPeekContents(
++          browser_->tab_strip_model());
++      CopyURL(browser_, contents ? contents :
++              browser_->tab_strip_model()->GetActiveWebContents());
++      break;
++    }
+     case IDC_OPEN_IN_CHROME:
+       OpenInChrome(browser_);
+       break;
+diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
+--- a/chrome/browser/ui/BUILD.gn
++++ b/chrome/browser/ui/BUILD.gn
+@@ -693,6 +693,7 @@
+       ":accelerator_table",
+       ":browser_actions",
+       ":browser_commands",
++      ":browser_location_bar_model_delegate",
+       ":browser_element_identifiers",
+       ":browser_select_file_dialog_controller",
+       ":browser_window_header",
