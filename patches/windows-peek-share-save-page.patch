@@ -1,0 +1,59 @@
+--- a/chrome/browser/sharing_hub/sharing_hub_model.cc
++++ b/chrome/browser/sharing_hub/sharing_hub_model.cc
+@@ -23,12 +23,14 @@
+ #include "chrome/browser/ui/navigator/browser_navigator.h"
+ #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+ #include "chrome/browser/ui/qrcode_generator/qrcode_generator_bubble_controller.h"
++#include "chrome/browser/ui/webui/webui_embedding_context.h"
+ #include "chrome/grit/generated_resources.h"
+ #include "components/strings/grit/components_strings.h"
+ #include "components/tabs/public/tab_interface.h"
+ #include "components/vector_icons/vector_icons.h"
+ #include "content/public/browser/browser_context.h"
+ #include "content/public/browser/browser_thread.h"
++#include "content/public/common/url_utils.h"
+ #include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/ui_base_features.h"
+ #include "ui/gfx/codec/png_codec.h"
+@@ -81,10 +83,12 @@
+         results.push_back(action);
+       }
+     } else if (action.command_id == IDC_SAVE_PAGE) {
+-      if (auto* tab = tabs::TabInterface::MaybeGetFromContents(web_contents)) {
+-        if (chrome::CanSavePage(tab->GetBrowserWindowInterface())) {
+-          results.push_back(action);
+-        }
++      auto* tab = tabs::TabInterface::MaybeGetFromContents(web_contents);
++      auto* browser = tab ? tab->GetBrowserWindowInterface()
++                          : webui::GetBrowserWindowInterface(web_contents);
++      if (browser && chrome::CanSavePage(browser) &&
++          content::IsSavableURL(web_contents->GetLastCommittedURL())) {
++        results.push_back(action);
+       }
+     } else {
+       results.push_back(action);
+--- a/chrome/browser/sharing_hub/BUILD.gn
++++ b/chrome/browser/sharing_hub/BUILD.gn
+@@ -41,6 +41,7 @@
+     "//chrome/browser/ui/browser_window",
+     "//chrome/browser/ui/navigator",
+     "//chrome/browser/ui/qrcode_generator",
++    "//chrome/browser/ui/webui:webui_util",
+     "//chrome/common:constants",
+     "//components/prefs",
+     "//components/tabs:public",
+--- a/chrome/browser/ui/sharing_hub/sharing_hub_bubble_controller_desktop_impl.cc
++++ b/chrome/browser/ui/sharing_hub/sharing_hub_bubble_controller_desktop_impl.cc
+@@ -128,6 +128,12 @@
+ 
+   if (action.command_id == IDC_COPY_URL) {
+     chrome::CopyURL(browser, &GetWebContents());
++  } else if (action.command_id == IDC_SAVE_PAGE &&
++             !GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
++                 &GetWebContents())) {
++    if (chrome::CanSavePage(browser)) {
++      GetWebContents().OnSavePage();
++    }
+   } else if (action.command_id == IDC_SHARING_HUB_SCREENSHOT) {
+     ScreenshotCapturedBubbleController::Get(&GetWebContents())->Capture(browser);
+   } else if (action.command_id == IDC_QRCODE_GENERATOR) {
