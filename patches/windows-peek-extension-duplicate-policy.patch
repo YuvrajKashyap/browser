@@ -1,0 +1,13 @@
+--- a/chrome/browser/extensions/api/tabs/tabs_api.cc
++++ b/chrome/browser/extensions/api/tabs/tabs_api.cc
+@@ -1295,6 +1295,10 @@
+         if (!ExtensionTabUtil::IsTabStripEditable(*browser->GetProfile())) {
+           return RespondNow(Error(ExtensionTabUtil::kTabStripNotEditableError));
+         }
++        if (web_contents->GetLastCommittedURL().SchemeIs(
++                webapps::kIsolatedAppScheme)) {
++          return RespondNow(Error(kCannotDuplicateIwaTabError));
++        }
+         auto clone = web_contents->Clone();
+         if (!clone) {
+           return RespondNow(Error(ErrorUtils::FormatErrorMessage(
