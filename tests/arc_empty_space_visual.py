@@ -169,7 +169,8 @@ def capture(executable, evidence):
                 x = round(button["left"] + button["width"] / 2 - rect.left)
                 y = round(button["top"] + button["height"] / 2 - rect.top)
                 pixels = resting.crop((x - 13, y - 13, x + 14, y + 14)).convert("RGB")
-                values = sorted(relative_luminance(rgb) for rgb in pixels.getdata())
+                values = sorted(relative_luminance(pixels.getpixel((px, py)))
+                                for py in range(pixels.height) for px in range(pixels.width))
                 caption_contrast[label] = (values[-3] + .05) / (median(values) + .05)
                 assert caption_contrast[label] >= 3, (label, caption_contrast[label])
             field_center = field["left"] + field["width"] / 2

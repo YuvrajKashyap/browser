@@ -8,6 +8,10 @@ Use the same Windows display scale and window bounds for each reference pair. Re
 
 ## December 2 Windows crash investigation
 
+The final installed build `b81d8fa708cd88b1` reached the public UTD credential form and closed with zero crash reports. Passkey capability discovery, three independent form-navigation sessions, registered HTTPS dispatch, and Space keyboard switching before and after restart all passed. Its 63-tab restore trace recorded one deferred sidebar scan and one saved pin request on restart. Both its downloadable EXE and ZIP installed independently, loaded their own runtime and rendered a scripted loopback page. Updating an existing fixture and rejecting a modified package also passed.
+
+At 150% scale the light unselected Space gradient continued behind the address field and all three Windows caption buttons. The right-edge measurement was RGB (112,148,194) versus (111,147,194) in the supplied Arc reference. Returning to an ordinary page restored the solid toolbar. The native scrollbar gutter measured zero in the fixture with Windows dynamic scrollbars enabled. The private desktop exercised Maximize, Restore, sidebar collapse and site controls. Physical pointer hover on this build remains unverified. The first private-desktop theme test could not deliver its menu click; the isolated rerun passed Apply, persisted opacity and Cancel.
+
 The 15:30 daily-workspace crash occurred in the browser process during Windows WebAuthn initialization. The native library on this machine exports all eleven required entry points. Browsr now serializes binding and publishes the complete table before other authentication requests can use it.
 
 Installed release `ab018682634905a1` opened UTD Galaxy, followed its Orion link, and reached the credential form on idp.utdallas.edu. The browser exited normally with no crash report. A separate synthetic sign-in page exercised both passkey capability queries. Three further sessions exercised date, time and number fields, Back navigation and shutdown. Password submission, MFA and authenticated portal pages remain unverified.
