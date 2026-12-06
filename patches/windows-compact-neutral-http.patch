@@ -1,0 +1,59 @@
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -193,6 +193,10 @@
+           url.host() == "new-tab-page-third-party");
+ }
+ 
++bool IsNeutralHttpPage(const GURL& url, security_state::SecurityLevel level) {
++  return url.SchemeIs("http") && level == security_state::NONE;
++}
++
+ class AddressActionButton : public views::ImageButton {
+   METADATA_HEADER(AddressActionButton, views::ImageButton)
+  public:
+@@ -989,12 +993,15 @@
+   }
+ 
+   auto* copy = GetViewByElementId(kBrowsrCopyPageAddress);
++  auto* contents = GetWebContents();
++  const bool neutral_http = contents && IsNeutralHttpPage(
++      contents->GetVisibleURL(), GetLocationBarModel()->GetSecurityLevel());
+   const bool compact_secure = copy && compact_address_width_ > 0 &&
+-      GetLocationBarModel()->GetSecurityLevel() == security_state::SECURE &&
++      (GetLocationBarModel()->GetSecurityLevel() == security_state::SECURE ||
++       neutral_http) &&
+       !ShouldShowKeywordBubble() && !show_overriding_permission_chip &&
+       !ShouldChipOverrideLocationIcon() && !location_icon_view_->GetShowText() &&
+       command_updater()->IsCommandEnabled(IDC_COPY_URL);
+-  auto* contents = GetWebContents();
+   const bool compact_empty = copy && compact_address_width_ > 0 && contents &&
+       IsBrowsrHomeOrEmpty(contents->GetVisibleURL());
+   if (copy) {
+@@ -1626,12 +1633,14 @@
+   auto* contents = GetWebContents();
+   const bool empty_space = contents &&
+       IsBrowsrHomeOrEmpty(contents->GetVisibleURL());
++  const bool neutral_http = contents && IsNeutralHttpPage(
++      contents->GetVisibleURL(), GetLocationBarModel()->GetSecurityLevel());
+   if (copy && page_action_container_ && browser_ && !is_popup_mode_ &&
+       !IsFocusWithin() && !is_caret_visible &&
+       !input_in_progress && !high_contrast &&
+       GetNativeTheme()->forced_colors() == ui::ColorProviderKey::ForcedColors::kNone &&
+       (empty_space || (GetLocationBarModel()->ShouldDisplayURL() &&
+-                       !GetLocationBarModel()->ShouldPreventElision()))) {
++                       (neutral_http || !GetLocationBarModel()->ShouldPreventElision())))) {
+     const std::u16string host = empty_space ? spaces::kEmptySpaceAddressHint
+                                             : GetLocationBarModel()->GetURLForDisplay();
+     int text_width = std::max(
+@@ -1640,6 +1649,11 @@
+         omnibox_view_->GetText() == host ? omnibox_view_->GetUnelidedTextWidth()
+                                          : 0);
+ #if BUILDFLAG(IS_WIN)
++    if (neutral_http) {
++      // Keep the HTTP scheme and full address, including ports, available in
++      // the field while bounding the resting width for unusually long URLs.
++      text_width = std::clamp(text_width, 104, 400);
++    }
+     if (!empty_space &&
+         GetLocationBarModel()->GetSecurityLevel() == security_state::SECURE) {
+       // Short hosts use the same centered field. Longer names keep a small
