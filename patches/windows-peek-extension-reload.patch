@@ -1,0 +1,29 @@
+--- a/chrome/browser/extensions/api/tabs/tabs_api.cc
++++ b/chrome/browser/extensions/api/tabs/tabs_api.cc
+@@ -2036,6 +2036,14 @@
+     if (WindowController* window_controller =
+             ChromeExtensionFunctionDetails(this).GetCurrentWindowController()) {
+       web_contents = window_controller->GetActiveTab();
++#if !BUILDFLAG(IS_ANDROID)
++      if (auto* browser = window_controller->GetBrowserWindowInterface()) {
++        if (auto* peek = BrowserLocationBarModelDelegate::GetPeekContents(
++                browser->GetTabStripModel())) {
++          web_contents = peek;
++        }
++      }
++#endif
+       if (!web_contents) {
+         return RespondNow(Error(tabs_constants::kNoSelectedTabError));
+       }
+@@ -2048,7 +2056,10 @@
+     std::string error;
+     if (!tabs_util::GetTabById(tab_id, browser_context(),
+                                include_incognito_information(), nullptr,
+-                               &web_contents, nullptr, &error)) {
++                               &web_contents, nullptr, &error) &&
++        !ExtensionsBrowserClient::Get()->IsValidTabId(
++            browser_context(), tab_id, include_incognito_information(),
++            &web_contents)) {
+       return RespondNow(Error(std::move(error)));
+     }
+   }
