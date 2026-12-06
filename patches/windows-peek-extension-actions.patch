@@ -1,0 +1,141 @@
+--- a/chrome/browser/ui/views/location_bar/browsr_site_controls.cc
++++ b/chrome/browser/ui/views/location_bar/browsr_site_controls.cc
+@@ -179,11 +179,7 @@
+         if (auto* action = container->GetActionForId(id)) {
+           auto* tile = add_tile(action->GetActionName(), action->GetIcon(web_contents(), gfx::Size(16,16)),
+                    base::BindRepeating(&SitePanel::RunExtension, base::Unretained(this), id),
+-                   !IsPeek() && action->IsEnabled(web_contents()), model->IsActionPinned(id), true);
+-          if (IsPeek()) {
+-            tile->SetTooltipText(action->GetActionName() + u" — Open Peek in a tab to use this extension");
+-            tile->GetViewAccessibility().SetDescription(u"Open Peek in a tab to use this extension");
+-          }
++                   action->IsEnabled(web_contents()), model->IsActionPinned(id), true);
+           icon_updates_.push_back(action->RegisterIconUpdateObserver(base::BindRepeating(
+               &SitePanel::RefreshExtensionIcon, base::Unretained(this), id, tile)));
+         }
+@@ -272,10 +268,10 @@
+     }
+     tile->SetImageModel(views::Button::STATE_NORMAL,
+                         action->GetIcon(web_contents(), gfx::Size(16, 16)));
+-    tile->SetEnabled(!IsPeek() && action->IsEnabled(web_contents()));
++    tile->SetEnabled(action->IsEnabled(web_contents()));
+   }
+   void RunExtension(const std::string& id) {
+-    if (!Current() || IsPeek()) { Close(); return; }
++    if (!Current()) { Close(); return; }
+     auto* container = ExtensionsContainer::From(*bar_->browser());
+     auto* action = container ? container->GetActionForId(id) : nullptr;
+     const bool enabled = action && action->IsEnabled(web_contents());
+--- a/chrome/browser/ui/extensions/extension_action_view_model.cc
++++ b/chrome/browser/ui/extensions/extension_action_view_model.cc
+@@ -28,6 +28,7 @@
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/tab_list/tab_list_interface.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_location_bar_model_delegate.h"
+ #include "chrome/browser/ui/extensions/extension_action_delegate.h"
+ #include "chrome/browser/ui/extensions/extension_popup_types.h"
+ #include "chrome/browser/ui/extensions/extension_side_panel_utils.h"
+@@ -618,6 +619,10 @@
+ }
+ 
+ content::WebContents* ExtensionActionViewModel::GetCurrentWebContents() const {
++  if (auto* contents = BrowserLocationBarModelDelegate::GetPeekContents(
++          browser_->GetTabStripModel())) {
++    return contents;
++  }
+   if (delegate_) {
+     if (auto* web_contents = delegate_->GetActiveWebContents()) {
+       return web_contents;
+--- a/chrome/browser/extensions/api/tabs/tabs_api.cc
++++ b/chrome/browser/extensions/api/tabs/tabs_api.cc
+@@ -36,6 +36,7 @@
+ #include "chrome/browser/translate/chrome_translate_client.h"
+ #include "chrome/browser/translate/translate_service.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_location_bar_model_delegate.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+ #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
+ #include "chrome/browser/ui/incognito_allowed_url.h"
+@@ -666,6 +667,20 @@
+         continue;
+       }
+ 
++      // A Peek page is the active page presented to the user, although its
++      // contents are not in the tab strip. Expose it only as the active result;
++      // never alias its id to the source tab's mutable strip index.
++      if (query_info_.active.value_or(false) && tab->IsActivated()) {
++        auto* peek = BrowserLocationBarModelDelegate::GetPeekContents(
++            browser->GetTabStripModel());
++        if (peek) {
++          auto result_tab = CreateTabObjectHelper(
++              peek, extension(), source_context_type(), nullptr, -1);
++          result_tab.window_id = ExtensionTabUtil::GetWindowId(browser);
++          result.Append(result_tab.ToValue());
++          continue;
++        }
++      }
+       result.Append(CreateTabObjectHelper(tab->GetContents(), extension(),
+                                           source_context_type(), browser, i)
+                         .ToValue());
+--- a/chrome/browser/extensions/chrome_extensions_browser_client.cc
++++ b/chrome/browser/extensions/chrome_extensions_browser_client.cc
+@@ -88,6 +88,9 @@
+ #include "ui/base/page_transition_types.h"
+ #if !BUILDFLAG(IS_ANDROID)
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
++#include "chrome/browser/ui/browser_location_bar_model_delegate.h"
++#include "components/sessions/content/session_tab_helper.h"
+ #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #else
+@@ -875,8 +878,26 @@
+     int tab_id,
+     bool include_incognito,
+     content::WebContents** web_contents) const {
+-  return ExtensionTabUtil::GetTabById(tab_id, context, include_incognito,
+-                                      web_contents);
++  if (ExtensionTabUtil::GetTabById(tab_id, context, include_incognito,
++                                   web_contents)) {
++    return true;
++  }
++  auto* profile = Profile::FromBrowserContext(context);
++  for (auto* browser : GetAllBrowserWindowInterfaces()) {
++    auto* candidate_profile = browser->GetProfile();
++    if (candidate_profile != profile &&
++        !(include_incognito && profile->IsSameOrParent(candidate_profile))) {
++      continue;
++    }
++    auto* peek = BrowserLocationBarModelDelegate::GetPeekContents(
++        browser->GetTabStripModel());
++    if (peek && sessions::SessionTabHelper::IdForTab(peek).id() == tab_id) {
++      if (web_contents)
++        *web_contents = peek;
++      return true;
++    }
++  }
++  return false;
+ }
+ 
+ ScriptExecutor* ChromeExtensionsBrowserClient::GetScriptExecutorForTab(
+--- a/chrome/browser/extensions/BUILD.gn
++++ b/chrome/browser/extensions/BUILD.gn
+@@ -909,6 +909,7 @@
+       "//chrome/browser/extensions/api:api_registration",
+       "//chrome/browser/task_manager",
+       "//chrome/browser/ui:browser_tab_strip",
++      "//chrome/browser/ui:browser_location_bar_model_delegate",
+       "//chrome/browser/ui/bookmarks",
+       "//chrome/browser/ui/global_error",
+       "//chrome/browser/ui/tabs:tab_strip",
+--- a/chrome/browser/ui/extensions/BUILD.gn
++++ b/chrome/browser/ui/extensions/BUILD.gn
+@@ -200,6 +200,7 @@
+     "//chrome/browser/tab_list",
+     "//chrome/browser/ui:simple_message_box_headers",
+     "//chrome/browser/ui:ui_features",
++    "//chrome/browser/ui:browser_location_bar_model_delegate",
+     "//chrome/browser/ui/browser_window",
+     "//chrome/browser/ui/browser_window:create_browser_window",
+     "//chrome/browser/ui/color:color_headers",
