@@ -1,0 +1,135 @@
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.cc
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+@@ -55,6 +55,9 @@
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/views/border.h"
+ #include "components/favicon/content/content_favicon_driver.h"
++#include "chrome/browser/favicon/favicon_service_factory.h"
++#include "components/favicon/core/favicon_service.h"
++#include "components/favicon_base/favicon_types.h"
+ #include "components/vector_icons/vector_icons.h"
+ #include "base/memory/raw_ref.h"
+ #include "ui/accessibility/ax_action_data.h"
+@@ -195,6 +198,12 @@
+     icon_->SetImage(icon);
+   }
+ 
++  void SetDestination(const GURL& url) { destination_ = url; }
++  const GURL& destination() const { return destination_; }
++  void SetFavicon(const gfx::Image& image) {
++    icon_->SetImage(ui::ImageModel::FromImage(image));
++  }
++
+   void StateChanged(ButtonState old_state) override {
+     views::Button::StateChanged(old_state);
+     UpdatePointerFeedback();
+@@ -227,6 +236,7 @@
+ 
+  private:
+   bool chosen_ = false;
++  GURL destination_;
+   raw_ptr<views::ImageView> icon_;
+   raw_ptr<views::Label> title_;
+   raw_ptr<views::Label> action_;
+@@ -650,6 +660,7 @@
+   selected_row_ = 0;
+   history_delay_.Stop();
+   history_queries_.TryCancelAll();
++  favicon_queries_.TryCancelAll();
+   history_row_count_ = 0;
+   shown_urls_.clear();
+   results_.clear();
+@@ -767,11 +778,32 @@
+         }
+       }
+     }
+-    SetRow(index, base::BindRepeating(&CommandBarView::GoTo, base::Unretained(this), result),
+-           result.title, trailing, icon, chosen);
+-}
+-
+-void CommandBarView::SetRow(std::optional<size_t> index, base::RepeatingClosure activate,
++    ResultRow* row = SetRow(index, base::BindRepeating(&CommandBarView::GoTo, base::Unretained(this), result),
++                            result.title, trailing, icon, chosen);
++    // Rows are reused while typing. Associate the current URL with the row so
++    // an asynchronous response cannot paint an icon onto a different result.
++    row->SetDestination(result.destination);
++    if (!result.tab.Get() && result.destination.is_valid()) {
++      auto* service = FaviconServiceFactory::GetForProfile(
++          browser_->GetProfile(), ServiceAccessType::EXPLICIT_ACCESS);
++      if (service) {
++        service->GetFaviconImageForPageURL(
++            result.destination,
++            base::BindOnce(
++                [](base::WeakPtr<CommandBarView> bar, const GURL& url,
++                   const favicon_base::FaviconImageResult& image) {
++                  if (!bar || bar->closing_ || image.image.IsEmpty()) return;
++                  for (const auto& child : bar->list_->contents()->children()) {
++                    auto* row = static_cast<ResultRow*>(child.get());
++                    if (row->destination() == url) row->SetFavicon(image.image);
++                  }
++                }, weak_factory_.GetWeakPtr(), result.destination),
++            &favicon_queries_);
++      }
++    }
++}
++
++CommandBarView::ResultRow* CommandBarView::SetRow(std::optional<size_t> index, base::RepeatingClosure activate,
+                             const std::u16string& title, const std::u16string& hint,
+                             const ui::ImageModel& icon, bool chosen) {
+   auto* rows = list_->contents();
+@@ -783,7 +815,9 @@
+   } else {
+     row = rows->AddChildView(std::make_unique<ResultRow>(std::move(activate), title, hint, icon));
+   }
++  row->SetDestination(GURL());
+   StyleRow(row, chosen);
++  return row;
+ }
+ 
+ void CommandBarView::StyleRow(ResultRow* row, bool chosen) {
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.h
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.h
+@@ -130,14 +130,14 @@
+   void FindProfilePages(const std::u16string& query);
+   void OnHistoryResults(const std::u16string& query, history::QueryResults matches);
+   void AddResultRow(const Result& result, bool chosen, std::optional<size_t> index = std::nullopt);
+-  void SetRow(std::optional<size_t> index, base::RepeatingClosure activate,
++  class ResultRow;
++  ResultRow* SetRow(std::optional<size_t> index, base::RepeatingClosure activate,
+               const std::u16string& title, const std::u16string& hint,
+               const ui::ImageModel& icon, bool chosen);
+   void FindCommands(const std::u16string& query);
+   void SetActionQuery(bool show);
+ 
+   // Gives a result row its type, padding and, when `chosen`, its tint.
+-  class ResultRow;
+   void StyleRow(ResultRow* row, bool chosen);
+ 
+   // Goes to `result` and closes. Not named Accept: DialogDelegate already has
+@@ -159,6 +159,7 @@
+   size_t history_row_count_ = 0;
+   base::OneShotTimer history_delay_;
+   base::CancelableTaskTracker history_queries_;
++  base::CancelableTaskTracker favicon_queries_;
+   GURL typed_destination_;
+   bool closing_ = false;
+   // Set once the field has focus; focus changes before that are the bar's own.
+--- a/chrome/browser/ui/views/commandbar/BUILD.gn
++++ b/chrome/browser/ui/views/commandbar/BUILD.gn
+@@ -22,6 +22,7 @@
+     "//chrome/browser/autocomplete",
+     "//chrome/browser/bookmarks",
+     "//chrome/browser/history",
++    "//chrome/browser/favicon",
+     "//components/history/core/browser",
+     "//components/query_parser",
+     "//chrome/browser/ui/spaces:browsr_archive",
+@@ -31,6 +32,8 @@
+     "//chrome/browser/ui/tabs:tab_strip",
+     "//components/omnibox/browser",
+     "//components/favicon/content",
++    "//components/favicon/core",
++    "//components/favicon_base",
+     "//components/vector_icons",
+     "//components/url_formatter",
+   ]
