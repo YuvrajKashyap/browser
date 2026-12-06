@@ -1,0 +1,101 @@
+--- a/chrome/browser/extensions/api/tabs/tabs_api.cc
++++ b/chrome/browser/extensions/api/tabs/tabs_api.cc
+@@ -755,12 +755,22 @@
+ bool TabsQueryFunction::MatchesTab(::tabs::TabInterface* candidate_tab,
+                                    const URLPatternSet& target_url_patterns) {
+   content::WebContents* web_contents = candidate_tab->GetContents();
++  bool is_peek = false;
++  if (query_info_.active.value_or(false) && candidate_tab->IsActivated()) {
++    if (auto* browser = candidate_tab->GetBrowserWindowInterface()) {
++      if (auto* peek = BrowserLocationBarModelDelegate::GetPeekContents(
++              browser->GetTabStripModel())) {
++        web_contents = peek;
++        is_peek = true;
++      }
++    }
++  }
+ 
+   if (!web_contents) {
+     return false;
+   }
+ 
+-  if (!MatchesBool(query_info_.highlighted, candidate_tab->IsSelected())) {
++  if (!MatchesBool(query_info_.highlighted, !is_peek && candidate_tab->IsSelected())) {
+     return false;
+   }
+ 
+@@ -768,12 +778,13 @@
+     return false;
+   }
+ 
+-  if (!MatchesBool(query_info_.pinned, candidate_tab->IsPinned())) {
++  if (!MatchesBool(query_info_.pinned, !is_peek && candidate_tab->IsPinned())) {
+     return false;
+   }
+ 
+   if (query_info_.group_id.has_value()) {
+-    std::optional<tab_groups::TabGroupId> group = candidate_tab->GetGroup();
++    std::optional<tab_groups::TabGroupId> group =
++        is_peek ? std::nullopt : candidate_tab->GetGroup();
+     if (query_info_.group_id.value() == -1) {
+       if (group.has_value()) {
+         return false;
+@@ -787,7 +798,8 @@
+   }
+ 
+   if (query_info_.split_view_id.has_value()) {
+-    std::optional<split_tabs::SplitTabId> split = candidate_tab->GetSplit();
++    std::optional<split_tabs::SplitTabId> split =
++        is_peek ? std::nullopt : candidate_tab->GetSplit();
+     if (query_info_.split_view_id.value() == -1) {
+       if (split.has_value()) {
+         return false;
+@@ -814,19 +826,22 @@
+   // TODO(https://crbug.com/505306735): Add support (or appropriately handle)
+   // tab freezing, discarding, and auto-discarding on desktop android.
+   if (!MatchesBool(query_info_.frozen,
+-                   tab_lifecycle_unit_external->GetTabState() ==
+-                       ::mojom::LifecycleUnitState::FROZEN)) {
++                   tab_lifecycle_unit_external &&
++                       tab_lifecycle_unit_external->GetTabState() ==
++                           ::mojom::LifecycleUnitState::FROZEN)) {
+     return false;
+   }
+ 
+   if (!MatchesBool(query_info_.discarded,
+-                   tab_lifecycle_unit_external->GetTabState() ==
+-                       ::mojom::LifecycleUnitState::DISCARDED)) {
++                   tab_lifecycle_unit_external &&
++                       tab_lifecycle_unit_external->GetTabState() ==
++                           ::mojom::LifecycleUnitState::DISCARDED)) {
+     return false;
+   }
+ 
+   if (!MatchesBool(query_info_.auto_discardable,
+-                   tab_lifecycle_unit_external->IsAutoDiscardable())) {
++                   (!tab_lifecycle_unit_external ||
++                    tab_lifecycle_unit_external->IsAutoDiscardable()))) {
+     return false;
+   }
+ #endif
+--- a/chrome/browser/extensions/chrome_extensions_browser_client.cc
++++ b/chrome/browser/extensions/chrome_extensions_browser_client.cc
+@@ -882,6 +882,10 @@
+                                    web_contents)) {
+     return true;
+   }
++#if !BUILDFLAG(IS_ANDROID)
++  if (!context) {
++    return false;
++  }
+   auto* profile = Profile::FromBrowserContext(context);
+   for (auto* browser : GetAllBrowserWindowInterfaces()) {
+     auto* candidate_profile = browser->GetProfile();
+@@ -897,6 +901,7 @@
+       return true;
+     }
+   }
++#endif
+   return false;
+ }
+ 
