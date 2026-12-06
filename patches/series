@@ -146,3 +146,12 @@ command-bar-results-performance.patch
 space-visibility-group-lookup.patch
 load-inactive-spaces-on-selection.patch
 command-bar-history-candidates.patch
+history-domain-metrics-consent.patch
+windows-navigation-button-spacing.patch
+windows-split-caption-spacing.patch
+batch-restored-accessible-tab-indices.patch
+windows-sidebar-shortcut-label.patch
+command-bar-accessible-edit.patch
+windows-webui-navigation-spacing.patch
+windows-secure-address-spacing.patch
+windows-webui-navigation-native-width.patch

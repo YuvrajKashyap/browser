@@ -8,6 +8,14 @@ $button=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Autom
 [Console]::WriteLine('READY')
 while ($null -ne ($instruction = [Console]::ReadLine())) {
     $palette=$window.FindFirst($scope,$bar)
+    if ($instruction.StartsWith('set ')) {
+        $edit = [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+            [System.Windows.Automation.ControlType]::Edit)
+        $field = $palette.FindFirst($scope, $edit)
+        $pattern = $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+        $pattern.SetValue($instruction.Substring(4))
+    }
     $names = @()
     if ($null -ne $palette) {
         $names = @($palette.FindAll($scope,$button) | ForEach-Object { $_.Current.Name })

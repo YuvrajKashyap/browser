@@ -43,12 +43,12 @@ def publish_new(source, destination):
         raise RuntimeError("This importer is for macOS.")
 
 
-def stage_portable(frozen, destination, numbers):
+def stage_portable(frozen, destination, numbers, include_chromium=False):
     if destination.resolve().is_relative_to(frozen.source):
         raise ValueError("Choose a destination outside the Arc source.")
     with TemporaryDirectory(dir=destination.parent) as scratch:
         pending = Path(scratch) / "workspace"
-        paths = stage(frozen, pending, numbers)
+        paths = stage(frozen, pending, numbers, include_chromium=include_chromium)
         publish_new(pending, destination)
     return [destination / p.name for p in paths]
 
@@ -80,7 +80,7 @@ def reopen(browser, profile):
     if (profile / "Browsr import.json").is_file():
         open_staged(browser, profile)
     elif (profile / "Default" / "Preferences").is_file() and (profile / "Browsr import result.txt").is_file():
-        subprocess.Popen([str(browser), "--user-data-dir=" + str(profile)])
+        subprocess.Popen([str(browser), "--user-data-dir=" + str(profile), "--no-first-run"])
     else:
         raise ValueError("This workspace has no pending or previously opened import.")
 
@@ -92,6 +92,9 @@ def main():
         cmd = commands.add_parser(name)
         cmd.add_argument("--source", required=True, type=Path)
         cmd.add_argument("--destination", required=True, type=Path)
+        if name == "stage":
+            cmd.add_argument("--include-chromium", action="store_true",
+                             help="Also transfer bookmarks, history and download records from each selected profile")
     args = parser.parse_args()
     if not args.action:
         from tools.arc_migrate_window import run
@@ -103,7 +106,7 @@ def main():
             save_collection(preview_easels(args.source, scratch), args.destination)
         else:
             frozen = preview_portable(args.source, scratch)
-            stage_portable(frozen, args.destination, [c["number"] for c in frozen.cards])
+            stage_portable(frozen, args.destination, [c["number"] for c in frozen.cards], args.include_chromium)
 
 
 if __name__ == "__main__":

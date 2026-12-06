@@ -1,0 +1,57 @@
+diff --git a/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_layout_css_helper.cc b/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_layout_css_helper.cc
+--- a/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_layout_css_helper.cc
++++ b/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_layout_css_helper.cc
+@@ -14,7 +14,10 @@
+ #include "base/strings/strcat.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/string_util.h"
++#include "base/feature_list.h"
++#include "build/build_config.h"
+ #include "chrome/browser/ui/layout_constants.h"
++#include "chrome/browser/ui/stedding_ui_metrics.h"
+ #include "chrome/browser/ui/profiles/profile_view_utils.h"
+ #include "chrome/browser/ui/views/chrome_typography.h"
+ #include "chrome/browser/ui/views/location_bar/icon_label_bubble_view.h"
+@@ -304,6 +307,12 @@
+                        IconLabelBubbleView::kIconLabelBubbleFadeOutDurationMs),
+                    "ms;"});
+ 
++#if BUILDFLAG(IS_WIN)
++  if (base::FeatureList::IsEnabled(stedding::kArcStyleWindow) &&
++      !ui::TouchUiController::Get()->touch_ui()) {
++    css_string += "--browsr-navigation-extra-gap:8px;";
++  }
++#endif
+   css_string.push_back('}');
+ 
+   return css_string;
+diff --git a/chrome/browser/resources/webui_toolbar/app.css b/chrome/browser/resources/webui_toolbar/app.css
+--- a/chrome/browser/resources/webui_toolbar/app.css
++++ b/chrome/browser/resources/webui_toolbar/app.css
+@@ -12,6 +12,15 @@
+   display: flex;
+   gap: var(--toolbar-icon-default-margin);
+   height: 100%;
++}
++
++/* Match the spacing of the native Windows navigation buttons. */
++back-forward-button {
++  margin-inline-end: var(--browsr-navigation-extra-gap, 0);
++}
++
++#back {
++  margin-inline-start: calc(var(--browsr-navigation-extra-gap, 0px) / -2);
+ }
+ 
+ /* Controls are excluded from the draggable 'app-region' declared on the
+diff --git a/chrome/browser/ui/webui/webui_toolbar/BUILD.gn b/chrome/browser/ui/webui/webui_toolbar/BUILD.gn
+--- a/chrome/browser/ui/webui/webui_toolbar/BUILD.gn
++++ b/chrome/browser/ui/webui/webui_toolbar/BUILD.gn
+@@ -55,6 +55,7 @@
+     "//base",
+     "//base:i18n",
+     "//chrome/browser/ui:layout_constants",
++    "//chrome/browser/ui:stedding_ui_metrics",
+     "//chrome/browser/ui/profiles",
+     "//chrome/browser/ui/views:layout_provider",
+     "//chrome/browser/ui/views/location_bar:icon_label_bubble",

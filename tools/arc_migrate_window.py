@@ -40,11 +40,11 @@ def run(browser=None, initial_source=None, *, macos=False):
         def enable():
             for button in buttons:
                 button.state(["!disabled"] if not busy else ["disabled"])
-            if macos or not verified or not any(verified.profile_folders):
+            selected = tree.selection()
+            if not verified or not selected or not all(verified.profile_folders[int(n) - 1] for n in selected):
                 check.state(["disabled"])
                 extras.set(False)
             stage_button.state(["!disabled"] if not busy and verified and tree.selection() else ["disabled"])
-            selected = tree.selection()
             open_button.state(["!disabled"] if not busy and len(selected) == 1
                               and int(selected[0]) in staged else ["disabled"])
 
@@ -166,9 +166,8 @@ def run(browser=None, initial_source=None, *, macos=False):
                   wraplength=760).grid(row=5, sticky="w", pady=(6, 0))
         check = ttk.Checkbutton(frame, text="Also import Chromium bookmarks, history and download records",
                                 variable=extras)
-        if not macos:
-            check.grid(row=6, sticky="w", pady=10)
-            buttons.append(check)
+        check.grid(row=6, sticky="w", pady=10)
+        buttons.append(check)
         ttk.Label(frame, textvariable=status, wraplength=760).grid(row=7, sticky="ew", pady=8)
         actions = ttk.Frame(frame)
         actions.grid(row=8, sticky="e")
@@ -186,7 +185,7 @@ def run(browser=None, initial_source=None, *, macos=False):
                            "Select one profile and choose Open in Browsr when you want its pages to load.")
             if macos:
                 from tools.macos_arc_importer import stage_portable
-                action = lambda: stage_portable(verified, Path(target), numbers)
+                action = lambda: stage_portable(verified, Path(target), numbers, include)
             else:
                 action = lambda: stage(verified, Path(target), numbers, include)
             task("Staging selected profiles…", action, finished)

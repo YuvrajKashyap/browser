@@ -38,11 +38,20 @@ class MacPortableImportTest(unittest.TestCase):
         sidebar.write_text(json.dumps({"sidebar": {"containers": [{"spaces": spaces}]}}))
         routing = source / "StorableLinkRouting.json"
         routing.write_bytes(b'{"rules":[]}')
+        work_profile = source / "User Data/Profile 1"
+        work_profile.mkdir(parents=True)
+        bookmarks = {"roots": {"other": {"type": "folder", "children": [{"type": "url", "url": "https://work.test/"}]}}}
+        (work_profile / "Bookmarks").write_text(json.dumps(bookmarks))
+        (work_profile / "Cookies").write_bytes(b"synthetic private data")
         frozen = preview_portable(source, self.scratch)
         self.assertEqual([c["spaces"] for c in frozen.cards], [["Personal"], ["Work"]])
         with self.assertRaisesRegex(ValueError, "outside"):
             stage_portable(frozen, source / "nested", [2])
         profile, = stage_portable(frozen, self.root / "Browsr", [2])
+        self.assertFalse((profile / "Default/Bookmarks").exists())
+        profile_with_history, = stage_portable(frozen, self.root / "With history", [2], include_chromium=True)
+        self.assertEqual(json.loads((profile_with_history / "Default/Bookmarks").read_bytes()), bookmarks)
+        self.assertFalse((profile_with_history / "Default/Cookies").exists())
         self.assertEqual(json.loads((profile / "Browsr import.json").read_bytes())["spaces"][0]["source"], "s2")
         with ZipFile(profile.parent / "Arc workspace.zip") as backup:
             self.assertEqual(backup.read(routing.name), routing.read_bytes())
@@ -88,4 +97,5 @@ class MacPortableImportTest(unittest.TestCase):
             (profile / "Default/Preferences").write_text("{}")
             (profile / "Browsr import result.txt").write_text("Imported")
             reopen(browser, profile)
-            self.assertEqual(launch.call_args.args[0], [str(browser), "--user-data-dir=" + str(profile)])
+            self.assertEqual(launch.call_args.args[0],
+                             [str(browser), "--user-data-dir=" + str(profile), "--no-first-run"])

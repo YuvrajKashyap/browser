@@ -150,7 +150,9 @@ async function validateSession(importing) {
         });
       }
       // Keep serving both loopback pages while the native screenshot is taken.
-      const {stdout} = await promisify(execFile)('python', ['-m','tests.arc_split_frame',String(proc.pid),root]);
+      const frameDirectory = privateSplit ? path.join(root, importing ? 'import' : 'restart') : root;
+      await mkdir(frameDirectory, {recursive:true});
+      const {stdout} = await promisify(execFile)('python', ['-m','tests.arc_split_frame',String(proc.pid),frameDirectory]);
       process.stdout.write(stdout);
     }
   } finally {

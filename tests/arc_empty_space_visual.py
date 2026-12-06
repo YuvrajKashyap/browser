@@ -61,21 +61,24 @@ def require_fixture_desktop():
         raise ValueError("Run on the isolated BrowsrFixture desktop")
 
 
-def command(target, method, params=None):
+def command(target, method, params=None, event=""):
     script = """
-    const [endpoint, method, params] = process.argv.slice(1);
+    const [endpoint, method, params, event] = process.argv.slice(1);
     const ws = new WebSocket(endpoint);
     ws.onopen = () => ws.send(JSON.stringify({id:1,method,params:JSON.parse(params)}));
     ws.onmessage = ({data}) => {
       const reply = JSON.parse(data);
-      if (reply.id !== 1) return;
+      if (event && reply.method === event) {
+        console.log(JSON.stringify(reply.params)); ws.close(); return;
+      }
+      if (reply.id !== 1 || (event && !reply.error)) return;
       if (reply.error) { console.error(reply.error); process.exitCode = 1; }
       else console.log(JSON.stringify(reply.result));
       ws.close();
     };
     """
     return json.loads(subprocess.check_output(
-        ["node", "-e", script, target["webSocketDebuggerUrl"], method, json.dumps(params or {})],
+        ["node", "-e", script, target["webSocketDebuggerUrl"], method, json.dumps(params or {}), event],
         timeout=12, text=True))
 
 
@@ -84,6 +87,40 @@ def relative_luminance(rgb):
         channel = component / 255
         return channel / 12.92 if channel <= .04045 else ((channel + .055) / 1.055) ** 2.4
     return sum(weight * linear(channel) for weight, channel in zip((.2126, .7152, .0722), rgb))
+
+
+def sample_pointer_states(hwnd, control, resting, native, visible, evidence):
+    # Send only to the HWND on our never-activated private desktop. Windows
+    # can suppress hover tracking there, so record observed pixels separately.
+    user32 = ctypes.windll.user32
+    handle = wintypes.HWND(hwnd)
+    point = wintypes.POINT(round(control["left"] + control["width"]/2),
+                          round(control["top"] + control["height"]/2))
+    if not user32.ScreenToClient(handle, ctypes.byref(point)):
+        raise ctypes.WinError()
+    coords = (point.y << 16) | (point.x & 0xffff)
+    left, top = round(control["left"]-visible.left), round(control["top"]-visible.top)
+    box = left, top, left+round(control["width"]), top+round(control["height"])
+    base = resting.crop(box)
+    results = {}
+    try:
+        for label, message, buttons in (("hover", 0x0200, 0), ("pressed", 0x0201, 1)):
+            if not user32.PostMessageW(handle, message, buttons, coords):
+                raise ctypes.WinError()
+            time.sleep(.27)
+            shot = print_window(hwnd).crop((visible.left-native.left, visible.top-native.top,
+                                            visible.right-native.left, visible.bottom-native.top))
+            delta = ImageChops.difference(base, shot.crop(box)).convert("L")
+            results[label] = sum(count for diff,count in enumerate(delta.histogram()) if diff > 4)
+            if results[label]:
+                shot.save(evidence / f"page-reload-{label}.png")
+    finally:
+        # Release over the blank titlebar, away from the Reload button.
+        away = (point.y << 16) | ((point.x+150) & 0xffff)
+        user32.PostMessageW(handle, 0x0200, 1, away)
+        user32.PostMessageW(handle, 0x0202, 0, away)
+        user32.PostMessageW(handle, 0x02a3, 0, 0)  # WM_MOUSELEAVE
+    return results
 
 
 def capture_maximized_states(hwnd, evidence, prefix):
@@ -113,9 +150,14 @@ def capture_maximized_states(hwnd, evidence, prefix):
                                              round(row["width"]), round(row["height"])] for row in rows
                                 if row["top"] < visible.top + 75 and row["kind"] != "ControlType.Document"}
         states[name] = state
+        state["displayed_address"] = next(row.get("value") for row in rows if row["name"] == "Address and search bar")
         frame = print_window(hwnd).crop((visible.left-native.left, visible.top-native.top,
                                          visible.right-native.left, visible.bottom-native.top))
         frame.save(evidence / f"{prefix}-maximized-{name}.png")
+        if prefix == "page" and name == "anchored":
+            reload = next(row for row in rows if row["name"] == "Reload" and row["enabled"])
+            state["reload_pointer_pixels_changed"] = sample_pointer_states(
+                hwnd, reload, frame, native, visible, evidence)
         (evidence / f"{prefix}-maximized-states.json").write_text(json.dumps(states, indent=2), encoding="utf-8")
         if name == "reanchored":
             break
@@ -131,7 +173,7 @@ def capture_maximized_states(hwnd, evidence, prefix):
     assert states["anchored"]["viewport_insets_px"][0] - states["folded"]["viewport_insets_px"][0] > 150, states
 
 
-def capture(executable, evidence):
+def capture(executable, evidence, secure_page=False, reference_host=False):
     require_fixture_desktop()
     evidence.mkdir(parents=True, exist_ok=True)
     surface = "chrome://new-tab-page/browsr-empty.html"
@@ -139,8 +181,13 @@ def capture(executable, evidence):
     user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
     with scrollable_server() as server, tempfile.TemporaryDirectory() as tmp:
         profile = make_profile(Path(tmp), server.server_port, empty_space=True)
-        with launched(executable, profile, importing=True, extra_args=[
-                "--force-renderer-accessibility", "--enable-features=NetworkServiceInProcess2"]) as pages:
+        flags = ["--force-renderer-accessibility", "--enable-features=NetworkServiceInProcess2"]
+        if secure_page:
+            exclusions = ["example.com", "127.0.0.1"]
+            if reference_host:
+                exclusions.extend(["youtube.com", "www.youtube.com", "developer.mozilla.org"])
+            flags.append("--host-resolver-rules=MAP * ~NOTFOUND," + ",".join("EXCLUDE "+host for host in exclusions))
+        with launched(executable, profile, importing=True, extra_args=flags) as pages:
             wait_for(lambda: surface in pages())
             port = (profile / "DevToolsActivePort").read_text().splitlines()[0]
             def targets():
@@ -298,6 +345,57 @@ def capture(executable, evidence):
                 "captionContrast":caption_contrast,
                 "privatePointerChangedPixels":pointer_changed, **dims},indent=2))
             capture_maximized_states(hwnd, evidence, "page")
+            if secure_page:
+                result = command(site, "Page.navigate", {"url":"https://example.com/"})
+                if "errorText" in result:
+                    raise RuntimeError(f"Public TLS fixture failed to navigate: {result['errorText']}")
+                def secure_document():
+                    info = command(site, "Runtime.evaluate", {"expression":
+                        "({origin:location.origin,title:document.title,secure:isSecureContext,ready:document.readyState})",
+                        "returnByValue":True})["result"]["value"]
+                    if info == {"origin":"https://example.com", "title":"Example Domain",
+                                "secure":True, "ready":"complete"}:
+                        return info
+                security = wait_for(secure_document, 25)
+                state = command(site, "Security.enable",
+                                event="Security.visibleSecurityStateChanged")["visibleSecurityState"]
+                cert = state.get("certificateSecurityState", {})
+                if state["securityState"] != "secure" or not cert.get("certificate") or cert.get("certificateNetworkError"):
+                    raise AssertionError(f"HTTPS fixture security state is {state['securityState']}")
+                security.update(certificates=len(cert["certificate"]), tls=cert["protocol"], issuer=cert["issuer"])
+                (evidence / "https-document.json").write_text(json.dumps(security, indent=2), encoding="utf-8")
+                capture_maximized_states(hwnd, evidence, "https")
+                print("PASS verified HTTPS document and whole-window toolbar captures")
+                if reference_host:
+                    # Exercise the same domain text as the supplied Arc image
+                    # using a static document in the synthetic signed-out profile.
+                    result = command(site, "Page.navigate", {"url":"https://www.youtube.com/robots.txt"})
+                    if "errorText" in result:
+                        raise RuntimeError(result["errorText"])
+                    def youtube_robots_loaded():
+                        return command(site, "Runtime.evaluate", {"expression":
+                            "location.hostname==='www.youtube.com' && isSecureContext && "
+                            "document.body.innerText.toLowerCase().includes('user-agent:')",
+                            "returnByValue":True})["result"]["value"]
+                    wait_for(youtube_robots_loaded, 25)
+                    capture_maximized_states(hwnd, evidence, "youtube")
+                    edited = json.loads(subprocess.check_output(["powershell", "-NoProfile", "-ExecutionPolicy",
+                        "Bypass", "-File", str(Path(__file__).with_name("read_blank_space_controls.ps1")),
+                        str(hwnd), "-OpenAddress"], text=True, timeout=20))
+                    addresses = [row["value"] for row in edited if row.get("value")]
+                    assert any("www.youtube.com/robots.txt" in text for text in addresses), addresses
+                    (evidence / "youtube-edit.json").write_text(json.dumps(addresses), encoding="utf-8")
+                    user32.PostMessageW(handle, 0x0100, 0x1b, 0)
+                    user32.PostMessageW(handle, 0x0101, 0x1b, 0)
+                    site_url = "https://developer.mozilla.org/robots.txt"
+                    result = command(site, "Page.navigate", {"url":site_url})
+                    if "errorText" in result:
+                        raise RuntimeError(result["errorText"])
+                    wait_for(lambda: command(site, "Runtime.evaluate", {"expression":
+                        "location.hostname==='developer.mozilla.org' && isSecureContext && "
+                        "document.body.innerText.toLowerCase().includes('user-agent:')",
+                        "returnByValue":True})["result"]["value"], 25)
+                    capture_maximized_states(hwnd, evidence, "subdomain")
             print("PASS native populated empty Space and scrollable page capture")
 
 
@@ -305,11 +403,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("executable", type=Path)
     parser.add_argument("evidence", type=Path)
+    parser.add_argument("--secure-page", action="store_true",
+                        help="Capture the native toolbar while viewing the public HTTPS example.com page")
+    parser.add_argument("--reference-host", action="store_true",
+                        help="Also compare the youtube.com domain shown in the owner's Arc reference")
     args = parser.parse_args()
     evidence = args.evidence.resolve()
     evidence.mkdir(parents=True, exist_ok=True)
     try:
-        capture(args.executable.resolve(), evidence)
+        capture(args.executable.resolve(), evidence, args.secure_page or args.reference_host, args.reference_host)
     except Exception:
         (evidence / "failure.txt").write_text(traceback.format_exc(), encoding="utf-8")
         raise

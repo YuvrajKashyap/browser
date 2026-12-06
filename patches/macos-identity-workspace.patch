@@ -307,7 +307,7 @@
      auto* model = index < menu_space_ids_.size() ? spaces::SpaceModel::From(browser_) : nullptr;
 --- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
 +++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
-@@ -439,7 +439,7 @@
+@@ -444,7 +444,7 @@
  #endif
  
    // Always add children in order from left to right, for accessibility.
@@ -316,12 +316,21 @@
    if (base::FeatureList::IsEnabled(stedding::kArcStyleWindow)) {
      auto* controller = tabs::VerticalTabStripStateController::From(browser_);
      if (controller) {
-@@ -761,7 +761,7 @@
+@@ -766,7 +766,7 @@
  }
  
  void ToolbarView::UpdateBrowsrMenuVisibility() {
 -#if BUILDFLAG(IS_WIN)
 +#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
+   const bool arc_frame =
+       should_display_vertical_tabs_ &&
+       browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
+@@ -774,6 +774,8 @@
    if (app_menu_button_) {
-     app_menu_button_->SetUsesBrowsrMenu(should_display_vertical_tabs_ &&
-         browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
+     app_menu_button_->SetUsesBrowsrMenu(arc_frame);
+   }
++#endif
++#if BUILDFLAG(IS_WIN)
+   // At 150% scale Arc's Back, Forward and Reload centers are 54 px apart.
+   // Keep the native hit targets and reserve the intervening caption space.
+   for (auto* button : {back_.get(), forward_.get()}) {

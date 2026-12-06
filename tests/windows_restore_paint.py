@@ -48,7 +48,10 @@ for (const row of rows) {
 }"""
 
 
-def measure(executable, runs, headless=False, saved_only=False, rich=False, native_file=False):
+def measure(executable, runs, headless=False, saved_only=False, rich=False, native_file=False,
+            trace_dir=None):
+    if trace_dir:
+        trace_dir.mkdir(parents=True, exist_ok=True)
     loaded = set()
 
     class Page(BaseHTTPRequestHandler):
@@ -89,8 +92,20 @@ def measure(executable, runs, headless=False, saved_only=False, rich=False, nati
                 selected_file.write_bytes(PAGE)
             for index in range(runs + 1):
                 workspace_args = workspace_launch_arguments(profile, pending=index == 0)
+                if native_file and index == 0:
+                    # Seed the local page reliably on an isolated desktop, where
+                    # Windows can reject USER32 initialization in the network utility.
+                    # Measured restarts exercise the ordinary out-of-process service.
+                    workspace_args += " --enable-features=NetworkServiceInProcess2"
                 # This uses the same Windows command-line quoting as the shortcut and handler.
                 args = f'"{executable}" {workspace_args} --remote-debugging-port=0 --window-size=1440,900'
+                if trace_dir:
+                    trace = trace_dir / ("import.json" if index == 0 else f"restart-{index}.json")
+                    if trace.exists():
+                        raise FileExistsError(trace)
+                    categories = "startup,browser,loading,toplevel,content,media,extensions,gpu,benchmark,cc,views,devtools.timeline,blink.user_timing"
+                    args += (f" --trace-startup={categories} --trace-startup-duration=10"
+                             f' --trace-startup-format=json --trace-startup-file="{trace.resolve()}"')
                 if headless:
                     args += " --headless"
                 (profile / "DevToolsActivePort").unlink(missing_ok=True)
@@ -104,7 +119,8 @@ def measure(executable, runs, headless=False, saved_only=False, rich=False, nati
                         selected_url = selected_file.as_uri()
                         command.append(selected_url)
                     output = subprocess.check_output(command, timeout=60)
-                    print(json.dumps({"phase": "import" if index == 0 else "restart",
+                    phase = ("fixture-seed" if native_file else "import") if index == 0 else "restart"
+                    print(json.dumps({"phase": phase,
                                       "requestedPages": len(loaded), **json.loads(output)}), flush=True)
                     assert browser.wait(timeout=65) == 0
                 finally:
@@ -123,5 +139,6 @@ if __name__ == "__main__":
     parser.add_argument("--saved-only", action="store_true", help="Put the six Today pages among the sleeping saved pins for comparison")
     parser.add_argument("--rich", action="store_true", help="Render a dashboard on seven distinct loopback sites with external CSS and JavaScript")
     parser.add_argument("--native-file", action="store_true", help="Navigate the selected fixture to local HTML before restarting on a private desktop")
+    parser.add_argument("--startup-traces", type=Path, help="Retain import and per-restart Chromium traces in this folder")
     args = parser.parse_args()
-    measure(args.executable, args.runs, args.headless, args.saved_only, args.rich, args.native_file)
+    measure(args.executable, args.runs, args.headless, args.saved_only, args.rich, args.native_file, args.startup_traces)

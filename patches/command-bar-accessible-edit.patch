@@ -1,0 +1,58 @@
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.cc
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+@@ -54,6 +54,8 @@
+ #include "ui/views/border.h"
+ #include "components/favicon/content/content_favicon_driver.h"
+ #include "components/vector_icons/vector_icons.h"
++#include "base/memory/raw_ref.h"
++#include "ui/accessibility/ax_action_data.h"
+ #include "ui/views/accessibility/view_accessibility.h"
+ #include "ui/views/controls/button/button.h"
+ #include "ui/views/controls/image_view.h"
+@@ -87,14 +89,29 @@
+   METADATA_HEADER(CommandField, views::Textfield)
+ 
+  public:
+-  explicit CommandField(base::RepeatingCallback<bool()> takes_tab)
+-      : takes_tab_(std::move(takes_tab)) {}
++  CommandField(views::TextfieldController& controller,
++               base::RepeatingCallback<bool()> takes_tab)
++      : controller_(controller), takes_tab_(std::move(takes_tab)) {
++    set_controller(&controller);
++  }
++  bool HandleAccessibleAction(const ui::AXActionData& action) override {
++    if (action.action != ax::mojom::Action::kSetValue || GetReadOnly())
++      return views::Textfield::HandleAccessibleAction(action);
++    const std::u16string before(GetText());
++    const bool handled = views::Textfield::HandleAccessibleAction(action);
++    // Textfield treats accessible SetValue as programmatic and skips its
++    // controller. Update suggestions once after the native value commits.
++    if (handled && before != GetText())
++      controller_->ContentsChanged(this, std::u16string(GetText()));
++    return handled;
++  }
+   bool SkipDefaultKeyEventProcessing(const ui::KeyEvent& event) override {
+     return (views::FocusManager::IsTabTraversalKeyEvent(event) && takes_tab_.Run()) ||
+            views::Textfield::SkipDefaultKeyEventProcessing(event);
+   }
+ 
+  private:
++  const raw_ref<views::TextfieldController> controller_;
+   base::RepeatingCallback<bool()> takes_tab_;
+ };
+ 
+@@ -262,13 +279,12 @@
+       ui::ImageModel::FromVectorIcon(vector_icons::kSearchIcon, ui::kColorRefNeutral90, 18)));
+   search_icon->SetImageSize(gfx::Size(18, 18));
+ 
+-  auto field = std::make_unique<CommandField>(base::BindRepeating(
++  auto field = std::make_unique<CommandField>(static_cast<views::TextfieldController&>(*this), base::BindRepeating(
+       [](CommandBarView* bar) {
+         return !bar->edit_location_ && (bar->field_->GetText().empty() ||
+                                         bar->field_->GetText().starts_with(u">"));
+       },
+       base::Unretained(this)));
+-  field->set_controller(this);
+   field->SetPlaceholderText(u"Search or Enter URL...");
+   field->SetPreferredSize(gfx::Size(kBarWidth, kFieldHeight));
+   field->SetBackgroundEnabled(false);
