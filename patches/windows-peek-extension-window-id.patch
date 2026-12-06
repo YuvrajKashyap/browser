@@ -1,0 +1,19 @@
+--- a/chrome/browser/ui/views/peek/peek_view.cc
++++ b/chrome/browser/ui/views/peek/peek_view.cc
+@@ -25,6 +25,7 @@
+ #endif
+ #include "chrome/browser/ui/browser.h"
+ #include "chrome/browser/ui/browser_location_bar_model_delegate.h"
++#include "components/sessions/content/session_tab_helper.h"
+ #include "chrome/browser/ui/browser_tabstrip.h"
+ #include "chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+@@ -103,6 +104,8 @@
+ #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+   if (!extensions::TabHelper::FromWebContents(contents))
+     extensions::TabHelper::CreateForWebContents(contents);
++  if (auto* session = sessions::SessionTabHelper::FromWebContents(contents))
++    session->SetWindowID(browser->GetSessionID());
+ #endif
+ }
+ 
