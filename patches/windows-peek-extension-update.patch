@@ -1,0 +1,61 @@
+--- a/chrome/browser/extensions/api/tabs/tabs_api.cc
++++ b/chrome/browser/extensions/api/tabs/tabs_api.cc
+@@ -1450,9 +1450,58 @@
+     if (!ComputeDefaultTabId(tab_id, contents, error)) {
+       return RespondNow(Error(std::move(error)));
+     }
++#if !BUILDFLAG(IS_ANDROID)
++    if (auto* window = ChromeExtensionFunctionDetails(this).GetCurrentWindowController()) {
++      if (auto* browser = window->GetBrowserWindowInterface()) {
++        if (auto* peek = BrowserLocationBarModelDelegate::GetPeekContents(
++                browser->GetTabStripModel())) {
++          contents = peek;
++          tab_id = ExtensionTabUtil::GetTabId(peek);
++        }
++      }
++    }
++#endif
+   } else {
+     tab_id = *params->tab_id;
+   }
++
++#if !BUILDFLAG(IS_ANDROID)
++  // A Peek has no mutable tab-strip slot. Handle operations on its contents
++  // directly and never apply strip operations to the originating tab.
++  content::WebContents* peek_contents = nullptr;
++  if (ExtensionsBrowserClient::Get()->IsValidTabId(
++          browser_context(), tab_id, include_incognito_information(),
++          &peek_contents) &&
++      peek_contents && std::ranges::any_of(GetAllBrowserWindowInterfaces(),
++          [peek_contents](auto* browser) {
++            return BrowserLocationBarModelDelegate::GetPeekContents(
++                       browser->GetTabStripModel()) == peek_contents;
++          })) {
++    const auto& properties = params->update_properties;
++    if (properties.highlighted || properties.pinned || properties.opener_tab_id ||
++        properties.auto_discardable || (properties.active && !*properties.active) ||
++        (properties.selected && !*properties.selected)) {
++      return RespondNow(Error("This tab property cannot be changed while Peek is open."));
++    }
++    if (properties.muted &&
++        !SetTabAudioMuted(peek_contents, *properties.muted,
++                          TabMutedReason::kExtension, extension()->id())) {
++      return RespondNow(Error(ErrorUtils::FormatErrorMessage(
++          kCannotUpdateMuteCaptured, base::NumberToString(tab_id))));
++    }
++    if (properties.url) {
++      if (Profile::FromBrowserContext(browser_context())->IsPrimaryOTRProfileWithRegularParent() &&
++          !IsURLAllowedInIncognito(GURL(*properties.url))) {
++        return RespondNow(Error(ErrorUtils::FormatErrorMessage(
++            tabs_constants::kURLsNotAllowedInIncognitoError, *properties.url)));
++      }
++      if (!UpdateURL(peek_contents, *properties.url, tab_id, &error)) {
++        return RespondNow(Error(std::move(error)));
++      }
++    }
++    return RespondNow(GetResult(peek_contents));
++  }
++#endif
+ 
+   int tab_index = -1;
+   WindowController* window = nullptr;
