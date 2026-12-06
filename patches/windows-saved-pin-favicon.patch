@@ -1,0 +1,75 @@
+--- a/chrome/browser/ui/tab_ui_helper.cc
++++ b/chrome/browser/ui/tab_ui_helper.cc
+@@ -43,6 +43,7 @@
+ #include "content/public/browser/navigation_controller.h"
+ #include "content/public/browser/navigation_entry.h"
+ #include "content/public/browser/web_contents.h"
++#include "content/public/browser/web_contents_user_data.h"
+ #include "content/public/common/url_constants.h"
+ #include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/models/image_model.h"
+@@ -51,6 +52,50 @@
+ #include "url/gurl.h"
+ 
+ namespace {
++
++// Retrieves artwork for a saved pin without loading its page. The request and
++// cached image live with the WebContents, including cancellation on destruction.
++class SavedPinFavicon : public content::WebContentsUserData<SavedPinFavicon> {
++ public:
++  ui::ImageModel Get(const GURL& url) {
++    if (url_ != url) {
++      tracker_.TryCancelAll();
++      url_ = url;
++      image_ = {};
++      if (auto* service = FaviconServiceFactory::GetForProfile(
++              Profile::FromBrowserContext(GetWebContents().GetBrowserContext()),
++              ServiceAccessType::EXPLICIT_ACCESS)) {
++        service->GetFaviconImageForPageURL(
++            url, base::BindOnce(&SavedPinFavicon::OnFavicon,
++                                base::Unretained(this), url), &tracker_);
++      }
++    }
++    return image_;
++  }
++
++ private:
++  friend class content::WebContentsUserData<SavedPinFavicon>;
++  explicit SavedPinFavicon(content::WebContents* contents)
++      : content::WebContentsUserData<SavedPinFavicon>(*contents) {}
++
++  void OnFavicon(const GURL& url, const favicon_base::FaviconImageResult& result) {
++    auto& contents = GetWebContents();
++    if (url != url_ || contents.IsLoading() ||
++        !contents.GetController().NeedsReload() ||
++        contents.GetVisibleURL() != url || result.image.IsEmpty()) {
++      return;
++    }
++    image_ = ui::ImageModel::FromImage(result.image);
++    contents.NotifyNavigationStateChanged(content::INVALIDATE_TYPE_TAB);
++  }
++
++  base::CancelableTaskTracker tracker_;
++  GURL url_;
++  ui::ImageModel image_;
++  WEB_CONTENTS_USER_DATA_KEY_DECL();
++};
++
++WEB_CONTENTS_USER_DATA_KEY_IMPL(SavedPinFavicon);
+ 
+ // Returns the tab-background color id for the default globe favicon, resolved
+ // from the tab's active state and the window's active state. Bound into the
+@@ -251,6 +296,13 @@
+   const favicon::FaviconDriver* const favicon_driver =
+       favicon::ContentFaviconDriver::FromWebContents(web_contents());
+   if (!favicon_driver || !favicon_driver->FaviconIsValid()) {
++    const GURL url = web_contents()->GetVisibleURL();
++    if (!web_contents()->IsLoading() &&
++        web_contents()->GetController().NeedsReload() &&
++        !spaces::SharedPinIdentity::Read(web_contents()).empty() && url.is_valid()) {
++      auto image = SavedPinFavicon::GetOrCreateForWebContents(web_contents())->Get(url);
++      if (!image.IsEmpty()) return image;
++    }
+     // Cache the model so repeated calls return an equal ImageModel; TabData
+     // compares favicons by value, and a fresh BindRepeating each call would
+     // never compare equal. The bound resolver still re-runs at raster time, so
