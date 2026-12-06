@@ -1,16 +1,61 @@
-# Browsr
+# <img src="src/branding/browsr.png" width="44" height="44" alt=""> browsr
 
-A Windows-first browser in development on a direct Chromium desktop base. Browsr adds a Space-colored frame, sidebar Favorites, per-Space pins and Today tabs, a keyboard tab switcher, and migration from Arc for Windows. Local builds can be installed per user. Updates currently require building and installing a new version.
+a browser for windows built on chromium, with a vertical sidebar, spaces, peek, and split view.
 
-The [Windows acceptance checklist](WINDOWS_ACCEPTANCE.md) records Arc comparisons, tested interactions, migration coverage and outstanding verification.
+browsr is in development and is available for windows only right now. i want to work on macos and ios once i have a permanent mac to build in xcode and debug whenever something goes wrong. there are experimental macos build and packaging notes in the repo, but there is no supported macos or ios release yet.
 
-Drag a Space icon along the bottom of the sidebar to reorder it. Both windows reflect the new order and keep their selected pages. For split view, open the toolbar's split control or press **Ctrl+T**, type **Add Right Split**, **Add Left Split**, **Add Top Split** or **Add Bottom Split**, and press **Enter**.
+[install](#install) · [get started](#get-started) · [coming from arc](#coming-from-arc) · [build from source](#build-from-source) · [back up your workspace](#back-up-a-browsr-workspace-on-windows)
 
-## Meadow home
+## install
 
-Open the upper-left browser menu and choose **Tabs → Open Browsr Home**, or press **Ctrl+T** and choose **Browsr Home**, the last suggestion when the field is empty. You can also type **Meadow** and press **Enter**. Drag the sun toward the hills to bring out the moon, or brush the foreground grass. Personalize lets you choose automatic daylight and night, a fixed scene, one of nine painted palettes or your own photo. Windows reduced motion displays a still scene. Switching to an empty Space keeps the Space clear.
+### windows
 
-## Chromium development checkout
+there isn't a published browsr download yet. you can [check the releases page](https://github.com/YuvrajKashyap/browser/releases) for a future release. until one is published, installing browsr means building it yourself or getting a build from someone you trust.
+
+if you already have a browsr windows package:
+
+1. open **Install Browsr**. if you have the zip instead, extract it and open **Install Browsr.cmd**.
+2. follow the installer prompt, then open **Browsr** from the start menu.
+3. to make it your default browser, open **Default Browser Settings** from the browsr menu and choose browsr in windows settings.
+
+browsr installs for your windows account and keeps its workspace in your user folder. installing a newer build keeps the workspace selected by your existing browsr shortcut. updates currently use a newer installer.
+
+to uninstall, close browsr and open **Settings → Apps → Installed apps → Browsr → Uninstall**. your profiles and imported workspaces stay on disk so you can reuse them later. see [desktop downloads](docs/desktop-downloads.md) for package details.
+
+### macos and ios
+
+browsr is windows only for now. there are [experimental macos build notes](docs/desktop-downloads.md#macos-on-apple-silicon-and-intel), but they are for development and testing. macos and ios support will need a permanent mac for xcode builds and ongoing debugging.
+
+## get started
+
+- **spaces** keep related tabs together. use the icons at the bottom of the sidebar to switch spaces, or drag an icon to reorder them. each space has its own color and pinned tabs.
+- **favorites and pins** stay in the sidebar. favorites sit at the top. pins stay in their space even after you close their page.
+- **search and navigation** live in the address bar. click it, press **Ctrl+L**, or press **Ctrl+T** to open the centered command bar. search the web, find a tab or history entry, or run a browser action.
+- **peek** opens a linked page over the page you're reading. links opened from a pinned page can open in peek, and **Shift+click** opens a link in peek. close it to return, or use the controls beside it to open it as a tab or split.
+- **split view** puts pages side by side. use the toolbar's split control, or press **Ctrl+T** and search for **Add Right Split**, **Add Left Split**, **Add Top Split**, or **Add Bottom Split**.
+- **recent tabs** are available from the keyboard tab switcher. your sidebar also keeps today's tabs separate from the pages you've pinned.
+
+## browsr home
+
+open the upper-left browser menu and choose **Tabs → Open Browsr Home**. you can also press **Ctrl+T**, choose **Browsr Home**, or type **Meadow** and press **Enter**.
+
+the home scene changes with the time of day. drag the sun toward the hills to bring out the moon, or brush the foreground grass. use **Personalize** to choose a day or night scene, a painted palette, or your own photo. windows reduced motion displays a still scene. an empty space stays clear until you choose a page.
+
+## coming from arc
+
+on windows, open **Browsr menu → Import from Another Browser → Arc Workspace…**. the importer can read an arc workspace on your computer, a saved workspace zip, or arc's markdown export. preview the profiles and spaces, choose a fresh destination, then select **Open in Browsr…**.
+
+browsr can bring over supported spaces, favorites, pins, today tabs, and related workspace information. the optional chromium profile import can also include bookmarks and a consistent copy of browsing history and download records. sign-ins and downloaded files need separate handling. the preview shows what the selected source contains and any limitations. the original workspace is left in place.
+
+you can also open **Import Arc Workspace.cmd** from a packaged build. for easels, choose **Save Easels ZIP…** in the importer and select the zip from arc's export. see [import an arc workspace](#import-an-arc-workspace-on-windows) for the details and command-line options.
+
+## where things stand
+
+browsr is an early project, and some interactions are still being checked. the [windows acceptance checklist](WINDOWS_ACCEPTANCE.md) records what has been tested and what remains open. peek sharing and extension actions have targeted checks, but cast, send to device, screenshot sharing, and pdf-specific save restrictions still need end-to-end verification. some extension operations that require a tab-strip-only property can return an error while a page is in peek.
+
+before trying a development build, keep a separate backup of your workspace. the [workspace backup instructions](#back-up-a-browsr-workspace-on-windows) explain what is included and what needs to be backed up separately.
+
+## build from source
 
 Use a dedicated checkout following the [Chromium Windows build instructions](https://chromium.googlesource.com/chromium/src/+/main/docs/windows_build_instructions.md). From its src directory, with depot_tools configured, run the following in PowerShell. Set $browsr to this repository's absolute path.
 
@@ -23,7 +68,7 @@ Use a dedicated checkout following the [Chromium Windows build instructions](htt
     gn gen out/Browsr
     autoninja -j 4 -C out/Browsr chrome notification_helper
 
-The patch changes Windows product and profile names on the pinned revision. Installer and OS service registration are still under development. Use a disposable user-data directory for local development. The workspace patch integrates the Windows Space shortcuts and a five-card recent-tab switcher into Chromium keyboard dispatch. Its browser tests cover Space wraparound and delayed activation on Ctrl release. The small standalone recent-tab test exercises ordering separately.
+The patch changes Windows product and profile names on the pinned revision. Use a disposable user-data directory for local development. The workspace patch integrates the Windows Space shortcuts and a five-card recent-tab switcher into Chromium keyboard dispatch. Its browser tests cover Space wraparound and delayed activation on Ctrl release. The small standalone recent-tab test exercises ordering separately.
 
 ## Workspace recovery tool
 
@@ -48,7 +93,7 @@ Use -PrepareOnly for dependency sync and patching. A patched checkout can be reu
 
 The native workspace patch adapts Stedding's frame, Spaces, command bar and recent-tab switcher patches (0002, 0004, 0005 and 0023) to the pinned Chromium revision. See the [upstream source](https://github.com/ysalitrynskyi/stedding-browser/tree/c66e12b3c3005540b957119ce82441541ba71198) and [BSD license](third_party/stedding/LICENSE).
 
-## Install the Windows build
+## install a local build on windows
 
 After compilation finishes, install a local copy and create a Browsr shortcut in your Start menu. Run from the repository with a 64-bit Windows CPython 3.11 or later installation that includes Tcl/Tk.
 
@@ -91,11 +136,11 @@ Close Browsr, then choose a private ZIP outside its user-data folder. Each expor
 
 Restore creates a fresh user-data directory with the selected profile as Default, sets it to reopen its previous session, and verifies the files before publishing the directory. It preserves native session records, shared Space and pin catalogs, sidebar settings, the selected Meadow day/night mode, painted palette or uploaded wallpaper, and bookmarks including the Browsr Library and archive. The ZIP is unencrypted and can contain private page addresses and serialized navigation state. Password databases, cookies, sign-in tokens, encryption keys, site storage, extension files and downloaded files are excluded. When Chromium writes both portable and encrypted session journals, export verifies matching record boundaries and copies the portable journals. Encrypted-only sessions cannot be exported.
 
-## Change the menu mark
+## Change the Browsr logo
 
-The leftmost header control opens the Browsr menu. To use your own mark, supply a square transparent PNG between 8 and 64 pixels before compiling. Browsr uses the image's alpha channel so the mark follows the current Space's text color. The generated override lives in your local Chromium checkout. The repository includes a default vector mark.
+The full-color octopus master is [src/branding/browsr.png](src/branding/browsr.png). To change it, replace that transparent PNG and regenerate the desktop artwork in a checkout of the pinned Chromium revision before rebuilding. The same artwork supplies the app icons, the menu mark and the browser's product favicons.
 
-    python -m tools.prepare_menu_glyph C:/path/to/menu-mark.png E:/chromium/src
+    python -m tools.prepare_product_art E:/chromium/src
 
 ## Test a populated Windows workspace
 

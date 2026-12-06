@@ -13,6 +13,7 @@ public static class BrowsrMonitorHit {
  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
  [DllImport("user32.dll")] public static extern bool GetCursorPos(out Point p);
  [DllImport("user32.dll")] public static extern void mouse_event(uint f,uint x,uint y,uint data,UIntPtr extra);
+ [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hwnd,uint message,IntPtr w,IntPtr l);
  [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint flags);
 }
 "@
@@ -49,6 +50,38 @@ function Click-Control([string]$pattern) {
 $old=New-Object BrowsrMonitorHit+Point
 [void][BrowsrMonitorHit]::GetCursorPos([ref]$old)
 try {
+ $reload=(Find-Control '^Reload$').Current.BoundingRectangle
+ $address=(Find-Control '^Address and search bar$').Current.BoundingRectangle
+ $split=(Find-Control '^Open tab in split view$').Current.BoundingRectangle
+ $y=[int]($reload.Top+$reload.Height/2)
+ foreach ($x in @([int](($reload.Right+$address.Left)/2),[int](($address.Right+$split.Left)/2))) {
+     # WM_NCHITTEST uses signed screen coordinates on secondary displays.
+     $pointParam=[IntPtr]((($y -band 65535) -shl 16) -bor ($x -band 65535))
+     $hit=[BrowsrMonitorHit]::SendMessage($handle,0x84,[IntPtr]::Zero,$pointParam).ToInt32()
+     if ($hit -ne 2) { throw "Blank toolbar at ($x,$y) returned hit $hit instead of HTCAPTION (2)" }
+ }
+ $before=$window.Current.BoundingRectangle
+ $point=New-Object BrowsrMonitorHit+Point
+ $point.x=$x
+ $point.y=$y
+ if ([BrowsrMonitorHit]::GetAncestor([BrowsrMonitorHit]::WindowFromPoint($point),2) -ne $handle) {
+     throw 'Disposable toolbar is covered'
+ }
+ if (![BrowsrMonitorHit]::SetCursorPos($x,$y)) {throw 'Could not position pointer on the title bar'}
+ [BrowsrMonitorHit]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+ try {
+     foreach ($delta in 8,16,24,32) {
+         [void][BrowsrMonitorHit]::SetCursorPos(($x+$delta),($y+$delta))
+         Start-Sleep -Milliseconds 60
+     }
+ } finally {
+     [BrowsrMonitorHit]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+ }
+ $after=$window.Current.BoundingRectangle
+ if ($after.Left-$before.Left -lt 15 -or $after.Top-$before.Top -lt 15) {
+     throw 'Dragging a blank title-bar region did not move the fixture'
+ }
+ Write-Output 'PASS caption hit testing on both sides of the address and native window movement'
  Click-Control '^Collapse (vertical )?tabs'
  # Successive clicks target the same caption point. Give Windows its
  # configured double-click interval before treating the next as a new click.

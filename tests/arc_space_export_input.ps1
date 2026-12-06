@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 param([Parameter(Mandatory)][long]$WindowHandle, [Parameter(Mandatory)][int]$BrowserProcessId,
-      [ValidateSet('Export','ThemeApply','ThemeCancel','SwitchWorkspace','SwitchDestination')][string]$Action = 'Export')
+      [ValidateSet('Export','ThemeApply','ThemeCancel','SwitchWorkspace','SwitchDestination','LiveConnect','LiveRefresh','LiveRemove','LiveCancel')][string]$Action = 'Export')
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
 Add-Type @'
@@ -87,6 +87,36 @@ if (![ExportWindow]::PostMessage($hwnd, 0x204, [IntPtr]2, $packed) -or
 Start-Sleep -Milliseconds 250
 if (!(Find-Control 'Delete Space' ([Windows.Automation.ControlType]::MenuItem))) {
   [void][ExportWindow]::PostMessage($hwnd, 0x7B, $hwnd, $screen)
+}
+if ($Action.StartsWith('Live')) {
+  $menu = Await-Control 'Live Folders' ([Windows.Automation.ControlType]::MenuItem)
+  $menu.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+  $labels = @{LiveRefresh='Refresh Pull Requests';LiveRemove='Disconnect Pull Requests'}
+  $label = if ($labels.ContainsKey($Action)) {$labels[$Action]} else {'Connect GitHub Pull Requests' + [char]0x2026}
+  $item = Await-Control $label ([Windows.Automation.ControlType]::MenuItem)
+  $item.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+  if ($Action -in @('LiveConnect','LiveCancel')) {
+    $name = if ($Action -eq 'LiveConnect') {'Connect'} else {'Cancel'}
+    $button = Await-Control $name ([Windows.Automation.ControlType]::Button)
+    $ancestor = $button
+    while (!$ancestor.Current.NativeWindowHandle) {
+      $ancestor = [Windows.Automation.TreeWalker]::RawViewWalker.GetParent($ancestor)
+      if (!$ancestor) {throw 'Live Folder confirmation has no fixture window'}
+    }
+    $controlWindow=[IntPtr]$ancestor.Current.NativeWindowHandle
+    [uint32]$buttonOwner=0
+    [void][ExportWindow]::GetWindowThreadProcessId($controlWindow,[ref]$buttonOwner)
+    if ($buttonOwner -ne $BrowserProcessId) {throw 'Foreign Live Folder confirmation'}
+    Start-Sleep -Milliseconds 900
+    $button.SetFocus()
+    $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $end=(Get-Date).AddSeconds(4)
+    while (Find-Control $name ([Windows.Automation.ControlType]::Button)) {
+      if ((Get-Date) -gt $end) { throw "Live Folder $name confirmation did not dismiss" }
+      Start-Sleep -Milliseconds 100
+    }
+  }
+  return
 }
 if ($Action -ne 'Export') {
   $invoke = [Windows.Automation.InvokePattern]::Pattern

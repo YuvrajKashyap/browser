@@ -49,6 +49,7 @@ async function until(action, child) {
 async function launch(importing) {
   const args = ['--user-data-dir=' + profile, '--remote-debugging-port=0',
     '--no-first-run', '--no-default-browser-check', '--force-renderer-accessibility', '--enable-logging', '--log-file=' + path.join(root, importing ? 'import.log' : 'restart.log')];
+  if (privateKeys) args.push('--enable-features=NetworkServiceInProcess2');
   if (process.platform === 'darwin') args.push('--use-mock-keychain');
   if (importing) args.push('--browsr-import-workspace', '--browsr-import-launcher', 'about:blank');
   const child = spawn(path.resolve(executable), args, {stdio: 'ignore'});

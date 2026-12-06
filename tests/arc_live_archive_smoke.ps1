@@ -1,6 +1,7 @@
 param([Parameter(Mandatory)][int]$BrowserProcessId,
       [Parameter(Mandatory)][string]$ExpectedTitle,
-      [Parameter(Mandatory)][ValidateSet("Close", "Home", "Library", "Projects", "Observe")][string]$Action)
+      [Parameter(Mandatory)][ValidateSet("Close", "Home", "Library", "Projects", "Observe")][string]$Action,
+      [switch]$PrivateKeys)
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "focus_fixture_window.ps1")
 Add-Type -AssemblyName System.Windows.Forms,UIAutomationClient,UIAutomationTypes
@@ -25,6 +26,25 @@ function Matches-Title([string]$Title) {
     return $Title.StartsWith($ExpectedTitle)
 }
 $deadline = (Get-Date).AddSeconds(8)
+if ($PrivateKeys) {
+    . (Join-Path $PSScriptRoot 'private_window_input.ps1')
+    do {
+        foreach ($windowHandle in [BrowsrSmokeWindow]::OwnedWindows($BrowserProcessId)) {
+            $name = $uia::FromHandle($windowHandle).Current.Name
+            if ($name -notlike '* - Browsr' -and $name -ne 'Browsr') {continue}
+            if (!(Matches-Title $name)) {continue}
+            if ($Action -eq 'Observe') {return}
+            $vk = @{Close=0x57;Home=0x31;Library=0x4F;Projects=0x32}[$Action]
+            foreach ($down in @($true,$false)) {
+                [BrowsrSmokeWindow]::Dispatch($windowHandle,$BrowserProcessId,$vk,$down,
+                    ($Action -in 'Home','Projects'),($Action -in 'Close','Library'),($Action -eq 'Library'))
+            }
+            return
+        }
+        Start-Sleep -Milliseconds 100
+    } while ((Get-Date) -lt $deadline)
+    throw "Private archive fixture did not show $ExpectedTitle."
+}
 do {
     $handle = [ArchiveWindow]::GetForegroundWindow()
     [uint32]$owner = 0

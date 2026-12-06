@@ -43,6 +43,7 @@ async function start(importing) {
   const flags=['--user-data-dir='+profile,'--no-default-browser-check','--no-first-run','--lang=en-US',
     '--remote-debugging-port=0','--disable-background-networking','--disable-component-update',
     '--host-resolver-rules=MAP * ~NOTFOUND,EXCLUDE 127.0.0.1'];
+  if (process.argv.includes('--private-desktop')) flags.push('--enable-features=NetworkServiceInProcess2');
   if (importing) flags.push('--headless','--browsr-import-workspace','--browsr-import-launcher','about:blank');
   else flags.push('--force-renderer-accessibility');
   const child=spawn(path.resolve(executable),flags,{stdio:'ignore'});
@@ -117,7 +118,21 @@ try {
     const history=await recoveredTab.send('Page.getNavigationHistory');
     assert.equal(history.entries[history.currentIndex].url,current);
     assert.ok(history.entries.slice(0,history.currentIndex).some(e=>e.url===home));
-    await until(async()=>(await recoveredTab.send('Runtime.evaluate',{expression:'document.visibilityState === "visible"'})).result.value);
+    let lastVisibility;
+    try {
+      await until(async()=>{
+        const state=await recoveredTab.send('Runtime.evaluate',{
+          expression:'JSON.stringify({visibility:document.visibilityState,hidden:document.hidden,focus:document.hasFocus(),url:location.href})'});
+        lastVisibility=state.result.value;
+        return JSON.parse(lastVisibility).visibility==='visible';
+      });
+      console.log('Recovered selected page state:',lastVisibility);
+    } catch (error) {
+      const target=await fixture.browser.send('Target.getTargetInfo',{targetId:restored.id}).catch(()=>null);
+      const windowId=await fixture.browser.send('Browser.getWindowForTarget',{targetId:restored.id}).catch(()=>null);
+      const bounds=windowId ? await fixture.browser.send('Browser.getWindowBounds',{windowId:windowId.windowId}).catch(()=>null) : null;
+      throw Error(`${error.message}; recovered page state=${lastVisibility}; target=${JSON.stringify(target?.targetInfo)}; window=${JSON.stringify(bounds)}`,{cause:error});
+    }
   } finally {recoveredTab.close();}
   await until(pinCatalog);
   const prompt=spawnSync('powershell',['-NoProfile','-ExecutionPolicy','Bypass','-File',

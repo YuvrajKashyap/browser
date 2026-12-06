@@ -26,6 +26,14 @@ An actual **Set Profile** action needs to resolve a stable destination profile b
 
 The existing synthetic cookie test exercises separate imported user-data directories. Acceptance for **Set Profile** also needs a single running sidebar with three Spaces mapped to two profiles. A loopback server must observe the selected profile's cookie from ordinary tabs, links, Peek, split panes, Favorites and restored pages. Check per-profile extensions, bookmarks and history independently. A cancelled reassignment must preserve the source tabs and their current selection.
 
+### GitHub Live Folders
+
+Arc for Windows collects open authored pull requests, direct review requests and team review requests. Browsr's Windows implementation offers **Live Folders → Connect GitHub Pull Requests** from a Space's menu. The confirmation explains which account data can appear in that Space. The user signs in to the official Windows GitHub CLI installed in Program Files. Browsr invokes its read-only API commands directly and binds the subscription to the GitHub account ID in the current browser profile. [Arc for Windows release notes](https://resources.arc.net/hc/en-us/articles/22513842649623-Arc-for-Windows-2023-2026-Release-Notes) · [GitHub pull request review filters](https://docs.github.com/en/search-github/searching-on-github/searching-issues-and-pull-requests)
+
+While the profile is open, a subscribed Space refreshes on startup, every 15 minutes, or when **Refresh Pull Requests** is chosen. Complete results update a native Pull Requests folder and retain independently pinned copies. An unavailable CLI, account change, insufficient permission, partial result, rate limit or network error preserves the last successful list. Reopen **Live Folders** for status or to disconnect. Private windows do not offer the subscription. Compared with Arc, Browsr requires explicit setup and an existing CLI login. Automatic discovery from creating a pull request and custom per-repository filters remain open.
+
+The offline regression uses an isolated GitHub CLI configuration, synthetic token, and Windows Unix socket. The real CLI's authenticated user, team-membership and paginated GraphQL paths passed independently. The native Windows suite also verified canceling and confirming the subscription, importing a private pull request, preserving records on an account change, reconciling a closed pull request on restart, and disconnecting. All test account and repository data was synthetic.
+
 ### Reorder, rename and remove a Space
 
 Arc for Windows lets a user drag the Space icons at the bottom of the sidebar. Its July 18 and August 1, 2024 release notes also document a fix for selection jumping to the first Space after a reorder. [Arc for Windows release notes](https://resources.arc.net/hc/en-us/articles/22513842649623-Arc-for-Windows-2023-2026-Release-Notes)

@@ -49,8 +49,12 @@ try {
         const name=r.querySelector('.browsr-home-name');
         const customize=r.querySelector('.browsr-artwork-picker summary');
         if(!name || !customize)return [];
-        return [name,customize].map(el=>{
-          const b=el.getBoundingClientRect(),style=getComputedStyle(el);
+        const word=Array.from(name.childNodes).find(node=>node.nodeType===Node.TEXT_NODE);
+        const range=document.createRange();
+        range.selectNodeContents(word);
+        const textBounds=range.getBoundingClientRect();
+        return [[textBounds,name],[customize.getBoundingClientRect(),customize]].map(([b,el])=>{
+          const style=getComputedStyle(el);
           return {left:b.left,top:b.top,right:b.right,bottom:b.bottom,
             color:style.color,background:style.backgroundColor};
         });
@@ -83,7 +87,7 @@ try {
       for(let i=0;i<75&&!await inspect("Boolean(m && m.selectedIndex>=0 && r.querySelector('.browsr-artwork-picker input:checked'))");++i)await delay(100);
       assert.ok(await inspect("m.options[4]?.disabled && m.options[4]?.hidden"),'no saved wallpaper is offered on an empty profile');
       assert.equal(await inspect("Boolean(r.querySelector('#oneGoogleBar, #oneGoogleBarScrim, cr-most-visited, ntp-action-chips, ntp-modules'))"),false,'new tabs contain only the search surface and artwork controls');
-      assert.equal(await inspect("Boolean(r.querySelector('ntp-searchbox')?.shadowRoot?.querySelector('#voiceSearchButton, #lensSearchButton, #composeButton, [slot=contextual-entrypoint]'))"),false,'search has no extra actions');
+      assert.equal(await inspect("Boolean(r.querySelector('#searchboxContainer')?.getClientRects().length)"),false,'home has no central search bar');
       if(mode==='--existing-yellow') {
         assert.equal(await inspect('m?.selectedIndex'),3);
         assert.equal(await inspect("r.querySelector('.browsr-artwork-picker input:checked').value"),'Yellow');
@@ -134,10 +138,7 @@ try {
         await labels('dragged');
         await dispatch('mouseReleased',Math.max(1,x-240),y);
         assert.ok(dark.sky[2]>dark.sky[0]+12 && dark.sky[0]<105,'sun drag enters moonlight '+JSON.stringify(dark));
-        const inputFocused=await inspect("(()=>{const box=r.querySelector('ntp-searchbox');const el=box?.shadowRoot?.querySelector('cr-searchbox-input')?.shadowRoot?.querySelector('input:not([type=file]),textarea');if(!el)return false;el.focus();return true})()");
-        assert.ok(inputFocused);
-        await tab.send('Input.insertText',{text:'meadow search'});
-        assert.equal(await inspect("r.querySelector('ntp-searchbox').shadowRoot.querySelector('cr-searchbox-input').shadowRoot.querySelector('input:not([type=file]),textarea').value"),'meadow search');
+
       }
       if (route === 'new-tab-page') {
         const {targetInfos} = await browser.send('Target.getTargets', {filter:[{type:'iframe'}]});

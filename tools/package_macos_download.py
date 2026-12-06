@@ -1,5 +1,6 @@
 """Package a native Browsr.app, preserving its signed framework and helper bundles."""
 import argparse
+from tools.distribution_source import archive_source
 from contextlib import contextmanager
 import hashlib
 from pathlib import Path
@@ -26,6 +27,13 @@ def identity(app):
         raise ValueError("Expected the Browsr macOS application identity")
     if info.get("CFBundleDisplayName", info.get("CFBundleName")) != "Browsr":
         raise ValueError("The application must display the Browsr product name")
+    icon_file = info.get("CFBundleIconFile")
+    resources = app / "Contents/Resources"
+    if (icon_file != "app.icns" or info.get("CFBundleIconName") != "AppIcon" or
+            not (resources / icon_file).is_file()):
+        raise ValueError("The Browsr application icon is missing or misconfigured")
+    if not (resources / "Assets.car").is_file():
+        raise ValueError("The Browsr asset catalog is missing")
     exe = info["CFBundleExecutable"]
     if exe != "Browsr":
         raise ValueError("Invalid CFBundleExecutable")
@@ -45,6 +53,12 @@ def identity(app):
     if (nested_info.get("CFBundleIdentifier") != BUNDLE_ID + ".ArcImporter" or
             nested_info.get("CFBundleExecutable") != helper_name or not (helper / "MacOS" / helper_name).is_file()):
         raise ValueError("The macOS Arc importer identity is incomplete")
+    helper_icon = helper / "Resources/app.icns"
+    if (nested_info.get("CFBundleIconFile") != "app.icns" or
+            not helper_icon.is_file()):
+        raise ValueError("The Arc importer application icon is missing")
+    if helper_icon.read_bytes() != (resources / icon_file).read_bytes():
+        raise ValueError("The Arc importer application icon does not match Browsr")
     for path in (app / "Contents").rglob("*"):
         if path.is_symlink() or not path.is_file() or path == app / "Contents/MacOS" / exe:
             continue
@@ -100,9 +114,9 @@ def package(app, output, signing_identity=None, notary_profile=None):
         command("ditto", app, stage / "Browsr.app")
         (stage / "Applications").symlink_to("/Applications")
         rev = command("git", "-C", ROOT, "rev-parse", "HEAD")
-        command("git", "-C", ROOT, "archive", "--format=zip", "--output", stage / "Browsr-source.zip", rev)
+        archive_source(ROOT, stage / "Browsr-source.zip")
         (stage / "Read me.txt").write_text(f"Drag Browsr to Applications and open it.\n\n"
-            f"Browsr source: https://github.com/YuvrajKashyap/browser/tree/{rev}\n"
+            f"Browsr base revision: https://github.com/YuvrajKashyap/browser/tree/{rev}\n"
             f"Chromium source: https://chromium.googlesource.com/chromium/src/+/"
             f"{(ROOT/'CHROMIUM_REVISION').read_text().strip()}\n"
             "Chromium notices are available at chrome://credits.\n", encoding="utf-8")

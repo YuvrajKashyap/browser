@@ -11,6 +11,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 
 const [, , exe, scratch] = process.argv;
 const checkClose = process.argv.includes('--live-archive');
+const privateKeys = process.argv.includes('--private-keys');
 const headless = process.argv.includes('--headless');
 assert.ok(!headless || !checkClose, 'Live keyboard checks require a visible synthetic window');
 assert.ok(exe && scratch, 'Supply the Browsr executable and a scratch directory');
@@ -86,7 +87,8 @@ function verify(library) {
                    {archivedAt: 321.125, reason: 'manual', space: 'b'});
 }
 
-const child = spawn(path.resolve(exe), [...(headless ? ['--headless=new'] : []), '--user-data-dir=' + profile, '--remote-debugging-port=0',
+const child = spawn(path.resolve(exe), [...(headless ? ['--headless=new'] : []),
+  ...(privateKeys ? ['--enable-features=NetworkServiceInProcess2'] : []), '--user-data-dir=' + profile, '--remote-debugging-port=0',
   '--no-first-run', '--no-default-browser-check', '--browsr-import-workspace', '--browsr-import-launcher', 'about:blank'], {stdio: 'ignore'});
 const closed = once(child, 'exit');
 let socket;
@@ -120,7 +122,7 @@ try {
     const targets = async () => (await fetch('http://127.0.0.1:' + port + '/json/list')).json();
     const keys = (title, action) => promisify(execFile)('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass',
       '-File', path.resolve('tests/arc_live_archive_smoke.ps1'), '-BrowserProcessId', String(child.pid),
-      '-ExpectedTitle', title, '-Action', action], {windowsHide:true, timeout:15000});
+      '-ExpectedTitle', title, '-Action', action, ...(privateKeys ? ['-PrivateKeys'] : [])], {windowsHide:true, timeout:25000});
     async function until(action) {
       const end = Date.now() + 20000;
       let failure;
@@ -165,9 +167,11 @@ try {
     await keys('*', 'Home');
     await keys('*', 'Library');
     const manager = await until(async () => {
-      const target = (await targets()).find(t => t.url === 'chrome://bookmarks/?id=' + library.id &&
+      const pages = await targets();
+      const target = pages.find(t => t.url === 'chrome://bookmarks/?id=' + library.id &&
                                                  t.title && !t.title.startsWith('chrome://'));
-      assert.ok(target); return target;
+      assert.ok(target, 'Library did not open the expected folder. Active fixture URLs: ' +
+        JSON.stringify(pages.filter(t => t.type === 'page').map(t => t.url))); return target;
     });
     const page = new WebSocket(manager.webSocketDebuggerUrl);
     await once(page, 'open', {signal: AbortSignal.timeout(5000)});

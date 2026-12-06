@@ -25,7 +25,7 @@ from PIL import Image, ImageDraw, ImageGrab
 from tools.arc_transfer import prepare_profile
 
 
-def make_profile(root, port, audio_today=False, *, empty_space=False):
+def make_profile(root, port, audio_today=False, *, empty_space=False, shelf_reference=False):
     source = root / "arc"
     cache = source / "SidebarItemsFaviconCache"
     cache.mkdir(parents=True)
@@ -43,6 +43,9 @@ def make_profile(root, port, audio_today=False, *, empty_space=False):
         ImageDraw.Draw(icon).text((7, 7), str(i + 1), fill="white")
         icon.save(cache / hashlib.md5(key.encode(), usedforsecurity=False).hexdigest(), format="PNG")
     tint = (35, 58, 159) if empty_space else (52, 105, 60)
+    if shelf_reference:
+        from tests.arc_pointer_feedback import REFERENCE_SPACES
+        tint = (50, 41, 71)
     spaces = []
     for i, symbol in enumerate(["🌍", "💼", "🎓", "💵", "💸", "⌛", "🎥"]):
         style = {"iconType": {"emoji_v2": symbol}, "windowTheme": {"primaryColorPalette": {
@@ -53,7 +56,8 @@ def make_profile(root, port, audio_today=False, *, empty_space=False):
                 "blendedSingleColor": {"_0": {"color": color, "translucencyStyle": "light",
                     "modifiers": {"intensityFactor": .10, "overlay": "grain", "noiseFactor": 0}}}
             }}}}}}
-        spaces.extend([f"s{i + 1}", {"title": f"Space {i + 1}", "customInfo": style,
+        title = REFERENCE_SPACES[i] if shelf_reference else f"Space {i + 1}"
+        spaces.extend([f"s{i + 1}", {"title": title, "customInfo": style,
                                       "containerIDs": (["pinned", "pins", "unpinned", "today-list"] if today else ["pinned", "pins"]) if i == 2 else []}])
     sidebar = {"sidebar": {"containers": [{"spaces": spaces, "items": items,
                                            "topAppsContainerIDs": [None, "grid"]}]}}
@@ -87,6 +91,19 @@ def windows(pid):
 
     user32.EnumWindows(visit, 0)
     return found
+
+
+def require_private_desktop():
+    user32 = ctypes.windll.user32
+    user32.GetThreadDesktop.restype = wintypes.HANDLE
+    desktop = user32.GetThreadDesktop(ctypes.windll.kernel32.GetCurrentThreadId())
+    name = ctypes.create_unicode_buffer(256)
+    needed = wintypes.DWORD()
+    if not user32.GetUserObjectInformationW(wintypes.HANDLE(desktop), 2, name,
+                                             ctypes.sizeof(name), ctypes.byref(needed)):
+        raise ctypes.WinError()
+    if not name.value.startswith("BrowsrFixture"):
+        raise RuntimeError("--private-capture must run through tests.private_desktop")
 
 
 def print_window(hwnd):
@@ -139,11 +156,15 @@ def visible_window(hwnd):
     user32.GetForegroundWindow.restype = wintypes.HWND
     user32.GetAncestor.restype = wintypes.HWND
     user32.WindowFromPoint.restype = wintypes.HWND
+    visible_window.last_failure = None
+    def rejected(reason):
+        visible_window.last_failure = reason
+        return None
     bounds = wintypes.RECT()
     result = ctypes.windll.dwmapi.DwmGetWindowAttribute(
         hwnd, 9, ctypes.byref(bounds), ctypes.sizeof(bounds))
     if result:
-        return None
+        return rejected(f"DwmGetWindowAttribute failed with HRESULT {result}")
     # Windows extends a maximized frame beyond the monitor's work area for
     # resizing. Those invisible pixels may belong to the shell or another
     # monitor. Limit the fallback to the actual visible work area.
@@ -155,28 +176,35 @@ def visible_window(hwnd):
     user32.MonitorFromWindow.restype = wintypes.HANDLE
     monitor = wintypes.HANDLE(user32.MonitorFromWindow(hwnd, 2))
     if not monitor or not user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
-        return None
+        return rejected("Could not resolve the fixture monitor work area")
     bounds.left = max(bounds.left, info.work.left)
     bounds.top = max(bounds.top, info.work.top)
     bounds.right = min(bounds.right, info.work.right)
     bounds.bottom = min(bounds.bottom, info.work.bottom)
     if bounds.right <= bounds.left or bounds.bottom <= bounds.top:
-        return None
+        return rejected("The fixture has no exposed pixels inside its monitor work area")
 
     def owned():
         if user32.GetForegroundWindow() != hwnd.value:
-            return False
+            return "the fixture is not the foreground window"
         for x in range(bounds.left + 2, bounds.right - 1, 48):
             for y in range(bounds.top + 2, bounds.bottom - 1, 48):
                 window = user32.WindowFromPoint(wintypes.POINT(x, y))
                 if user32.GetAncestor(wintypes.HWND(window), 2) != hwnd.value:
-                    return False
-        return True
-    if not owned():
+                    return f"screen point ({x}, {y}) is not owned by the fixture root window"
         return None
+    reason = owned()
+    if reason:
+        return rejected(reason)
     image = ImageGrab.grab(bbox=(bounds.left, bounds.top, bounds.right, bounds.bottom),
                            all_screens=True)
-    return image if owned() else None
+    expected_size = (bounds.right - bounds.left, bounds.bottom - bounds.top)
+    if image.size != expected_size:
+        return rejected(f"screen capture returned {image.size}, expected exposed bounds {expected_size}")
+    reason = owned()
+    if reason:
+        return rejected(reason)
+    return image
 
 
 def is_painted(image, dpi):
@@ -188,7 +216,8 @@ def is_painted(image, dpi):
     page = image.crop((image.width // 2, image.height // 3,
                        image.width * 3 // 4, image.height * 2 // 3)).resize((32, 32))
     tile_pixels = sum(count for count, color in colors
-                      if all(abs(a-b) < 14 for a, b in zip(color, (66, 115, 73))))
+                      if any(all(abs(a-b) < 14 for a, b in zip(color, expected))
+                             for expected in ((66, 115, 73), (64, 55, 83))))
     return (len(colors) > 32 and tile_pixels > 600 and
             dict((color, count) for count, color in page.getcolors(1024)).get((16, 26, 42), 0) > 850)
 
@@ -249,18 +278,24 @@ class FixturePage(BaseHTTPRequestHandler):
         pass
 
 
-def capture(executable, output, audio_today=False, sidebar_input=False):
+def capture(executable, output, audio_today=False, sidebar_input=False, pointer_only=False,
+            private_capture=False, resize_only=False):
     output.mkdir()
     user32 = ctypes.windll.user32
     user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
+    if private_capture:
+        require_private_desktop()
+        if sidebar_input or pointer_only:
+            raise ValueError("Private capture cannot run physical pointer checks")
     with ThreadingHTTPServer(("127.0.0.1", 0), FixturePage) as server, tempfile.TemporaryDirectory() as temp:
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        profile = make_profile(Path(temp), server.server_port, audio_today)
+        profile = make_profile(Path(temp), server.server_port, audio_today, shelf_reference=pointer_only or sidebar_input)
         # Use the silent output device. --mute-audio zeros the samples before
         # Chromium can recognize the stream as audible and show its native icon.
         audio_args = ["--autoplay-policy=no-user-gesture-required", "--disable-audio-output"] if audio_today else []
         expected_title = "Browsr visual fixture /site/" + ("21" if audio_today else "8")
-        proc = subprocess.Popen([executable, *audio_args, "--user-data-dir=" + str(profile), "--browsr-import-workspace", "--browsr-import-launcher",
+        network_args = ["--enable-features=NetworkServiceInProcess2"] if private_capture else []
+        proc = subprocess.Popen([executable, *audio_args, *network_args, "--user-data-dir=" + str(profile), "--browsr-import-workspace", "--browsr-import-launcher",
                                  "--no-first-run", "--no-default-browser-check", "--start-maximized", "about:blank"])
         try:
             until = time.monotonic() + 60
@@ -273,47 +308,68 @@ def capture(executable, output, audio_today=False, sidebar_input=False):
             else:
                 raise RuntimeError("The browser did not select the expected synthetic tab in the imported window")
             hwnd, title = match
-            # Windows may keep a previous test or shell in front. Focus only
-            # the newly launched fixture before requesting its visible pixels.
-            focus = Path(__file__).with_name("focus_fixture_window.ps1")
-            command = (". $env:BROWSR_FOCUS_HELPER; "
-                       "$end=(Get-Date).AddSeconds(8); do { "
-                       "if ([BrowsrFixtureFocus]::Select([IntPtr][long]$env:BROWSR_HWND, "
-                       "[uint32]$env:BROWSR_FIXTURE_PID)) { exit 0 }; Start-Sleep -Milliseconds 150 "
-                       "} while ((Get-Date) -lt $end); exit 1")
-            activation_env = dict(os.environ, BROWSR_FOCUS_HELPER=str(focus),
-                                  BROWSR_HWND=str(hwnd), BROWSR_FIXTURE_PID=str(proc.pid))
-            subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
-                            "-Command", command], timeout=30, check=True, env=activation_env)
+            if not private_capture:
+                # On the physical desktop, focus only the newly launched
+                # disposable fixture before requesting screen pixels.
+                focus = Path(__file__).with_name("focus_fixture_window.ps1")
+                command = (". $env:BROWSR_FOCUS_HELPER; "
+                           "$end=(Get-Date).AddSeconds(8); do { "
+                           "if ([BrowsrFixtureFocus]::Select([IntPtr][long]$env:BROWSR_HWND, "
+                           "[uint32]$env:BROWSR_FIXTURE_PID)) { exit 0 }; Start-Sleep -Milliseconds 150 "
+                           "} while ((Get-Date) -lt $end); exit 1")
+                activation_env = dict(os.environ, BROWSR_FOCUS_HELPER=str(focus),
+                                      BROWSR_HWND=str(hwnd), BROWSR_FIXTURE_PID=str(proc.pid))
+                subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                                "-Command", command], timeout=30, check=True, env=activation_env)
+            if pointer_only:
+                from tests.arc_pointer_feedback import check
+                check(hwnd, proc.pid, output)
+                return
             dpi = user32.GetDpiForWindow(wintypes.HWND(hwnd))
             deadline = time.monotonic() + 25
             prior = None
+            focus_retries = 0
             while time.monotonic() < deadline:
                 image = print_window(hwnd)
                 if prior is None and not (output / "window-debug.png").exists():
                     image.save(output / "window-debug.png")
-                if not is_painted(image, dpi):
+                if not private_capture and not is_painted(image, dpi):
                     visible = visible_window(hwnd)
                     if visible is not None:
                         image = visible
+                    elif (visible_window.last_failure == "the fixture is not the foreground window"
+                          and focus_retries < 2):
+                        focus_retries += 1
+                        subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                                        "-Command", command], timeout=30, check=True,
+                                       env=activation_env)
                 if is_painted(image, dpi):
                     # Inspect a stable frame after fonts, icons and layout settle.
                     sample = image.resize((160, 90)).tobytes()
                     if sample == prior:
                         break
                     prior = sample
+                else:
+                    # Stability requires consecutive frames that both contain
+                    # the expected page and sidebar paint.
+                    prior = None
                 time.sleep(0.5)
             else:
-                raise RuntimeError("No stable capture containing both the painted sidebar and fixture page")
+                reason = getattr(visible_window, "last_failure", None)
+                detail = f"; last screen fallback attempt: {reason}" if reason else ""
+                raise RuntimeError("No stable capture containing both the painted sidebar and fixture page" + detail)
             image.save(output / "window.png")
             crop_width = round(240 * dpi / 96)
             image.crop((0, 0, crop_width, image.height)).save(output / "sidebar.png")
             (output / "capture.json").write_text(json.dumps({"title": title, "dpi": dpi,
                 "pixels": list(image.size), **frame_measurements(image), "space": 3, "selected": "Today media 7" if audio_today else "favorite-8"}, indent=2), encoding="utf-8")
-            if sidebar_input:
+            if sidebar_input or resize_only:
+                if sidebar_input:
+                    from tests.arc_pointer_feedback import check
+                    check(hwnd, proc.pid, output)
                 subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                                 str(Path(__file__).with_name("arc_sidebar_input.ps1")),
-                                str(proc.pid), str(output.resolve())], check=True, timeout=80)
+                                str(proc.pid), str(output.resolve())], check=True, timeout=80, creationflags=subprocess.CREATE_NO_WINDOW)
         finally:
             for hwnd, title in windows(proc.pid):
                 user32.PostMessageW(hwnd, 0x0010, 0, 0)
@@ -331,5 +387,12 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--audio-today", action="store_true", help="Capture an actively playing Today tab with silent output")
     parser.add_argument("--sidebar-input", action="store_true", help="Verify footer tooltip and resize the twelve imported Favorites")
+    parser.add_argument('--resize-only', action='store_true', help='Check sidebar resizing without hover checks')
+    parser.add_argument('--pointer-only', action='store_true', help='Check hover targets independently of page capture')
+    parser.add_argument('--private-capture', action='store_true',
+                        help='Capture only on tests.private_desktop with in-process local networking')
     args = parser.parse_args()
-    capture(args.executable.resolve(strict=True), args.output, args.audio_today, args.sidebar_input)
+    if args.private_capture and args.pointer_only:
+        parser.error('--private-capture cannot be combined with --pointer-only')
+    capture(args.executable.resolve(strict=True), args.output, args.audio_today,
+            args.sidebar_input, args.pointer_only, args.private_capture, args.resize_only)

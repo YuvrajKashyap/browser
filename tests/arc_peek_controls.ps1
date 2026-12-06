@@ -1,5 +1,5 @@
 param([Parameter(Mandatory)][int]$BrowserProcessId,
-      [Parameter(Mandatory)][ValidateSet("Dismiss", "Promote")][string]$Action)
+      [Parameter(Mandatory)][ValidateSet("Dismiss", "Promote", "Split")][string]$Action)
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "focus_fixture_window.ps1")
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms
@@ -13,13 +13,23 @@ public static class PeekSmokeFocus {
 "@
 $uia = [System.Windows.Automation.AutomationElement]
 $owned = New-Object System.Windows.Automation.PropertyCondition($uia::ProcessIdProperty, $BrowserProcessId)
-$label = New-Object System.Windows.Automation.PropertyCondition($uia::NameProperty, "Open in tab")
+$buttonName = if ($Action -eq "Split") { "Open in split" } else { "Open in tab" }
+$label = New-Object System.Windows.Automation.PropertyCondition($uia::NameProperty, $buttonName)
 $deadline = (Get-Date).AddSeconds(12)
 do {
     foreach ($window in $uia::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $owned)) {
         $button = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $label)
         if (-not $button) { continue }
-        if ($Action -eq "Promote") {
+        if ($Action -eq "Dismiss" -and $env:BROWSR_PRIVATE_FIXTURE -eq "1") {
+            # SendKeys targets the active input desktop. On the never-activated
+            # fixture desktop, invoke the named close control through UIA.
+            $closeLabel = New-Object System.Windows.Automation.PropertyCondition($uia::NameProperty, "Close Peek")
+            $closeButton = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $closeLabel)
+            if (-not $closeButton) { continue }
+            $closeButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            exit 0
+        }
+        if ($Action -in "Promote","Split") {
             $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
         } else {
             [uint32]$owner = 0

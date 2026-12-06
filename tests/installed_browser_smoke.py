@@ -62,8 +62,9 @@ def verify(receipt, scratch):
                     }
                     $link = (New-Object -ComObject WScript.Shell).CreateShortcut($env:BROWSR_SHORTCUT)
                     if ($link.TargetPath -ne $env:BROWSR_EXE -or
+                        $link.IconLocation -ne ($env:BROWSR_EXE + ',0') -or
                         $link.Arguments -ne ('--user-data-dir="' + $env:BROWSR_PROFILE + '" --no-default-browser-check --no-first-run' + $env:BROWSR_IMPORT_ARGS)) {
-                        throw 'The shortcut does not select the deployed program and intended profile'
+                        throw 'The shortcut does not select the deployed program icon and intended profile'
                     }
                 """, BROWSR_PID=browser.pid, BROWSR_DLL=chrome_dll, BROWSR_EXE=exe,
                       BROWSR_SHORTCUT=shortcut, BROWSR_PROFILE=receipt["profile"],

@@ -146,8 +146,9 @@ def make_shortcut(link, exe, profile, destination, import_pending):
         $link.Description = 'Browsr web browser'
         $link.Save()
         $check = $shell.CreateShortcut($env:BROWSR_LNK)
-        if ($check.TargetPath -ne $link.TargetPath -or $check.Arguments -ne $link.Arguments) {
-            throw 'Shortcut verification failed'
+        if ($check.TargetPath -ne $link.TargetPath -or $check.Arguments -ne $link.Arguments -or
+            $check.IconLocation -ne ($env:BROWSR_BIN + ',0')) {
+            throw 'Shortcut target, arguments, or Browsr app icon verification failed'
         }
     """, BROWSR_EXISTING=link, BROWSR_DEST=destination, BROWSR_LNK=temp_link,
           BROWSR_BIN=exe, BROWSR_LAUNCH_ARGS=workspace_launch_arguments(profile, import_pending))

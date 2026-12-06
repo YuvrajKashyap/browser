@@ -8,10 +8,12 @@ import subprocess
 import tempfile
 import zipfile
 
+from tools.distribution_source import archive_source
 from tools.install_windows import digest, full_path, version_of
 
 
 ROOT = Path(__file__).resolve().parents[1]
+INSTALLER_ICON = ROOT / "src/branding/browsr.ico"
 BOOTSTRAP = ("install_windows.py", "windows_browser_registration.py", "windows_shortcut_identity.py",
              "windows_uninstall_registration.py")
 
@@ -29,6 +31,12 @@ def append_runtime(bundle, installed, manifest):
                 out.write(block)
         if checksum.hexdigest() != record["sha256"] or source.stat().st_size != record["bytes"]:
             raise ValueError(f"Installed file differs from receipt: {name}")
+
+
+def installer_icon_argument():
+    if not INSTALLER_ICON.is_file():
+        raise FileNotFoundError(f"Missing Browsr Windows installer icon: {INSTALLER_ICON}")
+    return f"/win32icon:{INSTALLER_ICON}"
 
 
 def package(receipt_file, output):
@@ -56,8 +64,7 @@ def package(receipt_file, output):
     with tempfile.TemporaryDirectory(dir=output) as temp:
         staging = Path(temp)
         corresponding = staging / "Browsr-source.zip"
-        subprocess.run(["git", "archive", "--format=zip", "--output", str(corresponding), rev],
-                       cwd=ROOT, check=True)
+        archive_source(ROOT, corresponding)
         archive = staging / target.name
         with zipfile.ZipFile(archive, "x", zipfile.ZIP_DEFLATED, compresslevel=3) as bundle:
             append_runtime(bundle, installed, inventory)
@@ -72,7 +79,7 @@ def package(receipt_file, output):
             bundle.writestr("Browsr/Read me.txt", f"Extract the entire ZIP, then open Install Browsr.cmd.\r\n"
                             f"Open Browsr from Start after installation.\r\n\r\n"
                             f"Browser {version}\r\nRuntime {identity}\r\n"
-                            f"Browsr source: https://github.com/YuvrajKashyap/browser/tree/{rev}\r\n"
+                            f"Browsr base revision: https://github.com/YuvrajKashyap/browser/tree/{rev}\r\n"
                             f"Chromium source: https://chromium.googlesource.com/chromium/src/+/"
                             f"{(ROOT/'CHROMIUM_REVISION').read_text().strip()}\r\n"
                             "Build scripts, patches and notices are in source/Browsr-source.zip.\r\n"
@@ -89,6 +96,7 @@ def package(receipt_file, output):
         # commas here as resource-name separators). No extra installer runtime is needed.
         subprocess.run([compiler, "/nologo", "/target:winexe", "/platform:x64", "/optimize+",
                         "/reference:System.Windows.Forms.dll", "/reference:System.IO.Compression.dll",
+                        installer_icon_argument(),
                         f"/resource:{archive.name},Browsr.zip", f"/out:{setup.name}", metadata.name,
                         ROOT / "tools/distribution/windows_setup.cs"], cwd=staging, check=True)
         executable_installer = staging / setup.name
