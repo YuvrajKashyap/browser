@@ -1,0 +1,12 @@
+diff --git a/chrome/browser/ui/views/peek/peek_view.cc b/chrome/browser/ui/views/peek/peek_view.cc
+--- a/chrome/browser/ui/views/peek/peek_view.cc
++++ b/chrome/browser/ui/views/peek/peek_view.cc
+@@ -81,7 +81,7 @@
+ constexpr int kControlGap = 8;
+ constexpr int kControlTopInset = 14;
+ constexpr base::TimeDelta kPeekTransitionDuration = base::Milliseconds(180);
+-constexpr SkColor kScrim = SkColorSetA(SK_ColorBLACK, 0x73);
++constexpr SkColor kScrim = SkColorSetA(SK_ColorBLACK, 0x38);
+ 
+ }  // namespace
+ 
