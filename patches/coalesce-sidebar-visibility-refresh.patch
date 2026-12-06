@@ -1,0 +1,47 @@
+diff --git a/chrome/browser/ui/views/spaces/space_tab_visibility_controller.h b/chrome/browser/ui/views/spaces/space_tab_visibility_controller.h
+--- a/chrome/browser/ui/views/spaces/space_tab_visibility_controller.h
++++ b/chrome/browser/ui/views/spaces/space_tab_visibility_controller.h
+@@ -64,6 +64,7 @@
+       const TabStripSelectionChange& selection) override;
+ 
+  private:
++  void RunQueuedVisibilityUpdate();
+   void UpdateSubtree(views::View& parent);
+   void UpdateSpaceHeading();
+ 
+@@ -74,6 +75,7 @@
+   // Dev affordance; see stedding::kPinTabsForTesting.
+   void PinTabsForTesting();
+ 
++  bool visibility_update_queued_ = false;
+   std::set<tabs::TabHandle> empty_surfaces_;
+   const raw_ref<SpaceModel> model_;
+   const raw_ref<TabStripModel> tab_strip_model_;
+diff --git a/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc b/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc
+--- a/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc
++++ b/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc
+@@ -189,12 +189,21 @@
+       change.type() != TabStripModelChange::Type::kMoved) {
+     return;
+   }
+-  // The tab strip view is an observer too, and which of the two hears first is
+-  // not ours to decide; its TabView may not exist yet. One turn later it does.
++  // Collection notifications attach or move TabViews synchronously. Once
++  // observers finish, one scan sees the final tree for the whole batch.
++  if (visibility_update_queued_) {
++    return;
++  }
++  visibility_update_queued_ = true;
+   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+       FROM_HERE,
+-      base::BindOnce(&SpaceTabVisibilityController::UpdateTabVisibility,
++      base::BindOnce(&SpaceTabVisibilityController::RunQueuedVisibilityUpdate,
+                      weak_factory_.GetWeakPtr()));
+ }
+ 
++void SpaceTabVisibilityController::RunQueuedVisibilityUpdate() {
++  visibility_update_queued_ = false;
++  UpdateTabVisibility();
++}
++
+ }  // namespace spaces

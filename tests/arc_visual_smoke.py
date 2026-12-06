@@ -25,12 +25,13 @@ from PIL import Image, ImageDraw, ImageGrab
 from tools.arc_transfer import prepare_profile
 
 
-def make_profile(root, port, audio_today=False):
+def make_profile(root, port, audio_today=False, *, empty_space=False):
     source = root / "arc"
     cache = source / "SidebarItemsFaviconCache"
     cache.mkdir(parents=True)
     favorites = [f"favorite-{i + 1}" for i in range(12)]
-    pins = ["Portal", "Dashboard"]
+    pins = (["Learning", "Practice", "Source", "Tutorials", "Interview"] if empty_space
+            else ["Portal", "Dashboard"])
     items = ["grid", {"childrenIds": favorites}, "pins", {"childrenIds": pins}]
     today = [f"Today media {i + 1}" for i in range(8)] if audio_today else []
     if today:
@@ -41,10 +42,17 @@ def make_profile(root, port, audio_today=False):
         icon = Image.new("RGB", (32, 32), ((55 + 37 * i) % 256, (115 + 59 * i) % 256, 147))
         ImageDraw.Draw(icon).text((7, 7), str(i + 1), fill="white")
         icon.save(cache / hashlib.md5(key.encode(), usedforsecurity=False).hexdigest(), format="PNG")
+    tint = (35, 58, 159) if empty_space else (52, 105, 60)
     spaces = []
     for i, symbol in enumerate(["🌍", "💼", "🎓", "💵", "💸", "⌛", "🎥"]):
         style = {"iconType": {"emoji_v2": symbol}, "windowTheme": {"primaryColorPalette": {
-            "midTone": {"red": 52 / 255, "green": 105 / 255, "blue": 60 / 255}}}}
+            "midTone": dict(zip(("red", "green", "blue"), (v / 255 for v in tint)))}}}
+        if empty_space:
+            color = dict(style["windowTheme"]["primaryColorPalette"]["midTone"], alpha=1)
+            style["windowTheme"]["background"] = {"single": {"_0": {"style": {"color": {"_0": {
+                "blendedSingleColor": {"_0": {"color": color, "translucencyStyle": "light",
+                    "modifiers": {"intensityFactor": .10, "overlay": "grain", "noiseFactor": 0}}}
+            }}}}}}
         spaces.extend([f"s{i + 1}", {"title": f"Space {i + 1}", "customInfo": style,
                                       "containerIDs": (["pinned", "pins", "unpinned", "today-list"] if today else ["pinned", "pins"]) if i == 2 else []}])
     sidebar = {"sidebar": {"containers": [{"spaces": spaces, "items": items,
@@ -53,6 +61,9 @@ def make_profile(root, port, audio_today=False):
     window = {"id": "test-window", "focusedSpaceID": "s3", "sidebarMode": "anchored", "sidebarWidth": 222,
               "contents": {"splitViewState": {"focusedContentID": "pane", "windowContentIDs": ["pane"]},
                            "windowContentSidebarItemMap": {"keysToValues": ["pane", today[6] if today else "favorite-8"]}}}
+    if empty_space:
+        window["contents"] = {"splitViewState": {"windowContentIDs": []},
+                              "windowContentSidebarItemMap": {"keysToValues": []}}
     (source / "StorableWindows.json").write_text(json.dumps({"windows": [window]}), encoding="utf-8")
     profile = root / "browsr"
     prepare_profile(source, profile, None)

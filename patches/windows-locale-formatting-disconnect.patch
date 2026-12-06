@@ -1,0 +1,108 @@
+diff --git a/content/child/child_process_sandbox_support_impl_win.cc b/content/child/child_process_sandbox_support_impl_win.cc
+--- a/content/child/child_process_sandbox_support_impl_win.cc
++++ b/content/child/child_process_sandbox_support_impl_win.cc
+@@ -5,10 +5,10 @@
+ #include "content/child/child_process_sandbox_support_impl_win.h"
+ 
+ #include <string>
++#include <string_view>
+ #include <utility>
+ #include <vector>
+ 
+-#include "base/check_op.h"
+ #include "base/feature_list.h"
+ #include "base/notreached.h"
+ #include "content/public/child/child_thread.h"
+@@ -36,9 +36,16 @@
+     bool force_defaults) {
+   uint32_t lcid;
+   uint32_t first_day_of_week;
+-  CHECK(sandbox_support_->LcidAndFirstDayOfWeek(
+-      locale.Utf16(), default_language.Utf16(), force_defaults, &lcid,
+-      &first_day_of_week));
++  // The browser's Mojo thread can stop before its last renderer exits.
++  // A lost reply affects formatting only. Keep the sandboxed renderer on
++  // invariant data without querying the host directly.
++  if (!sandbox_support_.is_bound() ||
++      !sandbox_support_->LcidAndFirstDayOfWeek(locale.Utf16(),
++                                               default_language.Utf16(),
++                                               force_defaults, &lcid,
++                                               &first_day_of_week)) {
++    return {LOCALE_INVARIANT, 0};  // Blink numbers Sunday as zero.
++  }
+   return {lcid, first_day_of_week};
+ }
+ 
+@@ -52,9 +59,17 @@
+   std::u16string negative_sign;
+   uint32_t negnumber = 0;
+ 
+-  CHECK(sandbox_support_->DigitsAndSigns(
+-      lcid, force_defaults, &digit_substitution, &digits, &decimal, &thousand,
+-      &negative_sign, &negnumber));
++  if (!sandbox_support_.is_bound() ||
++      !sandbox_support_->DigitsAndSigns(lcid, force_defaults,
++                                        &digit_substitution, &digits, &decimal,
++                                        &thousand, &negative_sign, &negnumber)) {
++    digit_substitution = 1;  // Windows LOCALE_IDIGITSUBSTITUTION: ASCII digits.
++    digits.clear();
++    decimal = u".";
++    thousand = u",";
++    negative_sign = u"-";
++    negnumber = 1;  // Windows LOCALE_INEGNUMBER: leading minus.
++  }
+   init_data->digit_substitution = digit_substitution;
+   init_data->digits = blink::WebString(digits);
+   init_data->decimal = blink::WebString(decimal);
+@@ -69,8 +84,15 @@
+     bool force_defaults,
+     mojom::SandboxSupport::LcTypeStrings collection) {
+   std::vector<std::u16string> results;
+-  CHECK(sandbox_support_->LocaleStrings(lcid, force_defaults, collection,
+-                                        &results));
++  if (!sandbox_support_.is_bound() ||
++      !sandbox_support_->LocaleStrings(lcid, force_defaults, collection,
++                                       &results)) {
++    if (collection == mojom::SandboxSupport::LcTypeStrings::kAmPm) {
++      return {blink::WebString(u"AM"), blink::WebString(u"PM")};
++    }
++    // LocaleWin supplies built-in month and weekday names for an empty list.
++    return {};
++  }
+   std::vector<blink::WebString> ret;
+   ret.reserve(results.size());
+   for (const auto& str : results) {
+@@ -111,24 +133,32 @@
+                                                     LCTYPE type,
+                                                     bool force_defaults) {
+   mojom::SandboxSupport::LcTypeString wanted;
++  std::u16string_view invariant;
+   switch (type) {
+     case LOCALE_SSHORTDATE:
+       wanted = mojom::SandboxSupport::LcTypeString::kShortDate;
++      invariant = u"MM/dd/yyyy";
+       break;
+     case LOCALE_SYEARMONTH:
+       wanted = mojom::SandboxSupport::LcTypeString::kYearMonth;
++      invariant = u"yyyy MMMM";
+       break;
+     case LOCALE_STIMEFORMAT:
+       wanted = mojom::SandboxSupport::LcTypeString::kTimeFormat;
++      invariant = u"HH:mm:ss";
+       break;
+     case LOCALE_SSHORTTIME:
+       wanted = mojom::SandboxSupport::LcTypeString::kShortTime;
++      invariant = u"HH:mm";
+       break;
+     default:
+       NOTREACHED();
+   }
+   std::u16string str;
+-  CHECK(sandbox_support_->LocaleString(lcid, force_defaults, wanted, &str));
++  if (!sandbox_support_.is_bound() ||
++      !sandbox_support_->LocaleString(lcid, force_defaults, wanted, &str)) {
++    str = invariant;
++  }
+   return blink::WebString(std::move(str));
+ }
+ 

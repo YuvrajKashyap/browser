@@ -1,0 +1,302 @@
+--- a/chrome/browser/ui/views/spaces/space_switcher_view.cc
++++ b/chrome/browser/ui/views/spaces/space_switcher_view.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/ui/views/spaces/space_switcher_view.h"
++#include "chrome/browser/ui/views/spaces/space_theme_editor.h"
+ 
+ #include <array>
+ #include "base/strings/string_util.h"
+@@ -28,6 +29,7 @@
+ #include "base/strings/utf_string_conversions.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/spaces/space.h"
++#include "chrome/browser/ui/spaces/browsr_export_space.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "components/tabs/public/tab_interface.h"
+ #include "third_party/skia/include/core/SkColor.h"
+@@ -42,6 +44,7 @@
+ #include "ui/menus/simple_menu_model.h"
+ #include "ui/views/controls/menu/menu_runner.h"
+ #include "ui/views/controls/textfield/textfield.h"
++#include "ui/views/widget/widget.h"
+ #include "ui/gfx/geometry/rect_conversions.h"
+ #include "ui/gfx/geometry/transform.h"
+ #include "ui/views/layout/fill_layout.h"
+@@ -133,28 +136,12 @@
+     "\xF0\x9F\x8E\xB5",  // note
+ });
+ 
+-// The colour swatch drawn beside a colour's name in the context menu.
+-constexpr int kSwatchSize = 16;
+-
+-class SwatchSource : public gfx::CanvasImageSource {
+- public:
+-  explicit SwatchSource(SkColor color)
+-      : gfx::CanvasImageSource(gfx::Size(kSwatchSize, kSwatchSize)),
+-        color_(color) {}
+-  void Draw(gfx::Canvas* canvas) override {
+-    cc::PaintFlags flags;
+-    flags.setAntiAlias(true);
+-    flags.setColor(color_);
+-    canvas->DrawCircle(gfx::PointF(kSwatchSize / 2.0f, kSwatchSize / 2.0f),
+-                       kSwatchSize / 2.0f - 1, flags);
+-  }
+-
+- private:
+-  const SkColor color_;
+-};
+-
+ // Command ids: the icon choices occupy a block, then the rest.
+-constexpr int kFirstIconCommand = 100;
++constexpr int kChooseIcon = 110;
++constexpr int kEditTheme = 112;
++constexpr int kOrganizeSpace = 113;
++constexpr int kExportSpace = 114;
++constexpr int kExportDestinationBase = 200000;
+ constexpr int kNewSpaceCommand = 148;
+ constexpr int kNewFolder = 210;
+ constexpr int kUnfileTab = 211;
+@@ -172,8 +159,8 @@
+ }
+ constexpr int kFolderActionBase = 100000;
+ enum FolderAction { kMoveTo, kRename, kNewChild, kActionCount };
+-constexpr int kMoveTabHereCommand = 149;
+-constexpr int kFirstColorCommand = 150;
++constexpr int kMoveTabDestinationBase = 300000;
++
+ constexpr int kRenameSpaceCommand = 199;
+ constexpr int kRemoveSpaceCommand = 200;
+ constexpr int kMoveSpaceLeftCommand = 201;
+@@ -460,6 +447,19 @@
+     menu_model_->AddItem(IDC_NEW_TAB, u"New Tab");
+     menu_model_->AddItem(kNewSpaceCommand, u"New Space");
+     if (!browser_->GetProfile()->IsOffTheRecord()) AddFolderActions();
++    organize_menu_ = std::make_unique<ui::SimpleMenuModel>(this);
++    organize_menu_->AddItem(kMoveSpaceLeftCommand, u"Move Space Left");
++    organize_menu_->AddItem(kMoveSpaceRightCommand, u"Move Space Right");
++    move_destinations_.clear();
++    for (const auto& space : model_->spaces()) {
++      if (space->id() == model_->active_id()) continue;
++      if (move_destinations_.empty())
++        organize_menu_->AddSeparator(ui::NORMAL_SEPARATOR);
++      int command = kMoveTabDestinationBase + static_cast<int>(move_destinations_.size());
++      organize_menu_->AddItem(command, u"Move Current Tab to " + model_->DisplayName(space->id()));
++      move_destinations_.push_back(space->id());
++    }
++    menu_model_->AddSubMenu(kOrganizeSpace, u"Organize Spaces", organize_menu_.get());
+     menu_model_->AddItem(IDC_NEW_WINDOW, u"New Window");
+   }
+   const auto* anchor = library ? icon_row_->children().front().get()
+@@ -535,36 +535,30 @@
+   menu_space_ = it->second;
+ 
+   menu_model_ = std::make_unique<ui::SimpleMenuModel>(this);
+-  // Each icon with the word it stands for: a bare emoji in a menu row reads
+-  // as a mistake.
+-  static constexpr auto kIconNames = std::to_array<const char16_t*>(
+-      {u"Home", u"Work", u"Study", u"Design", u"Research", u"Music"});
+-  for (size_t i = 0; i < kIconChoices.size(); ++i) {
+-    menu_model_->AddItem(
+-        kFirstIconCommand + static_cast<int>(i),
+-        base::UTF8ToUTF16(std::string(kIconChoices.at(i))) + u"   " +
+-            kIconNames.at(i));
+-  }
++  menu_model_->AddTitle(u"Space Context Menu");
++  menu_model_->AddItem(kChooseIcon, u"Change Space Icon...");
++  menu_model_->AddItem(kRenameSpaceCommand, u"Rename Space...");
++  menu_model_->AddItem(kEditTheme, u"Edit Theme Color...");
+   menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
+-  menu_model_->AddItem(kMoveTabHereCommand, u"Move Current Tab Here");
++  if (!browser_->GetProfile()->IsOffTheRecord())
++    menu_model_->AddItem(kNewFolder, u"New Folder");
++  export_destinations_.clear();
++  export_menu_ = std::make_unique<ui::SimpleMenuModel>(this);
++  if (!browser_->GetProfile()->IsOffTheRecord()) {
++    for (const auto& space : model_->spaces()) {
++      if (space->id() == *menu_space_) continue;
++      int command = kExportDestinationBase + static_cast<int>(export_destinations_.size());
++      export_menu_->AddItem(command, model_->DisplayName(space->id()));
++      export_destinations_.push_back(space->id());
++    }
++    if (!export_destinations_.empty()) {
++      menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
++      menu_model_->AddSubMenu(kExportSpace,
++          u"Export “" + model_->DisplayName(*menu_space_) + u"” into Folder",
++          export_menu_.get());
++    }
++  }
+   menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
+-  static constexpr auto kColorNames = std::to_array<const char16_t*>({
+-      u"Slate", u"Plum", u"Moss", u"Clay", u"Rose"});
+-  for (size_t i = 0; i < kNewSpaceColors.size(); ++i) {
+-    // A swatch of the colour beside its name.
+-    const SkColor color = kNewSpaceColors.at(i);
+-    menu_model_->AddItemWithIcon(
+-        kFirstColorCommand + static_cast<int>(i), kColorNames.at(i),
+-        // A plain image, not a generator: Cocoa's menu controller refuses
+-        // generator-backed icons (NOTREACHED), and a swatch has no theme
+-        // dependence anyway.
+-        ui::ImageModel::FromImageSkia(
+-            gfx::CanvasImageSource::MakeImageSkia<SwatchSource>(color)));
+-  }
+-  menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
+-  menu_model_->AddItem(kMoveSpaceLeftCommand, u"Move Space Left");
+-  menu_model_->AddItem(kMoveSpaceRightCommand, u"Move Space Right");
+-  menu_model_->AddItem(kRenameSpaceCommand, u"Rename Space");
+   menu_model_->AddItem(kRemoveSpaceCommand, u"Delete Space");
+ 
+   menu_runner_ = std::make_unique<views::MenuRunner>(
+@@ -575,6 +569,20 @@
+ 
+ void SpaceSwitcherView::ExecuteCommand(int command_id, int event_flags) {
+   if (!menu_space_) {
++    if (command_id >= kMoveTabDestinationBase) {
++      size_t index = static_cast<size_t>(command_id - kMoveTabDestinationBase);
++      if (index < move_destinations_.size() && IsCommandIdEnabled(command_id)) {
++        auto target = move_destinations_[index];
++        auto* tab = browser_->GetTabStripModel()->GetActiveTab();
++        model_->SetSpaceForTab(tab, target);
++        model_->SetActiveSpace(target);
++      }
++      return;
++    }
++    if (command_id == kMoveSpaceLeftCommand || command_id == kMoveSpaceRightCommand) {
++      model_->MoveSpace(model_->active_id(), command_id == kMoveSpaceRightCommand);
++      return;
++    }
+     if (IsArchiveOption(command_id)) {
+       browser_->GetProfile()->GetPrefs()->SetInteger(tabs::kBrowsrAutoArchiveHours,
+           kArchiveIntervals[command_id - kArchiveOption].hours);
+@@ -616,16 +624,30 @@
+     }
+     return;
+   }
+-  if (command_id == kMoveTabHereCommand) {
+-    if (tabs::TabInterface* const tab =
+-            browser_->GetTabStripModel()->GetActiveTab()) {
+-      model_->SetSpaceForTab(tab, *menu_space_);
+-      model_->SetActiveSpace(*menu_space_);
+-    }
+-    return;
+-  }
+-  if (command_id == kMoveSpaceLeftCommand || command_id == kMoveSpaceRightCommand) {
+-    model_->MoveSpace(*menu_space_, command_id == kMoveSpaceRightCommand);
++  if (command_id == kNewFolder) {
++    model_->SetActiveSpace(*menu_space_);
++    BeginFolderName({}, {}, u"New Folder");
++    return;
++  }
++  if (command_id >= kExportDestinationBase) {
++    size_t index = static_cast<size_t>(command_id - kExportDestinationBase);
++    if (index < export_destinations_.size())
++      ExportSpaceToFolder(&*browser_, *menu_space_, export_destinations_[index]);
++    return;
++  }
++  if (command_id == kEditTheme) {
++    ShowSpaceThemeEditor(this, browser_.get(), *menu_space_);
++    return;
++  }
++  if (command_id == kChooseIcon) {
++    if (const auto* space = model_->GetSpace(*menu_space_)) {
++      BeginRename(*menu_space_);
++      editing_icon_ = true;
++      rename_field_->GetViewAccessibility().SetName(u"Space icon");
++      rename_field_->SetText(base::UTF8ToUTF16(space->icon()));
++      rename_field_->SelectAll(false);
++      GetWidget()->ShowEmojiPanel();
++    }
+     return;
+   }
+   if (command_id == kRenameSpaceCommand) {
+@@ -636,17 +658,7 @@
+     model_->RemoveSpace(*menu_space_);
+     return;
+   }
+-  if (command_id >= kFirstColorCommand && command_id < kRenameSpaceCommand) {
+-    const size_t choice = static_cast<size_t>(command_id - kFirstColorCommand);
+-    if (choice < kNewSpaceColors.size()) {
+-      model_->SetSpaceColor(*menu_space_, kNewSpaceColors.at(choice));
+-    }
+-    return;
+-  }
+-  const size_t choice = static_cast<size_t>(command_id - kFirstIconCommand);
+-  if (choice < kIconChoices.size()) {
+-    model_->SetSpaceIcon(*menu_space_, std::string(kIconChoices.at(choice)));
+-  }
++
+ }
+ 
+ bool SpaceSwitcherView::IsCommandIdChecked(int command_id) const {
+@@ -658,11 +670,17 @@
+ bool SpaceSwitcherView::IsCommandIdEnabled(int command_id) const {
+   if (command_id == kArchiveMenu || IsArchiveOption(command_id)) return true;
+   if (!menu_space_) {
+-    if (command_id == kMoveFolderMenu || command_id == kUnfileTab ||
+-        (command_id >= kFolderActionBase &&
++    if (command_id == kOrganizeSpace) return model_->size() > 1;
++    if (command_id == kMoveSpaceLeftCommand || command_id == kMoveSpaceRightCommand) {
++      const auto& spaces = model_->spaces();
++      return model_->active_id() != (command_id == kMoveSpaceLeftCommand
++                                         ? spaces.front()->id() : spaces.back()->id());
++    }
++    if (command_id >= kMoveTabDestinationBase || command_id == kMoveFolderMenu ||
++        command_id == kUnfileTab || (command_id >= kFolderActionBase &&
+          (command_id - kFolderActionBase) % kActionCount == kMoveTo)) {
+       const auto* tab = browser_->GetTabStripModel()->GetActiveTab();
+-      return tab && !tab->IsPinned();
++      return tab && !tab->IsPinned() && !SpaceModel::IsEmptySpaceSurface(tab);
+     }
+     if ((command_id >= kNewFolder && command_id <= kChildFolderMenu) ||
+         command_id >= kFolderActionBase) return true;
+@@ -677,14 +695,6 @@
+   // The last Space cannot be deleted: a window must always have one.
+   if (command_id == kRemoveSpaceCommand) {
+     return model_->size() > 1 && *menu_space_ != model_->active_id();
+-  }
+-  if (command_id == kMoveTabHereCommand) {
+-    // Pinned tabs are the essentials row and are in every Space already, so
+-    // there is nowhere to move one to.
+-    tabs::TabInterface* const tab =
+-        browser_->tab_strip_model()->GetActiveTab();
+-    return menu_space_ && tab && !tab->IsPinned() &&
+-           const_cast<SpaceModel&>(*model_).SpaceForTab(tab) != *menu_space_;
+   }
+   return true;
+ }
+@@ -706,6 +716,7 @@
+   if (!space || !rename_field_ || !icon_row_) {
+     return;
+   }
++  editing_icon_ = false;
+   renaming_ = id;
+   rename_field_->GetViewAccessibility().SetName(u"Space name");
+   rename_field_->SetText(base::UTF8ToUTF16(space->name()));
+@@ -730,7 +741,11 @@
+   if (!renaming_ || !rename_field_) {
+     return;
+   }
+-  if (commit) {
++  if (commit && editing_icon_) {
++    const auto icon = base::TrimWhitespace(rename_field_->GetText(), base::TRIM_ALL);
++    if (icon.size() > 32) return;
++    model_->SetSpaceIcon(*renaming_, base::UTF16ToUTF8(icon));
++  } else if (commit) {
+     model_->SetSpaceName(*renaming_,
+                          base::UTF16ToUTF8(rename_field_->GetText()));
+   }
+--- a/chrome/browser/ui/views/spaces/space_switcher_view.h
++++ b/chrome/browser/ui/views/spaces/space_switcher_view.h
+@@ -117,6 +117,11 @@
+ 
+   // Which Space the open context menu belongs to.
+   std::optional<SpaceId> menu_space_;
++  std::unique_ptr<ui::SimpleMenuModel> export_menu_;
++  std::vector<SpaceId> export_destinations_;
++  bool editing_icon_ = false;
++  std::vector<SpaceId> move_destinations_;
++  std::unique_ptr<ui::SimpleMenuModel> organize_menu_;
+   std::unique_ptr<ui::SimpleMenuModel> menu_model_;
+   std::unique_ptr<views::MenuRunner> menu_runner_;
+ 

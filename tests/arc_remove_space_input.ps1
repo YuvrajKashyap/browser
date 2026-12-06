@@ -87,7 +87,7 @@ function ChipCommand([string]$name, [string]$command) {
     throw "Missing $command action on $name"
 }
 function RenameOther([string]$newName, [string]$key) {
-    ChipCommand 'Other' 'Rename Space'
+    ChipCommand 'Other' 'Rename Space...'
     $until=(Get-Date).AddSeconds(5)
     do {
         $field=$uia::FocusedElement

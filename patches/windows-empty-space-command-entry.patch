@@ -1,0 +1,40 @@
+diff --git a/chrome/browser/ui/views/commandbar/command_bar_view.cc b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.cc
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+@@ -183,6 +183,11 @@
+   if (!browser_view) {
+     return;
+   }
++  if (spaces::SpaceModel::IsEmptySpaceSurface(browser->GetTabStripModel()->GetActiveTab())) {
++    // There is no displayed address to edit. Submission creates a real tab
++    // and Escape leaves the Space as it was.
++    edit_location = false;
++  }
+   if (CommandBarView* open = GetOpenBar(browser_view)) {
+     if (open->edit_location_ == edit_location) {
+       open->field_->RequestFocus();
+diff --git a/chrome/browser/ui/views/omnibox/omnibox_view_views.cc b/chrome/browser/ui/views/omnibox/omnibox_view_views.cc
+--- a/chrome/browser/ui/views/omnibox/omnibox_view_views.cc
++++ b/chrome/browser/ui/views/omnibox/omnibox_view_views.cc
+@@ -35,6 +35,7 @@
+ #include "chrome/app/chrome_command_ids.h"
+ #include "chrome/browser/autocomplete/aim_eligibility_service_factory.h"
+ #include "chrome/browser/command_updater.h"
++#include "chrome/browser/ui/spaces/empty_space_url.h"
+ #include "chrome/browser/external_protocol/external_protocol_handler.h"
+ #include "chrome/browser/history_clusters/history_clusters_tab_helper.h"
+ #include "chrome/browser/profiles/profile.h"
+@@ -1437,6 +1438,13 @@
+ }
+ 
+ bool OmniboxViewViews::OnMousePressed(const ui::MouseEvent& event) {
++  if (event.IsOnlyLeftMouseButton() && location_bar_view_) {
++    auto* contents = location_bar_view_->GetWebContents();
++    if (contents && contents->GetVisibleURL() == spaces::kBrowsrEmptySpaceURL) {
++      location_bar_view_->command_updater()->ExecuteCommand(IDC_FOCUS_LOCATION);
++      return false;
++    }
++  }
+   PermitExternalProtocolHandler();
+ 
+   // Clear focus of buttons, but do not clear keyword mode.

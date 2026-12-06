@@ -16,6 +16,16 @@ Source inspected on December 1, 2026 at `c66e12b3c3005540b957119ce82441541ba7119
 
 The donor's tests establish its intended behavior. Local Windows pass evidence for this audit covers unloaded pin mirrors, private-window isolation, four-route timed archive with a clean restart, restored legacy pin identity and native Peek promotion. Per-tab audio also passed with same-origin tabs playing a silent media stream on both first import and restart. The private staging update preserved all seven Space IDs, 63 tab IDs and every prior layout value. No personal website titles, paths from the captured profile or account information are needed for the regression fixtures.
 
+### Set Profile
+
+Arc associates a Space with a profile that owns logins, passwords, history, bookmarks and extensions. Two Spaces assigned to the same profile can share those resources. Stedding's named sessions isolate site storage inside a single Chromium profile while extensions, history and password storage still belong to that Chromium profile. [Arc profile behavior](https://resources.arc.net/hc/en-us/articles/44413129117591-Move-from-Arc-to-Dia) · [Stedding session behavior](https://github.com/ysalitrynskyi/stedding-browser/blob/c66e12b3c3005540b957119ce82441541ba71198/docs/features/sessions.md)
+
+Browsr's Arc importer currently stages each selected Arc profile into a separate user-data directory. `tools/arc_migrate.py` launches that directory separately. In a running window, `SpaceModel::ReconcilePins` uses the window profile's Favorites catalog. Peek constructs its WebContents using the same window profile, as do ordinary and restored tabs. Changing a Space preference cannot reassign any existing WebContents to a different Chromium profile.
+
+An actual **Set Profile** action needs to resolve a stable destination profile before creating tabs, Peek, split panes or background mirrors. Reuse the destination's own Favorites, extensions, passwords, history and site storage. Moving an existing tab requires an explicit new navigation under the destination profile. Preserve its source tab until the user confirms any unsaved-page prompt and destination creation succeeds. The old profile continues to own its credentials. Window and process restart need to resolve the same destination profile, including for imported profiles already on disk.
+
+The existing synthetic cookie test exercises separate imported user-data directories. Acceptance for **Set Profile** also needs a single running sidebar with three Spaces mapped to two profiles. A loopback server must observe the selected profile's cookie from ordinary tabs, links, Peek, split panes, Favorites and restored pages. Check per-profile extensions, bookmarks and history independently. A cancelled reassignment must preserve the source tabs and their current selection.
+
 ### Reorder, rename and remove a Space
 
 Arc for Windows lets a user drag the Space icons at the bottom of the sidebar. Its July 18 and August 1, 2024 release notes also document a fix for selection jumping to the first Space after a reorder. [Arc for Windows release notes](https://resources.arc.net/hc/en-us/articles/22513842649623-Arc-for-Windows-2023-2026-Release-Notes)

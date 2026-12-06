@@ -1,0 +1,271 @@
+--- a/chrome/browser/ui/spaces/space_model.cc
++++ b/chrome/browser/ui/spaces/space_model.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/spaces/space_model.h"
+ #include "chrome/browser/ui/spaces/browsr_pin_editor.h"
++#include "chrome/browser/ui/spaces/empty_space_url.h"
+ #include "components/prefs/scoped_user_pref_update.h"
+ 
+ #include <algorithm>
+@@ -66,7 +67,7 @@
+ // These markers belong to a WebContents, which survives a tab-strip transfer.
+ constexpr char kTransferredPin[] = "browsr.transferred-pin";
+ constexpr char kUnopenedMirror[] = "browsr.unopened-pin-mirror";
+-constexpr char kEmptySpaceURL[] = "chrome://new-tab-page/browsr-empty.html";
++
+ constexpr SkColor kDefaultSpaceColor = SkColorSetRGB(0x5B, 0x6B, 0x8C);
+ 
+ // Each removed Space points directly to its surviving replacement. This lets
+@@ -704,79 +705,52 @@
+   SelectVisibleTabForActiveSpace(false);
+ }
+ 
++namespace {
++void ShowEmptySpace(SpaceModel& model, TabStripModel& strip) {
++  // Keep a backing page available on repeat visits. Explicitly opening a new
++  // tab still uses the command bar and configured home page.
++  for (int surface = 0; surface < strip.count(); ++surface) {
++    auto* tab = strip.GetTabAtIndex(surface);
++    if (!model.IsTabInActiveSpace(tab) || !SpaceModel::IsEmptySpaceSurface(tab))
++      continue;
++    if (surface != strip.active_index()) {
++      strip.ActivateTabAt(surface);
++    }
++    return;
++  }
++  if (TabStripModelDelegate* const delegate = strip.delegate()) {
++    const bool private_profile = strip.profile()->IsOffTheRecord();
++    delegate->AddTabAt(GURL(private_profile ? chrome::kChromeUINewTabURL
++                                            : kBrowsrEmptySpaceURL), /*index=*/-1,
++                       /*foreground=*/true);
++  }
++}
++}  // namespace
++
+ void SpaceModel::SelectVisibleTabForActiveSpace(bool switching_spaces) {
+   if (!tab_strip_model_ || tab_strip_model_->closing_all() ||
+       tab_strip_model_->empty()) {
+     return;
+   }
+-  if (const tabs::TabInterface* const active = tab_strip_model_->GetActiveTab();
+-      active && IsTabInActiveSpace(active) && !IsEmptySpaceSurface(active) &&
+-      (!switching_spaces || !active->IsPinned())) {
+-    return;
+-  }
+-
+-  // Where the user left this Space, if that tab is still here and still in it.
+-  if (const auto it = last_active_.find(active_id_); it != last_active_.end()) {
+-    if (tabs::TabInterface* const remembered = it->second.Get()) {
++  auto* active = tab_strip_model_->GetActiveTab();
++  if (!switching_spaces && active && IsTabInActiveSpace(active)) {
++    return;
++  }
++
++  // Sidebar membership does not imply selection. A remembered hidden backing
++  // page is a real choice here, just as a deliberately opened pin is.
++  const auto it = last_active_.find(active_id_);
++  if (it != last_active_.end()) {
++    if (auto* remembered = it->second.Get()) {
+       const int index = tab_strip_model_->GetIndexOfTab(remembered);
+       if (index != TabStripModel::kNoTab && IsTabInActiveSpace(remembered) &&
+-          !tab_strip_model_->IsTabHidden(index)) {
+-        tab_strip_model_->ActivateTabAt(
+-            index, TabStripUserGestureDetails(
+-                       TabStripUserGestureDetails::GestureType::kOther));
++          (IsEmptySpaceSurface(remembered) || !tab_strip_model_->IsTabHidden(index))) {
++        tab_strip_model_->ActivateTabAt(index);
+         return;
+       }
+     }
+   }
+-
+-  // A tab that belongs to the Space beats an essentials tab, which is visible
+-  // everywhere and so tells the user nothing about where they are.
+-  int surface = TabStripModel::kNoTab;
+-  int essentials = TabStripModel::kNoTab;
+-  for (int i = 0; i < tab_strip_model_->count(); ++i) {
+-    tabs::TabInterface* const tab = tab_strip_model_->GetTabAtIndex(i);
+-    if (!IsTabInActiveSpace(tab)) {
+-      continue;
+-    }
+-    if (IsEmptySpaceSurface(tab)) {
+-      surface = i;
+-      continue;
+-    }
+-    if (tab_strip_model_->IsTabHidden(i)) {
+-      continue;
+-    }
+-    if (tab->IsPinned()) {
+-      if (essentials == TabStripModel::kNoTab) {
+-        essentials = i;
+-      }
+-      continue;
+-    }
+-    tab_strip_model_->ActivateTabAt(
+-        i, TabStripUserGestureDetails(
+-               TabStripUserGestureDetails::GestureType::kOther));
+-    return;
+-  }
+-  if (!switching_spaces && essentials != TabStripModel::kNoTab) {
+-    tab_strip_model_->ActivateTabAt(
+-        essentials, TabStripUserGestureDetails(
+-                        TabStripUserGestureDetails::GestureType::kOther));
+-    return;
+-  }
+-
+-  // Keep a backing page available on repeat visits. Explicitly opening a new
+-  // tab still uses the command bar and configured home page.
+-  if (surface != TabStripModel::kNoTab) {
+-    if (surface != tab_strip_model_->active_index()) {
+-      tab_strip_model_->ActivateTabAt(surface);
+-    }
+-    return;
+-  }
+-  if (TabStripModelDelegate* const delegate = tab_strip_model_->delegate()) {
+-    const bool private_profile = tab_strip_model_->profile()->IsOffTheRecord();
+-    delegate->AddTabAt(GURL(private_profile ? chrome::kChromeUINewTabURL
+-                                            : kEmptySpaceURL), /*index=*/-1,
+-                       /*foreground=*/true);
+-  }
++  ShowEmptySpace(*this, *tab_strip_model_);
+ }
+ 
+ void SpaceModel::OnTabStripModelChanged(
+@@ -865,14 +839,38 @@
+         CancelCycle();
+       }
+     }
+-    // The strip has already chosen a replacement active tab, and with every
+-    // tab of this Space gone that choice is a hidden one. Fixing it here
+-    // would re-enter the strip mid-notification, so it waits a turn (B4).
+-    if (!tab_strip_model->closing_all() && !tab_strip_model->empty()) {
+-      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+-          FROM_HERE,
+-          base::BindOnce(&SpaceModel::EnsureActiveSpaceHasAVisibleTab,
+-                         weak_factory_.GetWeakPtr()));
++    // Chromium may choose an unopened sidebar pin when a Today tab closes.
++    // Wait until removal notifications finish, and discard the repair if the
++    // user has selected another page or Space in the intervening turn.
++    if (!tab_strip_model->closing_all() && selection.active_tab_changed()) {
++      if (auto* next = tab_strip_model->GetActiveTab()) {
++        base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++            FROM_HERE, base::BindOnce(
++                [](base::WeakPtr<SpaceModel> model, SpaceId space,
++                   tabs::TabHandle expected) {
++                  if (!model || model->active_id() != space) return;
++                  auto* strip = model->tab_strip_model_.get();
++                  if (!strip || strip->closing_all() || !expected.Get() ||
++                      strip->GetActiveTab() != expected.Get()) return;
++                  auto* replacement = expected.Get();
++                  if (model->IsTabInActiveSpace(replacement) &&
++                      !SpaceModel::IsEmptySpaceSurface(replacement) &&
++                      !replacement->IsPinned() && !model->IsSpacePinned(replacement))
++                    return;
++                  // Fall back to a visible Today page the user visited most
++                  // recently, then to unvisited Today pages in sidebar order.
++                  for (auto* tab : model->RecentTabs(space, strip->count())) {
++                    const int index = strip->GetIndexOfTab(tab);
++                    if (index != TabStripModel::kNoTab && model->IsTabInActiveSpace(tab) &&
++                        !SpaceModel::IsEmptySpaceSurface(tab) && !tab->IsPinned() &&
++                        !model->IsSpacePinned(tab) && !strip->IsTabHidden(index)) {
++                      strip->ActivateTabAt(index);
++                      return;
++                    }
++                  }
++                  ShowEmptySpace(*model, *strip);
++                }, weak_factory_.GetWeakPtr(), active_id_, next->GetHandle()));
++      }
+     }
+   }
+ }
+@@ -1025,7 +1023,7 @@
+ 
+ bool SpaceModel::IsEmptySpaceSurface(const tabs::TabInterface* tab) {
+   return tab && tab->GetContents() &&
+-         tab->GetContents()->GetVisibleURL() == kEmptySpaceURL;
++         tab->GetContents()->GetVisibleURL() == kBrowsrEmptySpaceURL;
+ }
+ 
+ bool SpaceModel::IsTabInActiveSpace(const tabs::TabInterface* tab) const {
+--- a/chrome/browser/ui/spaces/browsr_import.cc
++++ b/chrome/browser/ui/spaces/browsr_import.cc
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: GPL-3.0-only
+ #include "chrome/browser/ui/spaces/browsr_import.h"
+ #include "chrome/browser/ui/spaces/browsr_library.h"
++#include "chrome/browser/ui/spaces/empty_space_url.h"
+ 
+ #include <algorithm>
+ 
+@@ -283,7 +284,8 @@
+     }
+     const bool focused = selected && source && *selected == *source &&
+                          (tab->pinned || *space == *active);
+-    if (focused || (window->selected_tab_index < 0 && *space == *active && !tab->pinned))
++    if (focused || (!state.Find("selected") && window->selected_tab_index < 0 &&
++                    *space == *active && !tab->pinned))
+       window->selected_tab_index = tab->tab_visual_index;
+     window->tabs.push_back(std::move(tab));
+   }
+@@ -295,7 +297,7 @@
+     tab->extra_data[spaces::kSessionTabSpaceKey] = *active;
+     sessions::SerializedNavigationEntry nav;
+     nav.set_index(0);
+-    nav.set_virtual_url(GURL("chrome://newtab/"));
++    nav.set_virtual_url(GURL(spaces::kBrowsrEmptySpaceURL));
+     tab->navigations.push_back(std::move(nav));
+     window->selected_tab_index = tab->tab_visual_index;
+     window->tabs.push_back(std::move(tab));
+@@ -489,6 +491,10 @@
+   if (const auto* selected = state.FindString("selected");
+       selected && spaces::SharedPinIdentity::ArcItem(strip->GetActiveWebContents()) != *selected)
+     return "The selected tab differs.";
++  if (const auto* selection = state.Find("selected");
++      selection && selection->is_none() &&
++      !spaces::SpaceModel::IsEmptySpaceSurface(strip->GetActiveTab()))
++    return "A page was selected in a Space that had no active page.";
+   return {};
+ }
+ 
+--- a/chrome/browser/ui/spaces/space_model_window_unittest.cc
++++ b/chrome/browser/ui/spaces/space_model_window_unittest.cc
+@@ -200,6 +200,38 @@
+   EXPECT_EQ(real, tabs().GetActiveTab());
+   EXPECT_EQ((std::vector<tabs::TabInterface*>{real}),
+             model().RecentTabs(work->id(), 5));
++}
++
++TEST_F(SpaceWindowTest, SpaceWithPinsCanKeepNoSelection) {
++  const SpaceId home = model().active_id();
++  Space* work = model().AddSpace("Work", kBlue);
++  auto* favorite = OpenTab();
++  tabs().SetTabPinned(tabs().GetIndexOfTab(favorite), true);
++  auto* pin = OpenTab();
++  model().SetSpaceForTab(pin, work->id());
++  model().SetSpacePinned(pin, true);
++  auto* home_page = OpenTab();
++  model().SetActiveSpace(work->id());
++  auto* surface = tabs().GetActiveTab();
++  ASSERT_TRUE(SpaceModel::IsEmptySpaceSurface(surface));
++  EXPECT_TRUE(model().IsSpacePinned(pin));
++  EXPECT_TRUE(favorite->IsPinned());
++  model().SetActiveSpace(home);
++  EXPECT_EQ(home_page, tabs().GetActiveTab());
++  model().SetActiveSpace(work->id());
++  EXPECT_EQ(surface, tabs().GetActiveTab());
++
++  tabs().ActivateTabAt(tabs().GetIndexOfTab(pin));
++  model().SetActiveSpace(home);
++  model().SetActiveSpace(work->id());
++  EXPECT_EQ(pin, tabs().GetActiveTab());
++  auto* today = OpenTab();
++  tabs().CloseWebContentsAt(tabs().GetIndexOfTab(today),
++                            TabCloseTypes::CLOSE_USER_GESTURE);
++  task_environment()->RunUntilIdle();
++  EXPECT_EQ(surface, tabs().GetActiveTab());
++  EXPECT_TRUE(model().IsSpacePinned(pin));
++  EXPECT_TRUE(favorite->IsPinned());
+ }
+ 
+ // B4

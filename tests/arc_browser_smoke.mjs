@@ -1,5 +1,6 @@
 // Tests a synthetic Arc import and a second launch in a fresh desktop profile.
 // Usage: node tests/arc_browser_smoke.mjs PATH_TO_CHROME_EXE TEMP_DIRECTORY
+// Isolated Windows run: python -m tests.private_desktop node tests/arc_browser_smoke.mjs EXE TEMP --private-keys
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -8,7 +9,8 @@ import { createServer } from 'node:http';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-const [, , executable, scratch, portableImporter] = process.argv;
+const [executable, scratch, portableImporter] = process.argv.slice(2).filter(arg => arg !== '--private-keys');
+const privateKeys = process.argv.includes('--private-keys');
 assert.ok(executable && scratch, 'Supply a Browsr executable and a scratch directory.');
 const root = await mkdtemp(path.join(path.resolve(scratch), 'browsr-arc-smoke-'));
 const source = path.join(root, 'source');
@@ -46,7 +48,7 @@ async function until(action, child) {
 
 async function launch(importing) {
   const args = ['--user-data-dir=' + profile, '--remote-debugging-port=0',
-    '--no-first-run', '--no-default-browser-check', '--enable-logging', '--log-file=' + path.join(root, importing ? 'import.log' : 'restart.log')];
+    '--no-first-run', '--no-default-browser-check', '--force-renderer-accessibility', '--enable-logging', '--log-file=' + path.join(root, importing ? 'import.log' : 'restart.log')];
   if (process.platform === 'darwin') args.push('--use-mock-keychain');
   if (importing) args.push('--browsr-import-workspace', '--browsr-import-launcher', 'about:blank');
   const child = spawn(path.resolve(executable), args, {stdio: 'ignore'});
@@ -74,16 +76,33 @@ async function launch(importing) {
       }
     }, child);
     const pageList = await (await fetch(endpoint.url + '/json/list')).json();
-    const pin = pageList.find(p => p.type === 'page' && p.url === base + '/pin');
-    const activated = once(ws, 'message', {signal: AbortSignal.timeout(5000)});
-    ws.send(JSON.stringify({id: 7, method: 'Target.activateTarget', params: {targetId: pin.id}}));
-    await activated;
-    if (process.platform === 'win32') {
+    async function choosePage(route, id) {
+      const target = pageList.find(p => p.type === 'page' && p.url === base + route);
+      assert.ok(target, 'Missing fixture page ' + route);
+      const response = once(ws, 'message', {signal: AbortSignal.timeout(5000)});
+      ws.send(JSON.stringify({id, method: 'Target.activateTarget', params: {targetId: target.id}}));
+      const [message] = await response;
+      const reply = JSON.parse(message.data);
+      assert.equal(reply.id, id);
+      assert.ok(!reply.error, JSON.stringify(reply.error));
+    }
+    async function keyboardFixture(extra = []) {
       const check = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass',
-        '-File', path.resolve('tests/arc_window_smoke.ps1'), '-BrowserProcessId', String(child.pid)],
-        {stdio: 'inherit', timeout: 65000});
+        '-File', path.resolve('tests/arc_window_smoke.ps1'), '-BrowserProcessId', String(child.pid),
+        ...(privateKeys ? ['-PrivateDesktop'] : []), ...extra], {stdio: 'inherit', timeout: 65000});
       const [code] = await once(check, 'exit');
-      assert.equal(code, 0, 'Native keyboard check');
+      assert.equal(code, 0, 'Native Space fixture ' + extra.join(' '));
+    }
+    await choosePage('/pin', 7);
+    if (process.platform === 'win32') {
+      // An unvisited Space may have pins and Today tabs but no selected page.
+      // Prime the selection once by doing exactly what a user does.
+      if (importing) {
+        await keyboardFixture(['-ChooseSpace', 'Second']);
+        await choosePage('/today', 8);
+        await keyboardFixture(['-ChooseSpace', 'First']);
+      }
+      await keyboardFixture();
     }
     // Let Chromium flush its debounced session writes before a graceful exit.
     await delay(3500);

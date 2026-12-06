@@ -3,12 +3,20 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile
 
+if __package__:
+    from .arc_icons import ICON_DIRECTORY, MAX_CACHE_BYTES, MAX_ICON_BYTES, cached_icons
+else:
+    from arc_icons import ICON_DIRECTORY, MAX_CACHE_BYTES, MAX_ICON_BYTES, cached_icons
+
 FILES = ("StorableSidebar.json", "StorableWindows.json", "StorableSessionRestorationData.json",
          "StorableArchive.json", "StorableArchiveItems.json")
+# One backup can contain artwork from several separate Chromium profiles.
+MAX_ARCHIVE_ICON_BYTES = 16 * MAX_CACHE_BYTES
 
 
 def pairs(entries):
@@ -28,21 +36,26 @@ def pairs(entries):
     return result
 
 
-def snapshot(source, destination):
+def snapshot(source, destination, icon_cache=None):
     if destination.exists():
         raise FileExistsError(destination)
     payload = {name: (source / name).read_bytes() for name in FILES if (source / name).is_file()}
     sidebar = json.loads(payload[FILES[0]])["sidebar"]
     summaries = []
+    identities = []
     for container in sidebar["containers"]:
         if "items" in container or "spaces" in container:
             items = pairs(container.get("items", []))
+            identities.extend(items)
             spaces = pairs(container.get("spaces", []))
             summaries.append({"spaces": len(spaces), "items": len(items),
                               "tabs": sum(isinstance(item.get("data"), dict) and "tab" in item["data"]
                                           for item in items.values())})
     if not summaries:
         raise ValueError("Unrecognized sidebar structure")
+    for _, name, png, _, _ in cached_icons(
+            identities, icon_cache or source / ICON_DIRECTORY, MAX_ARCHIVE_ICON_BYTES):
+        payload[f"{ICON_DIRECTORY}/{name}"] = png
     manifest = {"format": 1, "containers": summaries,
                 "missing": [name for name in FILES if name not in payload],
                 "sha256": {name: hashlib.sha256(data).hexdigest() for name, data in payload.items()}}
@@ -69,8 +82,14 @@ def restore(source, destination):
         staged.mkdir()
         with ZipFile(source) as archive:
             names = archive.namelist()
-            if len(names) != len(set(names)) or set(names) - {*FILES, "manifest.json"}:
+            icons = {name for name in names if re.fullmatch(ICON_DIRECTORY + r"/[0-9a-f]{32}", name)}
+            if len(names) != len(set(names)) or set(names) - {*FILES, "manifest.json"} - icons:
                 raise ValueError("Unexpected or repeated archive member")
+            sizes = [archive.getinfo(name).file_size for name in icons]
+            if any(size > MAX_ICON_BYTES for size in sizes) or sum(sizes) > MAX_ARCHIVE_ICON_BYTES:
+                raise ValueError("Sidebar artwork exceeds its size limit")
+            if icons:
+                (staged / ICON_DIRECTORY).mkdir()
             manifest = json.loads(archive.read("manifest.json"))
             hashes = manifest["sha256"]
             if (manifest.get("format") != 1 or FILES[0] not in hashes

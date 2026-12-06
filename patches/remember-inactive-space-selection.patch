@@ -1,0 +1,179 @@
+--- a/chrome/browser/ui/spaces/space_model.cc
++++ b/chrome/browser/ui/spaces/space_model.cc
+@@ -5,6 +5,7 @@
+ #include "chrome/browser/ui/spaces/space_model.h"
+ #include "chrome/browser/ui/spaces/browsr_pin_editor.h"
+ #include "chrome/browser/ui/spaces/empty_space_url.h"
++#include "chrome/browser/ui/spaces/space_selected_tab.h"
+ #include "components/prefs/scoped_user_pref_update.h"
+ 
+ #include <algorithm>
+@@ -274,6 +275,9 @@
+     }
+     commands->push_back(sessions::CreateAddTabExtraDataCommand(
+         tab_id, kSessionTabSpaceKey, model->SpaceForTab(tab).ToString()));
++    if (const auto* token = SpaceSelectedTab::Read(tab->GetContents()))
++      commands->push_back(sessions::CreateAddTabExtraDataCommand(
++          tab_id, kSessionSelectionToken, *token));
+     if (auto audio = ExplicitTabAudio::Read(tab->GetContents()))
+       commands->push_back(sessions::CreateAddTabExtraDataCommand(
+           tab_id, kSessionTabMutedKey, *audio ? "1" : "0"));
+@@ -541,6 +545,11 @@
+     if (auto* selected = tab_strip_model_->GetActiveTab();
+         selected && IsTabInActiveSpace(selected)) {
+       last_active_.insert_or_assign(previous, selected->GetHandle());
++      auto* contents = selected->GetContents();
++      if (!IsEmptySpaceSurface(selected) && contents && !SpaceSelectedTab::Read(contents)) {
++        SpaceSelectedTab::Restore(contents, base::Token::CreateRandom().ToString());
++        SaveTabToSession(selected, SpaceForTab(selected));
++      }
+     }
+   }
+   active_id_ = id;
+@@ -727,6 +736,23 @@
+ }
+ }  // namespace
+ 
++namespace {
++// Read the initial snapshot only for a Space not visited in this process.
++// Keeping the snapshot with its originating window avoids profile-wide focus
++// changes and makes restart work when two windows chose different pages.
++base::DictValue RestoredSpaceSelections(const BrowserWindowInterface* window) {
++  const auto* init = window ? BrowserInitState::From(window) : nullptr;
++  if (!init || init->initial_spaces().find("selected_pages") == std::string::npos)
++    return {};
++  auto saved = base::JSONReader::ReadDict(init->initial_spaces(), base::JSON_PARSE_RFC);
++  if (saved) {
++    if (auto* selections = saved->FindDict("selected_pages"))
++      return std::move(*selections);
++  }
++  return {};
++}
++}  // namespace
++
+ void SpaceModel::SelectVisibleTabForActiveSpace(bool switching_spaces) {
+   if (!tab_strip_model_ || tab_strip_model_->closing_all() ||
+       tab_strip_model_->empty()) {
+@@ -750,6 +776,20 @@
+       }
+     }
+   }
++  if (it == last_active_.end()) {
++    const auto saved = RestoredSpaceSelections(pin_window_);
++    if (const auto* wanted = saved.FindString(active_id_.ToString())) {
++      for (int i = 0; i < tab_strip_model_->count(); ++i) {
++        auto* tab = tab_strip_model_->GetTabAtIndex(i);
++        auto* token = SpaceSelectedTab::Read(tab->GetContents());
++        if (token && *token == *wanted && IsTabInActiveSpace(tab) &&
++            !tab_strip_model_->IsTabHidden(i)) {
++          tab_strip_model_->ActivateTabAt(i);
++          return;
++        }
++      }
++    }
++  }
+   ShowEmptySpace(*this, *tab_strip_model_);
+ }
+ 
+@@ -760,6 +800,8 @@
+   if (pin_window_) {
+     if (change.type() == TabStripModelChange::Type::kReplaced) {
+       const auto* replace = change.GetReplace();
++      if (auto* token = SpaceSelectedTab::Read(replace->old_contents))
++        SpaceSelectedTab::Restore(replace->new_contents, *token);
+       if (auto audio = ExplicitTabAudio::Read(replace->old_contents))
+         ExplicitTabAudio::Restore(replace->new_contents, *audio);
+       if (auto* activity = ArchiveActivity::FromWebContents(replace->old_contents);
+@@ -981,6 +1023,8 @@
+   }
+   service->AddTabExtraData(session_id_, tab_id, kSessionTabSpaceKey,
+                                     id.ToString());
++  if (const auto* token = SpaceSelectedTab::Read(contents))
++    service->AddTabExtraData(session_id_, tab_id, kSessionSelectionToken, *token);
+   const auto item = SharedPinIdentity::ArcItem(contents);
+   if (!item.empty())
+     service->AddTabExtraData(session_id_, tab_id, kSessionArcItemKey, item);
+@@ -1558,6 +1602,26 @@
+ std::string SpaceModel::Serialize() const {
+   base::DictValue root;
+   root.Set("spaces", EncodeDefinitions());
++  // Carry unvisited Spaces forward if Chromium rebuilds the journal before
++  // the user visits them. Any live choice (including blank) supersedes it.
++  base::DictValue selected;
++  const auto initial = RestoredSpaceSelections(pin_window_);
++  for (const auto& space : spaces_) {
++    const auto id = space->id().ToString();
++    const auto live = last_active_.find(space->id());
++    if (live != last_active_.end()) {
++      auto* page = live->second.Get();
++      if (page && tab_strip_model_ &&
++          tab_strip_model_->GetIndexOfTab(page) != TabStripModel::kNoTab) {
++        if (auto* token = SpaceSelectedTab::Read(page->GetContents()))
++          selected.Set(id, *token);
++      }
++    } else if (auto* token = initial.FindString(id)) {
++      selected.Set(id, *token);
++    }
++  }
++  if (!selected.empty())
++    root.Set("selected_pages", std::move(selected));
+   if (shared_prefs_) {
+     root.Set("shared_catalog", true);
+   }
+--- a/chrome/browser/ui/spaces/tab_space_restore_data.cc
++++ b/chrome/browser/ui/spaces/tab_space_restore_data.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/ui/spaces/tab_space_restore_data.h"
++#include "chrome/browser/ui/spaces/space_selected_tab.h"
+ 
+ #include <algorithm>
+ #include <utility>
+@@ -80,6 +81,8 @@
+ void RestoreSpaceFromExtraData(
+     content::WebContents* web_contents,
+     const std::map<std::string, std::string>& extra_data) {
++  if (const auto token = extra_data.find(kSessionSelectionToken); token != extra_data.end())
++    SpaceSelectedTab::Restore(web_contents, token->second);
+   const auto audio = extra_data.find(kSessionTabMutedKey);
+   if (audio != extra_data.end() && (audio->second == "0" || audio->second == "1"))
+     ExplicitTabAudio::Restore(web_contents, audio->second == "1");
+--- /dev/null
++++ b/chrome/browser/ui/spaces/space_selected_tab.h
+@@ -0,0 +1,35 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#ifndef CHROME_BROWSER_UI_SPACES_SPACE_SELECTED_TAB_H_
++#define CHROME_BROWSER_UI_SPACES_SPACE_SELECTED_TAB_H_
++
++#include <memory>
++#include <string>
++#include <utility>
++
++#include "base/supports_user_data.h"
++#include "base/token.h"
++#include "content/public/browser/web_contents.h"
++
++namespace spaces {
++inline constexpr char kSessionSelectionToken[] = "browsr.tab.selection_token";
++
++// Native handles are process-local, and identical URLs can represent separate
++// pages. Only tabs that were explicitly selected need a durable opaque token.
++class SpaceSelectedTab : public base::SupportsUserData::Data {
++ public:
++  static const std::string* Read(const content::WebContents* contents) {
++    const auto* data = contents ? static_cast<const SpaceSelectedTab*>(
++        contents->GetUserData(kSessionSelectionToken)) : nullptr;
++    return data ? &data->id_ : nullptr;
++  }
++  static void Restore(content::WebContents* contents, const std::string& id) {
++    if (contents && base::Token::FromString(id)) {
++      contents->SetUserData(kSessionSelectionToken, std::make_unique<SpaceSelectedTab>(id));
++    }
++  }
++  explicit SpaceSelectedTab(std::string id) : id_(std::move(id)) {}
++ private:
++  const std::string id_;
++};
++}  // namespace spaces
++#endif

@@ -120,8 +120,8 @@ def preview(source, scratch):
         if markdown:
             transfer["held"].update(held_lines)
             transfer["record_status"].update(dict.fromkeys(held_lines, "held"))
-        if source.is_dir():
-            add_sidebar_icons(transfer["tabs"], source / "SidebarItemsFaviconCache")
+        if not markdown:
+            add_sidebar_icons(transfer["tabs"], documents / "SidebarItemsFaviconCache")
         counts = Counter(tab["kind"] for tab in transfer["tabs"])
         hierarchy = Counter(item["kind"] for item in transfer["hierarchy"]["items"].values())
         section_status = Counter(transfer["record_status"].values())

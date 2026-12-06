@@ -71,7 +71,7 @@ def _preferences(value):
     browsr = value.get("browsr", {})
     if not isinstance(browsr, dict):
         raise ValueError("Invalid Browsr preferences")
-    for family, keys in (("spaces", ("catalog",)), ("pins", ("catalog",)), ("favorites", ("home_icons",)),
+    for family, keys in (("spaces", ("catalog", "themes")), ("pins", ("catalog",)), ("favorites", ("home_icons",)),
                          ("sidebar", ("folder_rows", "folder_expanded"))):
         group = browsr.get(family, {})
         if not isinstance(group, dict):

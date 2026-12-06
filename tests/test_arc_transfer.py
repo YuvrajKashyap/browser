@@ -78,6 +78,20 @@ class TransferTest(unittest.TestCase):
         self.assertIs(saved["maximized"], True)
         self.assertEqual(saved["size"], {"width": 1450, "height": 900})
 
+    def test_populated_space_keeps_absent_selection_and_theme_opacity(self):
+        info = {"windowTheme": {"primaryColorPalette": {"shaded": {
+            "red": 0, "green": 0.5, "blue": 1, "alpha": 0.35}}}}
+        source = {"spaces": ["s", {"customInfo": info, "containerIDs": ["pinned", "pins"]}],
+                  "items": ["pins", {"childrenIds": ["page"]}, "page", {
+                      "data": {"tab": {"savedURL": "https://example.org/"}}}]}
+        windows = {"windows": [{"id": "first", "focusedSpaceID": "s"}]}
+        workspace = inspect_workspace({"sidebar": {"containers": [source]}}, None, windows)
+        result = build_transfer(workspace, "s")
+        self.assertEqual([tab["kind"] for tab in result["tabs"]], ["pin"])
+        self.assertEqual(result["spaces"][0]["theme_opacity"], 35)
+        self.assertIsNone(result["selected"])
+        self.assertIsNone(result["windows"][0]["selected"])
+
     def test_import_preserves_space_emoji_and_focused_favorite(self):
         row = {"data": {"tab": {"savedURL": "https://example.org/"}}}
         source = {"spaces": ["a", {"customInfo": {"iconType": {"emoji_v2": "👩‍💻", "emoji": 128105}}},
