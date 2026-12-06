@@ -6,6 +6,14 @@ For every frame change capture the entire maximized window with the sidebar anch
 
 Use the same Windows display scale and window bounds for each reference pair. Record the page's left, top, right and bottom insets and inspect each corner separately. Compare the relative positions of the menu glyph, sidebar toggle, navigation buttons, address controls, extensions, split control and minimize/maximize/close buttons. Repeat the full-window check after reanchoring the sidebar. Keep restored-window and fullscreen comparisons separate from maximized results.
 
+## December 3 workspace recovery and new-tab checks
+
+Build `a071511fc5a412da` restores the saved session automatically on the first ordinary Windows launch after an interruption. A forced termination with two open fixture windows restored exactly two windows, their separate pages, the selected pin's last address, its original home and Back history. Windows UI Automation found no restore prompt. When the recovered process was killed a second time before clean shutdown, the manual recovery action still recovered the session. A separate ordinary clean restart preserved two different selected pins in two windows.
+
+An offline copy of the daily session journal contained 58 tabs in one window. Its ordinary post-crash launch exposed 58 page targets. The daily pin catalog contained 57 entries. The test copied preferences and session records into a disposable directory and did not use account cookies or passwords.
+
+The new-tab documents keep the Meadow artwork chooser and search. The Google links header, AI entry points, voice and image buttons, and shortcut tiles have been removed from the search experience. The search focus transition observes reduced motion. The empty Space remains a separate tabless surface. Native checks on the final runtime reached the public UTD credential field from Galaxy and Orion and exited with zero crash reports. Authenticated account use and macOS execution remain unverified.
+
 ## December 2 Windows crash investigation
 
 ### December 2 responsiveness and launch measurements

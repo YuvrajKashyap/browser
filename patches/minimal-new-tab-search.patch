@@ -1,0 +1,194 @@
+--- a/chrome/browser/resources/new_tab_page/app.ts
++++ b/chrome/browser/resources/new_tab_page/app.ts
+@@ -365,10 +365,8 @@
+ 
+   accessor hasVoiceSearchError = false;
+   accessor realboxCanShowSecondarySide: boolean = false;
+-  accessor composeButtonEnabled: boolean =
+-      loadTimeData.getBoolean('searchboxShowComposeEntrypoint');
+-  accessor composeboxEnabled: boolean =
+-      loadTimeData.getBoolean('searchboxShowComposebox');
++  accessor composeButtonEnabled: boolean = false;
++  accessor composeboxEnabled: boolean = false;
+ 
+   protected accessor oneGoogleBarIframePath_: string|undefined;
+   protected accessor oneGoogleBarLoaded_: boolean = false;
+@@ -422,25 +420,19 @@
+       loadTimeData.getBoolean('composeboxSmartTabSharingVisible');
+   protected accessor contextManagementInComposeboxEnabled_: boolean =
+       loadTimeData.getBoolean('contextManagementInComposeboxEnabled');
+-  protected accessor logoEnabled_: boolean =
+-      loadTimeData.getBoolean('logoEnabled');
+-  protected accessor oneGoogleBarEnabled_: boolean =
+-      loadTimeData.getBoolean('oneGoogleBarEnabled');
+-  protected accessor shortcutsEnabled_: boolean =
+-      loadTimeData.getBoolean('shortcutsEnabled');
++  protected accessor logoEnabled_: boolean = false;
++  protected accessor oneGoogleBarEnabled_: boolean = false;
++  protected accessor shortcutsEnabled_: boolean = false;
+   protected accessor shortcutsReorderEnabled_: boolean =
+       loadTimeData.getBoolean('ntpShortcutsReorderEnabled');
+-  protected accessor modulesEnabled_: boolean =
+-      loadTimeData.getBoolean('modulesEnabled');
++  protected accessor modulesEnabled_: boolean = false;
+   protected accessor browserPromoType_: string =
+-      loadTimeData.getString('browserPromoType');
++      '';
+   protected accessor showBrowserPromo_: boolean = false;
+   protected accessor modulesShownToUser: boolean = false;
+-  protected accessor microsoftModuleEnabled_: boolean =
+-      loadTimeData.getBoolean('microsoftModuleEnabled');
++  protected accessor microsoftModuleEnabled_: boolean = false;
+   protected accessor microsoftAuthIframePath_: string = MSAL_IFRAME_ORIGIN;
+-  protected accessor multiLineEnabled_: boolean =
+-      loadTimeData.getBoolean('multiLineEnabled');
++  protected accessor multiLineEnabled_: boolean = false;
+   protected accessor modulesLoaded_: boolean = false;
+   protected accessor lazyRender_: boolean = false;
+   protected accessor scrolledToTop_: boolean = true;
+@@ -449,13 +441,10 @@
+   private accessor wallpaperSearchButtonEnabled_: boolean =
+       loadTimeData.getBoolean('wallpaperSearchButtonEnabled');
+   protected accessor showWallpaperSearchButton_: boolean = false;
+-  protected accessor isActionChipsVisible_: boolean =
+-      loadTimeData.getBoolean('actionChipsEnabled');
++  protected accessor isActionChipsVisible_: boolean = false;
+   protected accessor isFooterVisible_: boolean = false;
+-  protected accessor ntpRealboxNextEnabled_: boolean =
+-      loadTimeData.getBoolean('ntpRealboxNextEnabled');
+-  protected accessor searchboxCyclingPlaceholders_: boolean =
+-      loadTimeData.getBoolean('searchboxCyclingPlaceholders');
++  protected accessor ntpRealboxNextEnabled_: boolean = false;
++  protected accessor searchboxCyclingPlaceholders_: boolean = false;
+   protected accessor ntpNextFeaturesEnabled_: boolean =
+       loadTimeData.getBoolean('ntpNextFeaturesEnabled');
+   protected accessor maxTilesInCollapsedState_: number =
+@@ -477,8 +466,7 @@
+       GlifAnimationState.INELIGIBLE;
+   private accessor undoToastCallback_: (() => void)|null = null;
+   protected accessor undoToastMessage_: string|null = null;
+-  protected accessor enableThreadsRail_: boolean =
+-      loadTimeData.getBoolean('enableThreadsRail');
++  protected accessor enableThreadsRail_: boolean = false;
+   protected accessor energyEffectEnabled_: boolean =
+       loadTimeData.getBoolean('energyEffectEnabled');
+   protected accessor energyEffectAnimationEnabled_: boolean =
+--- a/chrome/browser/resources/new_tab_page/ntp_searchbox.ts
++++ b/chrome/browser/resources/new_tab_page/ntp_searchbox.ts
+@@ -268,10 +268,8 @@
+       TabSuggestionsState.NOT_STARTED;
+   protected accessor searchboxIcon_: string =
+       loadTimeData.getString('searchboxDefaultIcon');
+-  protected accessor searchboxVoiceSearchEnabled_: boolean =
+-      loadTimeData.getBoolean('searchboxVoiceSearch');
+-  protected accessor searchboxLensSearchEnabled_: boolean =
+-      loadTimeData.getBoolean('searchboxLensSearch');
++  protected accessor searchboxVoiceSearchEnabled_: boolean = false;
++  protected accessor searchboxLensSearchEnabled_: boolean = false;
+   protected accessor ntpRealboxDynamicAiModeButtonEnabled_: boolean =
+       loadTimeData.getBoolean('ntpRealboxDynamicAiModeButton');
+   protected accessor ntpRealboxDynamicAiModeButtonPreventEarlyPaint_: boolean =
+--- a/chrome/browser/resources/new_tab_page/app.html
++++ b/chrome/browser/resources/new_tab_page/app.html
+@@ -55,7 +55,7 @@
+           @focusin="${this.onSearchboxContainerFocusin_}"
+           @focusout="${this.onSearchboxContainerFocusout_}">
+         <ntp-searchbox id="searchbox" ?is-dark="${this.isThemeDark_()}"
+-            placeholder-text="$i18n{searchBoxPlaceholder}"
++            placeholder-text="Search or enter URL"
+             ?color-source-is-baseline="${this.colorSourceIsBaseline}"
+             @open-composebox="${this.onOpenComposebox_}"
+             @open-lens-search="${this.onOpenLensSearch_}"
+--- a/chrome/browser/resources/new_tab_page/app.css
++++ b/chrome/browser/resources/new_tab_page/app.css
+@@ -619,9 +619,18 @@
+ }
+ 
+ #rhsContent #searchboxContainer {
+-  --ntp-search-box-width: var(--ardia-bar-width);
+-  width: var(--ardia-bar-width);
++  --ntp-search-box-width: min(480px, calc(100vw - 32px));
++  width: var(--ntp-search-box-width);
+ }
+ 
+ :host([show-background-image_]) .browsr-power-up,
+ :host([show-background-image_]) #searchboxContainer::before { display: none; }
++
++@media (prefers-reduced-motion: no-preference) {
++  #searchboxContainer {
++    transition: transform 140ms ease-out;
++  }
++  #searchboxContainer:focus-within {
++    transform: translateY(-2px);
++  }
++}
+--- a/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.html
++++ b/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.html
+@@ -53,7 +53,7 @@
+       html[has-custom-background] #browsrSearch::before { display: none; }
+       #browsrSearch {
+         position: relative;
+-        width: var(--ardia-bar-width);
++        width: min(480px, calc(100vw - 32px));
+         min-height: 48px;
+         border-radius: 20px;
+         border: 1px solid color-mix(in srgb, CanvasText 12%, transparent);
+@@ -68,15 +68,6 @@
+       }
+       html[has-custom-background] .browsr-home-scene { display: none; }
+ 
+-      cr-most-visited {
+-        --most-visited-focus-shadow: 0 0 0 2px var(--ntp-focus-shadow-color);
+-        --most-visited-text-color: var(--ntp-theme-text-color);
+-        --most-visited-text-shadow: none;
+-      }
+-
+-      html[has-custom-background] cr-most-visited {
+-        --most-visited-text-shadow: 0 0 16px rgba(0, 0, 0, .3);
+-      }
+     </style>
+   </head>
+   <body>
+@@ -88,7 +79,6 @@
+     <div class="browsr-home-scene" aria-hidden="true"><i class="sun"></i><i class="far"></i><i class="near"></i></div>
+     <h1 class="browsr-home-name" dir="ltr">Browsr</h1>
+     <button id="browsrSearch" type="button">Search or enter address</button>
+-    <cr-most-visited></cr-most-visited>
+     <script type="module" src="new_tab_page_third_party.js"></script>
+     <link rel="stylesheet" href="chrome://resources/css/text_defaults_md.css">
+   </body>
+--- a/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.ts
++++ b/chrome/browser/resources/new_tab_page_third_party/new_tab_page_third_party.ts
+@@ -3,9 +3,7 @@
+ // found in the LICENSE file.
+ 
+ import {installBrowsrArtwork} from 'chrome://resources/js/browsr_home_picker.js';
+-import 'chrome://resources/cr_components/most_visited/most_visited.js';
+ 
+-import {assert} from 'chrome://resources/js/assert.js';
+ import {skColorToRgba} from 'chrome://resources/js/color_utils.js';
+ 
+ import {browserProxyFactory} from './new_tab_page_third_party.mojom-webui.js';
+@@ -30,9 +28,6 @@
+   style.backgroundPosition = theme.backgroundPosition;
+   style.setProperty('--ntp-theme-text-color', skColorToRgba(theme.textColor));
+ 
+-  const mostVisitedElement = document.querySelector('cr-most-visited');
+-  assert(mostVisitedElement);
+-  mostVisitedElement.theme = theme.mostVisited;
+ });
+ installBrowsrArtwork(document, handler, () => {
+   window.location.assign('chrome://new-tab-page/?customize=backgrounds');
+--- a/chrome/browser/ui/bookmarks/bookmark_bar_controller.cc
++++ b/chrome/browser/ui/bookmarks/bookmark_bar_controller.cc
+@@ -59,8 +59,8 @@
+   }
+   const GURL& url = entry->GetURL();
+   return url != spaces::kBrowsrEmptySpaceURL &&
+-         (search::IsWebUINewTabPageOrigin(url) ||
+-          search::NavEntryIsInstantNTP(web_contents, entry));
++         !search::IsWebUINewTabPageOrigin(url) &&
++         search::NavEntryIsInstantNTP(web_contents, entry);
+ }
+ 
+ }  // namespace

@@ -46,17 +46,16 @@ try {
     };
     const labels=async state=>{
       const positions=await inspect(`(()=>{
-        const tile=r.querySelector('cr-most-visited')?.shadowRoot?.querySelector('.tile-title span');
         const name=r.querySelector('.browsr-home-name');
         const customize=r.querySelector('.browsr-artwork-picker summary');
-        if(!tile || !name || !customize)return [];
-        return [tile,name,customize].map(el=>{
+        if(!name || !customize)return [];
+        return [name,customize].map(el=>{
           const b=el.getBoundingClientRect(),style=getComputedStyle(el);
           return {left:b.left,top:b.top,right:b.right,bottom:b.bottom,
             color:style.color,background:style.backgroundColor};
         });
       })()`);
-      assert.equal(positions.length,3,'shortcut, wordmark and customize bounds');
+      assert.equal(positions.length,2,'wordmark and customize bounds');
       const file=path.join(profile,route+'-'+state+'.png');
       for(const box of positions){
         assert.equal(box.color,'rgb(255, 255, 255)',route+' Meadow foreground');
@@ -83,6 +82,8 @@ try {
       await emulated('light','reduce');
       for(let i=0;i<75&&!await inspect("Boolean(m && m.selectedIndex>=0 && r.querySelector('.browsr-artwork-picker input:checked'))");++i)await delay(100);
       assert.ok(await inspect("m.options[4]?.disabled && m.options[4]?.hidden"),'no saved wallpaper is offered on an empty profile');
+      assert.equal(await inspect("Boolean(r.querySelector('#oneGoogleBar, #oneGoogleBarScrim, cr-most-visited, ntp-action-chips, ntp-modules'))"),false,'new tabs contain only the search surface and artwork controls');
+      assert.equal(await inspect("Boolean(r.querySelector('ntp-searchbox')?.shadowRoot?.querySelector('#voiceSearchButton, #lensSearchButton, #composeButton, [slot=contextual-entrypoint]'))"),false,'search has no extra actions');
       if(mode==='--existing-yellow') {
         assert.equal(await inspect('m?.selectedIndex'),3);
         assert.equal(await inspect("r.querySelector('.browsr-artwork-picker input:checked').value"),'Yellow');

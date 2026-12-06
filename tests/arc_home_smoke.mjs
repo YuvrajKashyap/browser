@@ -125,8 +125,8 @@ try {
       assert.ok(Math.abs(state.barTop-(Math.max(state.vh/2-158,100)+39))<2,
           route+' search top: '+JSON.stringify(state));
       assert.ok(Math.abs(state.barTop - (state.y + state.height)) < 2,route+' mark touches search bar');
-      const responsive=state.vw<708?616:state.vw<1700?652:774;
-      assert.ok(Math.abs(state.barWidth-Math.min(responsive,state.vw-28)) < 2,route+' search width '+state.barWidth);
+      const responsive=Math.min(480,state.vw-32);
+      assert.ok(Math.abs(state.barWidth-responsive) < 2,route+' search width '+state.barWidth);
       assert.deepEqual(state.layerMotion,Array(3).fill('browsr-landscape-rise'));
       await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
       assert.deepEqual((await inspect()).layerMotion,Array(3).fill('none'));
