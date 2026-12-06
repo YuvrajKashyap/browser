@@ -157,3 +157,4 @@ windows-secure-address-spacing.patch
 windows-webui-navigation-native-width.patch
 recover-interrupted-workspace.patch
 minimal-new-tab-search.patch
+recovery-retry-and-branding.patch

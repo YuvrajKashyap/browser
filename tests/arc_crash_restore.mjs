@@ -123,6 +123,22 @@ try {
   const prompt=spawnSync('powershell',['-NoProfile','-ExecutionPolicy','Bypass','-File',
     'tests/arc_crash_restore.ps1',String(fixture.child.pid),'-ExpectAbsent'],{stdio:'inherit',timeout:20000});
   assert.equal(prompt.status,0,'no crash bubble after automatic recovery');
+  if (process.argv.includes('--after-stable')) {
+    const retryGuard=async()=>{
+      const saved=JSON.parse(await readFile(path.join(defaults,'Preferences'),'utf8'));
+      return saved.browsr?.session?.recovery_attempted === true;
+    };
+    await until(retryGuard);
+    await until(async()=>!await retryGuard(),95);
+    assert.ok(fixture.child.kill());
+    await fixture.exit; fixture.browser.close(); fixture=null;
+    fixture=await start(false);
+    await until(async()=>(await fixture.pages()).some(p=>p.url===current));
+    const check=spawnSync('powershell',['-NoProfile','-ExecutionPolicy','Bypass','-File',
+      'tests/arc_crash_restore.ps1',String(fixture.child.pid),'-ExpectAbsent'],{stdio:'inherit',timeout:20000});
+    assert.equal(check.status,0,'interruption after a stable recovery restores automatically');
+    console.log('PASS automatic recovery rearmed after stable use');
+  }
   if (process.argv.includes('--repeat-interruption')) {
     assert.ok(fixture.child.kill());
     await fixture.exit; fixture.browser.close(); fixture=null;

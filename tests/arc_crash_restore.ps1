@@ -15,6 +15,8 @@ do {
         $prompt=$window.FindFirst($scope::Descendants,$heading)
         if (!$prompt -and $window.Current.Name -ne 'Restore pages?') {continue}
         if ($ExpectAbsent) {throw "Restore pages prompt shown after automatic recovery"}
+        $message=[Windows.Automation.PropertyCondition]::new($uia::NameProperty,'Browsr was interrupted. Restore your previous windows and tabs?')
+        if (!$window.FindFirst($scope::Descendants,$message)) {throw 'Manual recovery is missing the Browsr explanation'}
         $button=$window.FindFirst($scope::Descendants,$restore)
         if ($button -and $button.Current.IsEnabled -and $button.Current.ProcessId -eq $BrowserProcessId) {
             $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
