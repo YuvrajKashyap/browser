@@ -2,7 +2,9 @@
 """A closed Space pin keeps its cached home favicon without loading home."""
 import base64
 import ctypes
+from ctypes import wintypes
 import io
+import subprocess
 import json
 import tempfile
 import threading
@@ -49,7 +51,8 @@ with tempfile.TemporaryDirectory(dir=scratch) as tmp, ThreadingHTTPServer(('127.
                          'favicon': {'png': base64.b64encode(icon).decode(), 'width': 32, 'height': 32}},
                         {'kind': 'today', 'space': space, 'url': home + '-today', 'source': 'today', 'title': 'Today'}]}
     (root / 'Browsr import.json').write_text(json.dumps(fixture))
-    with launched(exe, root, importing=True, extra_args=['--force-device-scale-factor=1']) as pages:
+    with launched(exe, root, importing=True, extra_args=['--force-device-scale-factor=1', '--window-size=1200,800',
+                   *(['--enable-features=NetworkServiceInProcess2'] if '--private-desktop' in sys.argv else [])]) as pages:
         print('Waiting for imported pin', flush=True)
         wait_for(lambda: current in pages())
         def targets():
@@ -68,8 +71,20 @@ with tempfile.TemporaryDirectory(dir=scratch) as tmp, ThreadingHTTPServer(('127.
             pass
         print('Waiting for replacement pin', flush=True)
         wait_for(lambda: target_at(home) and target_at(home) != target)
-        hwnd = wait_for(lambda: next((h for h, _ in windows(pages.browser_pid)), None))
-        ctypes.windll.user32.ShowWindow(hwnd, 4)
+        hwnd = wait_for(lambda: next((h for h, title in windows(pages.browser_pid)
+                                      if title.endswith(' - Browsr')), None))
+        print("Fixture windows:", windows(pages.browser_pid), flush=True)
+        ctypes.windll.user32.ShowWindow(hwnd, 3 if '--private-desktop' in sys.argv else 9)
+        rect = ctypes.wintypes.RECT()
+        ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(rect))
+        print("Restored fixture bounds:", rect.left, rect.top, rect.right, rect.bottom, flush=True)
+        def drawable():
+            try:
+                frame = print_window(hwnd)
+                return frame if frame and frame.width > 100 and frame.height > 100 else None
+            except ValueError:
+                return None
+        wait_for(drawable, 30)
         def favicon_visible():
             frame = print_window(hwnd)
             if not frame:
@@ -80,4 +95,28 @@ with tempfile.TemporaryDirectory(dir=scratch) as tmp, ThreadingHTTPServer(('127.
         wait_for(favicon_visible, 15)
         assert requests.count('/home') == before, 'replacement must remain unloaded'
         print('PASS closed Space pin retains cached favicon without loading home')
+        # The command bar must also show artwork for the unloaded pin. Its
+        # result is still a tab, so history/bookmark-only coverage misses it.
+        if '--private-desktop' in sys.argv:
+            subprocess.run(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass',
+                            '-File', str(Path(__file__).with_name('arc_open_new_tab_private.ps1')),
+                            str(pages.browser_pid)], check=True, timeout=45)
+        else:
+            user = ctypes.windll.user32
+            user.SetForegroundWindow(hwnd)
+            user.keybd_event(0x11, 0, 0, 0)
+            user.keybd_event(ord('T'), 0, 0, 0)
+            user.keybd_event(ord('T'), 0, 2, 0)
+            user.keybd_event(0x11, 0, 2, 0)
+        def command_favicon_visible():
+            frame = print_window(hwnd)
+            if not frame:
+                return False
+            area = frame.crop((int(frame.width * .25), int(frame.height * .1),
+                               int(frame.width * .75), int(frame.height * .8)))
+            return sum(1 for pixel in area.getdata()
+                       if max(abs(a - b) for a, b in zip(pixel, (245, 25, 18))) <= 10) >= 40
+        wait_for(command_favicon_visible, 30)
+        assert requests.count('/home') == before, 'command bar must not load the pin'
+        print('PASS command bar shows the closed pin favicon without loading it')
     site.shutdown()

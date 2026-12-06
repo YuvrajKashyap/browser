@@ -1,0 +1,88 @@
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+index 1a4871ff50..41a677d9a3 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+@@ -303,8 +303,7 @@ BrowserViewTabbedLayoutImpl::CalculateSeparatorInfo() const {
+       // The rounded page already supplies an outline against the Space mat.
+       // Avoid Chromium's edge-to-edge rule above the page in this layout.
+       const bool floating_page = BUILDFLAG(IS_WIN) && !has_side_panel &&
+-          base::FeatureList::IsEnabled(stedding::kArcStyleWindow) &&
+-          layout_data_->horizontal_layout.vertical_tab_strip_width > 0;
++          base::FeatureList::IsEnabled(stedding::kArcStyleWindow);
+       info.multi_contents_separator =
+           !floating_page && !suppress_separator && !has_infobar;
+       info.top_container_separator = !suppress_separator && has_infobar;
+@@ -1553,6 +1552,12 @@ void BrowserViewTabbedLayoutImpl::ConfigureTopContainerBackground(
+       IsParentedTo(views().horizontal_tab_strip_region_view,
+                    views().top_container)) {
+     background->SetPrimaryColor(ui::kColorFrameActive);
++  } else if (BUILDFLAG(IS_WIN) &&
++             base::FeatureList::IsEnabled(stedding::kArcStyleWindow) &&
++             layout_data_->tab_strip_type == TabStripType::kVertical) {
++    // Continue the sidebar's frame color across the toolbar instead of
++    // starting a separate, visibly darker toolbar surface at the seam.
++    background->SetPrimaryColor(CustomCornersBackground::FrameTheme());
+   } else {
+     background->SetPrimaryColor(CustomCornersBackground::ToolbarTheme());
+   }
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+index c87b1fd0c6..79898384e4 100644
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -388,7 +388,12 @@ void ToolbarView::Init() {
+   if (display_mode_ == DisplayMode::kNormal) {
+     SetBackground(std::make_unique<CustomCornersBackground>(
+         *this, *browser_view_,
+-        /*primary_color=*/CustomCornersBackground::ToolbarTheme(),
++        /*primary_color=*/BUILDFLAG(IS_WIN) &&
++                                  base::FeatureList::IsEnabled(stedding::kArcStyleWindow)
++                              ? CustomCornersBackground::ColorChoice(
++                                    CustomCornersBackground::FrameTheme())
++                              : CustomCornersBackground::ColorChoice(
++                                    CustomCornersBackground::ToolbarTheme()),
+         /*corner_color=*/CustomCornersBackground::FrameTheme()));
+   } else if (display_mode_ == DisplayMode::kCustomTab) {
+     custom_tab_bar_ =
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+index 280ffa4891..16db726b31 100644
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -1730,6 +1730,11 @@ void LocationBarView::RefreshBackground() {
+         GetLayoutConstant(LayoutConstant::kLocationBarElementPadding);
+     SkColor frame = color_provider->GetColor(kColorToolbar);
+ #if BUILDFLAG(IS_WIN)
++    if (base::FeatureList::IsEnabled(stedding::kArcStyleWindow) && GetWidget()) {
++      frame = color_provider->GetColor(GetWidget()->ShouldPaintAsActive()
++                                          ? ui::kColorFrameActive
++                                          : ui::kColorFrameInactive);
++    }
+     if (empty_space) {
+       if (auto base = browsr::EmptyTitlebarBase(browser_, this)) {
+         frame = browsr::EmptyTitlebarCenter(*base);
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+index 8dc5cf7706..35556e4f71 100644
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -91,6 +91,7 @@
+ #include "chrome/browser/ui/browser_window_state.h"
+ #include "chrome/browser/ui/browser_window_theme_observer/browser_window_theme_observer.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
++#include "chrome/browser/ui/stedding_ui_metrics.h"
+ #include "chrome/browser/ui/dialogs/browser_dialogs.h"
+ #include "chrome/browser/ui/exclusive_access/exclusive_access_bubble_type.h"
+ #include "chrome/browser/ui/exclusive_access/exclusive_access_context.h"
+@@ -6221,6 +6221,14 @@ void BrowserView::FrameColorsChanged() {
+     web_app_window_title_->SetBackgroundColor(frame_color);
+     web_app_window_title_->SetEnabledColor(caption_color);
+   }
++#if BUILDFLAG(IS_WIN)
++  if (GetIsNormalType() && base::FeatureList::IsEnabled(stedding::kArcStyleWindow)) {
++    GetWidget()->SetBackgroundColor(browser_widget_->ShouldPaintAsActive()
++                                        ? ui::kColorFrameActive
++                                        : ui::kColorFrameInactive);
++    return;
++  }
++#endif
+   GetWidget()->SetBackgroundColor(kColorToolbar);
+ }
+ 

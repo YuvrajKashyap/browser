@@ -1,0 +1,33 @@
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+@@ -63,13 +63,29 @@
+ 
+ namespace {
+ 
++class SpaceHeadingNameButton : public views::LabelButton {
++  METADATA_HEADER(SpaceHeadingNameButton, views::LabelButton)
++ public:
++  using views::LabelButton::LabelButton;
++  void OnMouseEntered(const ui::MouseEvent& event) override {
++    views::LabelButton::OnMouseEntered(event);
++    SetBackground(views::CreateRoundedRectBackground(SkColorSetARGB(28, 255, 255, 255), 6));
++  }
++  void OnMouseExited(const ui::MouseEvent& event) override {
++    views::LabelButton::OnMouseExited(event);
++    SetBackground(nullptr);
++  }
++};
++BEGIN_METADATA(SpaceHeadingNameButton)
++END_METADATA
++
+ class SpaceHeadingRow : public views::View {
+   METADATA_HEADER(SpaceHeadingRow, views::View)
+  public:
+   SpaceHeadingRow() {
+     auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
+         views::BoxLayout::Orientation::kHorizontal));
+-    name_ = AddChildView(std::make_unique<views::LabelButton>(
++    name_ = AddChildView(std::make_unique<SpaceHeadingNameButton>(
+         base::BindRepeating(&SpaceHeadingRow::OpenMenu, base::Unretained(this)), u""));
+     name_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+     name_->SetTextSubpixelRenderingEnabled(false);

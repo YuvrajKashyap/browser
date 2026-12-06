@@ -1,0 +1,20 @@
+--- a/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc
++++ b/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc
+@@ -186,7 +186,7 @@
+   start.Translate(to_it > from_it ? 16.f : -16.f, 0.f);
+   container->layer()->SetTransform(start);
+   ui::ScopedLayerAnimationSettings settings(container->layer()->GetAnimator());
+-  settings.SetTransitionDuration(base::Milliseconds(160));
++  settings.SetTransitionDuration(base::Milliseconds(220));
+   settings.SetTweenType(gfx::Tween::FAST_OUT_SLOW_IN);
+   container->layer()->SetTransform(gfx::Transform());
+ 
+@@ -203,7 +203,7 @@
+   page->layer()->GetAnimator()->StopAnimating();
+   page->layer()->SetTransform(start);
+   ui::ScopedLayerAnimationSettings page_settings(page->layer()->GetAnimator());
+-  page_settings.SetTransitionDuration(base::Milliseconds(160));
++  page_settings.SetTransitionDuration(base::Milliseconds(220));
+   page_settings.SetTweenType(gfx::Tween::FAST_OUT_SLOW_IN);
+   page->layer()->SetTransform(gfx::Transform());
+ }

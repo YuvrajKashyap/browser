@@ -1,0 +1,60 @@
+diff --git a/chrome/browser/ui/views/frame/themed_background.cc b/chrome/browser/ui/views/frame/themed_background.cc
+index 5173d5ded8..2a9c1dbc8e 100644
+--- a/chrome/browser/ui/views/frame/themed_background.cc
++++ b/chrome/browser/ui/views/frame/themed_background.cc
+@@ -5,6 +5,7 @@
+ #include "chrome/browser/ui/views/frame/themed_background.h"
+ 
+ #include <optional>
++#include "base/feature_list.h"
+ #include "build/build_config.h"
+ #if BUILDFLAG(IS_WIN)
+ #include <algorithm>
+@@ -15,9 +16,11 @@
+ #include "chrome/browser/ui/spaces/empty_space_url.h"
+ #include "chrome/browser/ui/spaces/space_model.h"
+ #include "chrome/browser/ui/spaces/space_theme_pref.h"
++#include "chrome/browser/ui/stedding_ui_metrics.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/view_ids.h"
+ #include "chrome/browser/ui/views/frame/browsr_empty_titlebar.h"
++#include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
+ #include "components/prefs/pref_service.h"
+ #include "content/public/browser/web_contents.h"
+ #include "ui/gfx/color_utils.h"
+@@ -202,6 +205,35 @@ void ThemedBackground::PaintBackground(gfx::Canvas* canvas,
+       PaintThemeCustomImage(canvas, view, browser_view, theme_choice);
+   if (!painted) {
+ #if BUILDFLAG(IS_WIN)
++    if (browser_view && browser_view->GetIsNormalType() && view->GetWidget() &&
++        base::FeatureList::IsEnabled(stedding::kArcStyleWindow) &&
++        view->GetNativeTheme()->forced_colors() == ui::ColorProviderKey::ForcedColors::kNone &&
++        view->GetNativeTheme()->preferred_contrast() != ui::NativeTheme::PreferredContrast::kMore &&
++        (view->GetID() == VIEW_ID_TOOLBAR ||
++         views::IsViewClass<TopContainerView>(view) ||
++         views::IsViewClass<VerticalTabStripRegionView>(view))) {
++      // Paint one window-relative gradient through both frame regions, so the
++      // sidebar and titlebar meet without restarting at their shared edge.
++      const auto* root = view->GetWidget()->GetRootView();
++      const gfx::Point origin = views::View::ConvertPointToTarget(view, root, gfx::Point());
++      const SkPoint points[] = {
++          {static_cast<float>(-origin.x()), static_cast<float>(-origin.y())},
++          {static_cast<float>(root->width() - origin.x()),
++           static_cast<float>(root->height() - origin.y())}};
++      const SkColor base = view->GetColorProvider()->GetColor(
++          IsFrameActive(view) ? ui::kColorFrameActive : ui::kColorFrameInactive);
++      const SkColor light = color_utils::GetColorWithMaxContrast(base);
++      const SkColor4f colors[] = {
++          SkColor4f::FromColor(color_utils::AlphaBlend(light, base, .025f)),
++          SkColor4f::FromColor(color_utils::AlphaBlend(light, base, .065f)),
++          SkColor4f::FromColor(base)};
++      constexpr SkScalar stops[] = {0.f, .42f, 1.f};
++      cc::PaintFlags flags;
++      flags.setShader(cc::PaintShader::MakeLinearGradient(points, colors, stops,
++                      std::size(stops), SkTileMode::kClamp));
++      canvas->DrawRect(view->GetLocalBounds(), flags);
++      return;
++    }
+     if (browser_view && (view->GetID() == VIEW_ID_TOOLBAR ||
+                          views::IsViewClass<TopContainerView>(view))) {
+       if (auto base = browsr::EmptyTitlebarBase(browser_view->browser(), view)) {

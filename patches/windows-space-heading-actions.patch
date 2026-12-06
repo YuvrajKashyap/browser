@@ -1,0 +1,270 @@
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+@@ -51,6 +51,7 @@
+ #include "ui/gfx/canvas.h"
+ #include "ui/views/background.h"
+ #include "ui/views/controls/scroll_view.h"
++#include "ui/views/layout/box_layout.h"
+ #include "ui/views/layout/layout_types.h"
+ #include "ui/views/layout/normalized_geometry.h"
+ #include "ui/views/layout/proposed_layout.h"
+@@ -61,6 +62,52 @@
+ #include "ui/views/view_utils.h"
+ 
+ namespace {
++
++class SpaceHeadingRow : public views::View {
++  METADATA_HEADER(SpaceHeadingRow, views::View)
++ public:
++  SpaceHeadingRow() {
++    auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
++        views::BoxLayout::Orientation::kHorizontal));
++    name_ = AddChildView(std::make_unique<views::LabelButton>(
++        base::BindRepeating(&SpaceHeadingRow::OpenMenu, base::Unretained(this)), u""));
++    name_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++    name_->SetTextSubpixelRenderingEnabled(false);
++    name_->SetEnabledTextColors(kColorTabForegroundInactiveFrameActive);
++    name_->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 8)));
++    name_->SetTooltipText(u"Switch Space");
++    layout->SetFlexForView(name_, 1);
++    edit_ = AddChildView(std::make_unique<views::LabelButton>(
++        base::BindRepeating(&SpaceHeadingRow::Edit, base::Unretained(this)), u"Edit"));
++    edit_->SetEnabledTextColors(kColorTabForegroundInactiveFrameActive);
++    edit_->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 8)));
++    edit_->SetTooltipText(u"Rename Space");
++    edit_->SetVisible(false);
++  }
++  void SetText(const std::u16string& text) { name_->SetText(text); }
++  void SetActions(base::RepeatingCallback<void(views::View*)> menu,
++                  base::RepeatingClosure edit) {
++    menu_ = std::move(menu);
++    edit_callback_ = std::move(edit);
++  }
++  void OnMouseEntered(const ui::MouseEvent& event) override {
++    views::View::OnMouseEntered(event);
++    edit_->SetVisible(true);
++  }
++  void OnMouseExited(const ui::MouseEvent& event) override {
++    views::View::OnMouseExited(event);
++    if (!GetLocalBounds().Contains(event.location())) edit_->SetVisible(false);
++  }
++ private:
++  void OpenMenu() { if (menu_) menu_.Run(name_); }
++  void Edit() { if (edit_callback_) edit_callback_.Run(); }
++  raw_ptr<views::LabelButton> name_ = nullptr;
++  raw_ptr<views::LabelButton> edit_ = nullptr;
++  base::RepeatingCallback<void(views::View*)> menu_;
++  base::RepeatingClosure edit_callback_;
++};
++BEGIN_METADATA(SpaceHeadingRow)
++END_METADATA
+ 
+ class SidebarFolderButton : public views::LabelButton {
+   METADATA_HEADER(SidebarFolderButton, views::LabelButton)
+@@ -338,17 +385,7 @@
+   DCHECK_EQ(orientation_, TabStripOrientation::kVertical);
+   is_space_pin_ = std::move(is_pin);
+   if (!space_heading_) {
+-    space_heading_ = AddChildView(std::make_unique<views::Label>());
+-    space_heading_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+-    space_heading_->SetSubpixelRenderingEnabled(false);
+-    space_heading_->SetFontList(gfx::FontList({"Segoe UI"}, gfx::Font::NORMAL, 12,
+-                                              gfx::Font::Weight::SEMIBOLD));
+-    space_heading_->SetPaintToLayer();
+-    space_heading_->layer()->SetFillsBoundsOpaquely(false);
+-    space_heading_->layer()->SetOpacity(0.52f);
+-    space_heading_->SetEnabledColor(kColorTabForegroundInactiveFrameActive);
+-    space_heading_->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 8)));
+-    space_heading_->GetViewAccessibility().SetRole(ax::mojom::Role::kHeading);
++    space_heading_ = AddChildView(std::make_unique<SpaceHeadingRow>());
+     clear_line_ = AddChildView(std::make_unique<ClearTabsSeparator>());
+     auto* line = AddChildView(std::make_unique<views::Separator>());
+     line->SetColorId(kColorTabForegroundInactiveFrameActive);
+@@ -458,8 +495,16 @@
+ 
+ void UnpinnedTabContainerView::SetSpaceHeading(const std::u16string& text) {
+   if (space_heading_) {
+-    space_heading_->SetText(text);
++    static_cast<SpaceHeadingRow*>(space_heading_.get())->SetText(text);
+     InvalidateLayout();
++  }
++}
++
++void UnpinnedTabContainerView::SetSpaceHeadingActions(
++    base::RepeatingCallback<void(views::View*)> menu, base::RepeatingClosure edit) {
++  if (space_heading_) {
++    static_cast<SpaceHeadingRow*>(space_heading_.get())->SetActions(
++        std::move(menu), std::move(edit));
+   }
+ }
+ 
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
+@@ -84,6 +84,8 @@
+                           const std::u16string& heading);
+   void SetFolderSpace(PrefService* prefs, const std::string& space);
+   void SetSpaceHeading(const std::u16string& text);
++  void SetSpaceHeadingActions(base::RepeatingCallback<void(views::View*)> menu,
++                              base::RepeatingClosure edit);
+ 
+   // TabCollectionAnimatingLayoutManager::Delegate:
+   bool IsDragging() const override;
+@@ -154,7 +156,7 @@
+   raw_ptr<TabCollectionNode> collection_node_ = nullptr;
+ 
+   base::RepeatingCallback<bool(const views::View*)> is_space_pin_;
+-  raw_ptr<views::Label> space_heading_ = nullptr;
++  raw_ptr<views::View> space_heading_ = nullptr;
+   raw_ptr<ClearTabsSeparator> clear_line_ = nullptr;
+   raw_ptr<views::View> plain_line_ = nullptr;
+   raw_ptr<views::View> new_tab_ = nullptr;
+--- a/chrome/browser/ui/views/tabs/common/tab_strip_view.h
++++ b/chrome/browser/ui/views/tabs/common/tab_strip_view.h
+@@ -54,6 +54,8 @@
+                           base::RepeatingClosure clear,
+                           base::RepeatingClosure new_tab);
+   void SetSpaceHeading(const std::u16string& text);
++  void SetSpaceHeadingActions(base::RepeatingCallback<void(views::View*)> menu,
++                              base::RepeatingClosure edit);
+   bool HasSpaceRows() const { return !space_new_tab_.is_null(); }
+ 
+   PinnedTabContainerView* GetPinnedTabsContainer() const;
+@@ -201,6 +203,8 @@
+   base::RepeatingClosure space_clear_;
+   base::RepeatingClosure space_new_tab_;
+   std::u16string space_heading_;
++  base::RepeatingCallback<void(views::View*)> space_heading_menu_;
++  base::RepeatingClosure space_heading_edit_;
+   raw_ptr<views::ScrollView> unpinned_tabs_scroll_view_ = nullptr;
+   raw_ptr<UnpinnedTabContainerView> unpinned_tabs_container_view_ = nullptr;
+   raw_ptr<HorizontalTabStripOverflowIndicatorView>
+--- a/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
+@@ -346,6 +346,15 @@
+   InvalidateLayout();
+ }
+ 
++void TabStripView::SetSpaceHeadingActions(
++    base::RepeatingCallback<void(views::View*)> menu, base::RepeatingClosure edit) {
++  space_heading_menu_ = std::move(menu);
++  space_heading_edit_ = std::move(edit);
++  if (unpinned_tabs_container_view_) {
++    unpinned_tabs_container_view_->SetSpaceHeadingActions(space_heading_menu_, space_heading_edit_);
++  }
++}
++
+ void TabStripView::SetSpaceHeading(const std::u16string& text) {
+   space_heading_ = text;
+   if (unpinned_tabs_container_view_) {
+@@ -773,6 +782,7 @@
+     if (HasSpaceRows()) {
+       container->ConfigureSpaceRows(is_space_pin_, space_clear_, space_new_tab_,
+                                     space_heading_);
++      container->SetSpaceHeadingActions(space_heading_menu_, space_heading_edit_);
+     }
+     return unpinned_tabs_scroll_view_->SetContents(std::move(view));
+   }
+--- a/chrome/browser/ui/views/spaces/space_switcher_view.h
++++ b/chrome/browser/ui/views/spaces/space_switcher_view.h
+@@ -64,6 +64,9 @@
+   SpaceSwitcherView& operator=(const SpaceSwitcherView&) = delete;
+   ~SpaceSwitcherView() override;
+ 
++  void ShowSpacePicker(views::View* anchor);
++  void BeginRenameActiveSpace();
++
+   // SpaceModel::Observer:
+   void OnSpaceAdded(const SpaceId& id) override;
+   void OnSpaceRemoved(const SpaceId& id) override;
+@@ -122,6 +125,7 @@
+   std::vector<SpaceId> export_destinations_;
+   bool editing_icon_ = false;
+   std::vector<SpaceId> move_destinations_;
++  std::vector<SpaceId> picker_spaces_;
+   std::unique_ptr<ui::SimpleMenuModel> organize_menu_;
+   std::unique_ptr<ui::SimpleMenuModel> menu_model_;
+   std::unique_ptr<views::MenuRunner> menu_runner_;
+--- a/chrome/browser/ui/views/spaces/space_switcher_view.cc
++++ b/chrome/browser/ui/views/spaces/space_switcher_view.cc
+@@ -173,6 +173,7 @@
+ constexpr int kFolderActionBase = 100000;
+ enum FolderAction { kMoveTo, kRename, kNewChild, kActionCount };
+ constexpr int kMoveTabDestinationBase = 300000;
++constexpr int kSpacePickerBase = 400000;
+ 
+ constexpr int kRenameSpaceCommand = 199;
+ constexpr int kRemoveSpaceCommand = 200;
+@@ -623,6 +624,11 @@
+ }
+ 
+ void SpaceSwitcherView::ExecuteCommand(int command_id, int event_flags) {
++  if (command_id >= kSpacePickerBase &&
++      static_cast<size_t>(command_id - kSpacePickerBase) < picker_spaces_.size()) {
++    model_->SetActiveSpace(picker_spaces_[command_id - kSpacePickerBase]);
++    return;
++  }
+ #if BUILDFLAG(IS_WIN)
+   if (menu_space_ && browser_->GetProfile()->IsRegularProfile()) {
+     const auto id = menu_space_->ToString();
+@@ -737,12 +743,18 @@
+ }
+ 
+ bool SpaceSwitcherView::IsCommandIdChecked(int command_id) const {
++  if (command_id >= kSpacePickerBase &&
++      static_cast<size_t>(command_id - kSpacePickerBase) < picker_spaces_.size()) {
++    return picker_spaces_[command_id - kSpacePickerBase] == model_->active_id();
++  }
+   if (!IsArchiveOption(command_id)) return false;
+   return browser_->GetProfile()->GetPrefs()->GetInteger(tabs::kBrowsrAutoArchiveHours) ==
+       kArchiveIntervals[command_id - kArchiveOption].hours;
+ }
+ 
+ bool SpaceSwitcherView::IsCommandIdEnabled(int command_id) const {
++  if (command_id >= kSpacePickerBase &&
++      static_cast<size_t>(command_id - kSpacePickerBase) < picker_spaces_.size()) return true;
+   if (command_id == kArchiveMenu || IsArchiveOption(command_id)) return true;
+   if (!menu_space_) {
+     if (command_id == kOrganizeSpace) return model_->size() > 1;
+@@ -784,6 +796,26 @@
+     }
+   }
+   return std::nullopt;
++}
++
++void SpaceSwitcherView::ShowSpacePicker(views::View* anchor) {
++  if (!anchor || !anchor->GetWidget()) return;
++  menu_runner_.reset();
++  menu_space_.reset();
++  picker_spaces_.clear();
++  menu_model_ = std::make_unique<ui::SimpleMenuModel>(this);
++  for (const auto& space : model_->spaces()) {
++    picker_spaces_.push_back(space->id());
++    menu_model_->AddCheckItem(kSpacePickerBase + static_cast<int>(picker_spaces_.size()) - 1,
++                              model_->DisplayName(space->id()));
++  }
++  menu_runner_ = std::make_unique<views::MenuRunner>(menu_model_.get(), views::MenuRunner::CONTEXT_MENU);
++  menu_runner_->RunMenuAt(anchor->GetWidget(), nullptr, anchor->GetBoundsInScreen(),
++                          views::MenuAnchorPosition::kTopLeft, ui::mojom::MenuSourceType::kMouse);
++}
++
++void SpaceSwitcherView::BeginRenameActiveSpace() {
++  BeginRename(model_->active_id());
+ }
+ 
+ void SpaceSwitcherView::BeginRename(const SpaceId& id) {
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -1050,6 +1050,13 @@
+             [](VerticalTabStripRegionView* self) {
+               chrome::ExecuteCommand(self->browser_view()->browser(), IDC_NEW_TAB);
+             }, base::Unretained(this)));
++    if (space_switcher_) {
++      static_cast<TabStripView*>(tab_strip_view())->SetSpaceHeadingActions(
++          base::BindRepeating(&spaces::SpaceSwitcherView::ShowSpacePicker,
++                              base::Unretained(space_switcher_.get())),
++          base::BindRepeating(&spaces::SpaceSwitcherView::BeginRenameActiveSpace,
++                              base::Unretained(space_switcher_.get())));
++    }
+     // The container itself stays: it is the flexible spacer that keeps the
+     // Space switcher at the bottom of the sidebar.
+     if (bottom_button_container_) {

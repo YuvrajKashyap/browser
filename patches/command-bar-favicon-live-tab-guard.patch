@@ -1,0 +1,50 @@
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.cc
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+@@ -808,7 +808,7 @@
+     // an asynchronous response cannot paint an icon onto a different result.
+     row->SetDestination(result.destination);
+     if (!has_live_favicon && result.destination.is_valid()) {
+-      RequestFavicon(row, result.destination);
++      RequestFavicon(row, result.destination, result.tab, result.tab.Get() != nullptr);
+     }
+     // Imported Arc pins can have artwork even when the page has never been
+     // loaded in this profile. The sidebar stores it by the original item id.
+@@ -847,7 +847,8 @@
+     }
+ }
+ 
+-void CommandBarView::RequestFavicon(ResultRow* row, const GURL& url) {
++void CommandBarView::RequestFavicon(ResultRow* row, const GURL& url,
++                                    tabs::TabHandle tab_handle, bool tracks_tab) {
+   auto* service = FaviconServiceFactory::GetForProfile(
+       browser_->GetProfile(), ServiceAccessType::EXPLICIT_ACCESS);
+   if (!service) return;
+@@ -855,10 +856,13 @@
+       url,
+       base::BindOnce(
+           [](base::WeakPtr<ResultRow> row, const GURL& url, uint64_t generation,
++             tabs::TabHandle tab_handle, bool tracks_tab,
+              const favicon_base::FaviconImageResult& image) {
+-            if (row && row->destination() == url && !image.image.IsEmpty())
+-              row->SetFavicon(image.image, generation, 2);
+-          }, row->GetWeakPtr(), url, row->favicon_generation()),
++            auto* tab = tab_handle.Get();
++            if (!row || row->destination() != url || image.image.IsEmpty() ||
++                (tracks_tab && (!tab || tab->GetContents()->GetVisibleURL() != url))) return;
++            row->SetFavicon(image.image, generation, 2);
++          }, row->GetWeakPtr(), url, row->favicon_generation(), tab_handle, tracks_tab),
+       &favicon_queries_);
+ }
+ 
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.h
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.h
+@@ -131,7 +131,8 @@
+   void OnHistoryResults(const std::u16string& query, history::QueryResults matches);
+   void AddResultRow(const Result& result, bool chosen, std::optional<size_t> index = std::nullopt);
+   class ResultRow;
+-  void RequestFavicon(ResultRow* row, const GURL& url);
++  void RequestFavicon(ResultRow* row, const GURL& url,
++                      tabs::TabHandle tab_handle = {}, bool tracks_tab = false);
+   ResultRow* SetRow(std::optional<size_t> index, base::RepeatingClosure activate,
+               const std::u16string& title, const std::u16string& hint,
+               const ui::ImageModel& icon, bool chosen);

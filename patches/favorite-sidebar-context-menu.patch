@@ -1,0 +1,37 @@
+--- a/chrome/browser/ui/tabs/tab_menu_model.cc
++++ b/chrome/browser/ui/tabs/tab_menu_model.cc
+@@ -481,18 +481,20 @@
+   spaces::SpaceModel* space_model = spaces::SpaceModel::From(
+       tab_strip_->delegate()->GetBrowserWindowInterface());
+   if (showing_vertical_tabs && space_model && context_tab_ptr &&
+-      !context_tab_ptr->IsSplit() && !context_tab_ptr->IsPinned() &&
+-      tabs.size() == 1 &&
++      !context_tab_ptr->IsSplit() && tabs.size() == 1 &&
+       !spaces::SpaceModel::IsEmptySpaceSurface(context_tab_ptr) &&
+       base::FeatureList::IsEnabled(stedding::kArcStyleWindow)) {
+     is_browsr_context_menu_ = true;
+-    const bool is_pin = space_model->IsSpacePinned(context_tab_ptr);
++    const bool is_favorite = context_tab_ptr->IsPinned();
++    const bool is_pin = is_favorite || space_model->IsSpacePinned(context_tab_ptr);
+     AddTitle(u"Tab Context Menu");
+     AddItem(TabStripModel::CommandCopyURL, u"Copy Link");
++    AddSeparator(ui::NORMAL_SEPARATOR);
+     AddItem(kBrowsrRenameTab, u"Rename…");
+     AddItem(TabStripModel::CommandToggleSiteMuted, u"Mute");
+     if (is_pin && spaces::CanEditPinnedPage(context_tab_ptr))
+       AddItem(kEditPinnedPage, u"Edit Pinned Page…");
++    AddSeparator(ui::NORMAL_SEPARATOR);
+     AddItem(TabStripModel::CommandAddToSplit,
+             is_pin ? u"Open in Split View" : u"Add Split View");
+     AddItem(TabStripModel::CommandDuplicate, u"Duplicate");
+@@ -501,7 +503,9 @@
+     AddSubMenu(kBrowsrMoveSpaceSubmenu, u"Move to Space",
+                browsr_space_move_submenu_.get());
+     AddSeparator(ui::NORMAL_SEPARATOR);
+-    if (is_pin) {
++    if (is_favorite) {
++      AddItem(TabStripModel::CommandTogglePinned, u"Remove Favorite");
++    } else if (is_pin) {
+       AddItem(kBrowsrRemovePin, u"Remove Pin");
+     } else {
+       AddItem(kBrowsrArchiveOtherTabs, u"Archive Other Tabs");

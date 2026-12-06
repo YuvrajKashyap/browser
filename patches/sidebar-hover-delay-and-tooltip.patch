@@ -1,0 +1,28 @@
+--- a/chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.cc
++++ b/chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.cc
+@@ -105,13 +105,8 @@
+       tabs::VerticalTabStripStateController::From(browser);
+   if (vertical_tab_strip_state_controller &&
+       vertical_tab_strip_state_controller->ShouldDisplayVerticalTabs()) {
+-    // For vertical tabs, we use tab strip width instead of tab widths. The
+-    // minimum width is the collapsed state while the standard width is tied to
+-    // the default uncollapsed width.
+-    tab_width = tab_strip->width();
+-
+-    tab_min_width = tabs::kVerticalTabStripCollapsedWidth;
+-    tab_standard_width = tabs::kVerticalTabStripDefaultUncollapsedWidth;
++    // Preserve immediate switching after a preview is already visible.
++    return base::Seconds(4);
+   } else {
+     // Use the largest tab in the tab strip when determining the delay so that
+     // the delay is consistent for all tabs within the tab strip.
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+@@ -366,7 +366,6 @@
+     button->SetPaintToLayer();
+     button->layer()->SetFillsBoundsOpaquely(false);
+     button->layer()->SetOpacity(0.50f);
+-    button->SetTooltipText(u"New Tab (Ctrl+T)");
+     button->SetAccessibleName(u"New Tab");
+     new_tab_ = button;
+   }

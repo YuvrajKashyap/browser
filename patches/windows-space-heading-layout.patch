@@ -1,0 +1,35 @@
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+@@ -84,17 +84,14 @@
+  public:
+   SpaceHeadingRow() {
+     SetNotifyEnterExitOnChild(true);
+-    auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
+-        views::BoxLayout::Orientation::kHorizontal));
+     name_ = AddChildView(std::make_unique<SpaceHeadingNameButton>(
+         base::BindRepeating(&SpaceHeadingRow::OpenMenu, base::Unretained(this)), u""));
+     name_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++    name_->SetElideBehavior(gfx::ELIDE_TAIL);
+     name_->SetTextSubpixelRenderingEnabled(false);
+     name_->SetEnabledTextColors(kColorTabForegroundInactiveFrameActive);
+     name_->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 8)));
+     name_->SetTooltipText(u"Switch Space");
+-    auto* spacer = AddChildView(std::make_unique<views::View>());
+-    layout->SetFlexForView(spacer, 1);
+     edit_ = AddChildView(std::make_unique<views::LabelButton>(
+         base::BindRepeating(&SpaceHeadingRow::Edit, base::Unretained(this)), u"Edit"));
+     edit_->SetEnabledTextColors(kColorTabForegroundInactiveFrameActive);
+@@ -117,6 +114,13 @@
+     if (!GetLocalBounds().Contains(event.location())) edit_->SetVisible(false);
+   }
+  private:
++  void Layout(PassKey) override {
++    const int edit_width = edit_->GetVisible() ? edit_->GetPreferredSize().width() : 0;
++    const int name_width = std::min(name_->GetPreferredSize().width(),
++                                    std::max(0, width() - edit_width));
++    name_->SetBounds(0, 0, name_width, height());
++    edit_->SetBounds(width() - edit_width, 0, edit_width, height());
++  }
+   void OpenMenu() { if (menu_) menu_.Run(name_); }
+   void Edit() { if (edit_callback_) edit_callback_.Run(); }
+   raw_ptr<views::LabelButton> name_ = nullptr;
