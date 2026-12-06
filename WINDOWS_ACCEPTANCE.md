@@ -8,6 +8,8 @@ Use the same Windows display scale and window bounds for each reference pair. Re
 
 ## December 3 workspace recovery and new-tab checks
 
+The subsequent Windows build `fbddeef2ef364466` preserves a pin as the return destination when it opens a command-bar result. The native keyboard fixture opened an archived page, a History result and a Bookmark result from a pin. Ctrl+W returned to the same pin each time. The fixture also verified private-window filtering, pin-home navigation and five-card Ctrl+Tab traversal in both directions. On this build an offline copy of the daily session again restored 58 of 58 tabs.
+
 Build `400a9a38f203a9e6` restores the saved session automatically on the first ordinary Windows launch after an interruption. A forced termination with two open fixture windows restored exactly two windows, their separate pages, the selected pin's last address, its original home and Back history. Windows UI Automation found no restore prompt. When the recovered process was killed again during its first minute, the Browsr-branded manual recovery action still recovered the session. A separate fixture kept the recovered window open for one minute, killed the process again and verified automatic recovery without a prompt. A separate ordinary clean restart preserved two different selected pins in two windows.
 
 An offline copy of the daily session journal contained 58 tabs in one window. Its ordinary post-crash launch exposed 58 page targets. The daily pin catalog contained 57 entries. The test copied preferences and session records into a disposable directory and did not use account cookies or passwords.

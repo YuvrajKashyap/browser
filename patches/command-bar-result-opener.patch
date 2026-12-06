@@ -1,0 +1,127 @@
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.cc
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+@@ -30,6 +30,7 @@
+ #include "ui/gfx/color_utils.h"
+ #include "ui/native_theme/native_theme.h"
+ #include "chrome/browser/ui/spaces/browsr_live_archive.h"
++#include "chrome/browser/ui/spaces/command_result_source.h"
+ #include "components/bookmarks/browser/bookmark_model.h"
+ #include "components/bookmarks/browser/bookmark_utils.h"
+ #include "chrome/browser/profiles/profile.h"
+@@ -472,7 +473,10 @@
+   entry->GetMetaInfo("browsr.archive.space", &space);
+   NavigateParams params(browser_, entry->url(), ui::PAGE_TRANSITION_AUTO_BOOKMARK);
+   params.disposition = WindowOpenDisposition::kNewForegroundTab;
++  auto source = browsr::CommandResultSource::Capture(browser_->GetTabStripModel());
++  params.tabstrip_add_types |= AddTabTypes::ADD_INHERIT_OPENER;
+   Navigate(&params);
++  browsr::CommandResultSource::Attach(params.navigated_or_inserted_contents, source);
+   if (params.navigated_or_inserted_contents && !space.empty())
+     browsr::RestoreSpace(params.navigated_or_inserted_contents, space, true);
+   Close();
+@@ -819,8 +823,14 @@
+     }
+     NavigateParams params(browser_, result.destination, ui::PAGE_TRANSITION_AUTO_BOOKMARK);
+     params.disposition = edit_location_ ? WindowOpenDisposition::kCurrentTab : WindowOpenDisposition::kNewForegroundTab;
++    tabs::TabHandle source;
++    if (!edit_location_) {
++      source = browsr::CommandResultSource::Capture(browser_->GetTabStripModel());
++      params.tabstrip_add_types |= AddTabTypes::ADD_INHERIT_OPENER;
++    }
+     Close();
+     Navigate(&params);
++    browsr::CommandResultSource::Attach(params.navigated_or_inserted_contents, source);
+     return;
+   }
+   if (result.archive_id) {
+--- /dev/null
++++ b/chrome/browser/ui/spaces/command_result_source.h
+@@ -0,0 +1,43 @@
++#ifndef CHROME_BROWSER_UI_SPACES_COMMAND_RESULT_SOURCE_H_
++#define CHROME_BROWSER_UI_SPACES_COMMAND_RESULT_SOURCE_H_
++
++#include <memory>
++
++#include "base/supports_user_data.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/web_contents.h"
++
++namespace browsr {
++
++// A command result remembers the tab that invoked it within this window.
++// This is browser UI state only and expires with the tab.
++class CommandResultSource : public base::SupportsUserData::Data {
++ public:
++  explicit CommandResultSource(tabs::TabHandle source) : source_(source) {}
++
++  static tabs::TabHandle Capture(TabStripModel* strip) {
++    auto* tab = strip->GetActiveTab();
++    return tab ? tab->GetHandle() : tabs::TabHandle();
++  }
++
++  static void Attach(content::WebContents* result, tabs::TabHandle source) {
++    if (result && source.Get() && source.Get()->GetContents() != result) {
++      result->SetUserData(&key_, std::make_unique<CommandResultSource>(source));
++    }
++  }
++
++  static tabs::TabInterface* Read(content::WebContents* result) {
++    auto* data = result ? static_cast<CommandResultSource*>(result->GetUserData(&key_))
++                        : nullptr;
++    return data ? data->source_.Get() : nullptr;
++  }
++
++ private:
++  inline static constexpr char key_ = 0;
++  tabs::TabHandle source_;
++};
++
++}  // namespace browsr
++
++#endif  // CHROME_BROWSER_UI_SPACES_COMMAND_RESULT_SOURCE_H_
+--- a/chrome/browser/ui/spaces/space_model.cc
++++ b/chrome/browser/ui/spaces/space_model.cc
+@@ -6,6 +6,7 @@
+ #include "chrome/browser/ui/spaces/browsr_pin_editor.h"
+ #include "chrome/browser/ui/spaces/empty_space_url.h"
+ #include "chrome/browser/ui/spaces/space_selected_tab.h"
++#include "chrome/browser/ui/spaces/command_result_source.h"
+ #include "components/prefs/scoped_user_pref_update.h"
+ 
+ #include <algorithm>
+@@ -131,8 +132,8 @@
+ }
+ }  // namespace
+ 
+-// SpaceId has no default constructor by design — an id that names nothing is not
+-// a state worth representing — so the default Space's id is generated first and
++// SpaceId has no default constructor by design â€” an id that names nothing is not
++// a state worth representing â€” so the default Space's id is generated first and
+ // used for both the Space and the active pointer. No observer can exist yet, so
+ // this deliberately does not notify.
+ SpaceModel::SpaceModel() : active_id_(SpaceId::GenerateNew()) {
+@@ -886,6 +887,13 @@
+     // user has selected another page or Space in the intervening turn.
+     if (!tab_strip_model->closing_all() && selection.active_tab_changed()) {
+       if (auto* next = tab_strip_model->GetActiveTab()) {
++        // Returning to the pin that invoked a command is intentional. Other
++        // adjacent, unopened pins still use the normal Today-tab fallback.
++        if (next == browsr::CommandResultSource::Read(selection.old_contents) &&
++            IsTabInActiveSpace(next) && !tab_strip_model->IsTabHidden(
++                tab_strip_model->GetIndexOfTab(next))) {
++          return;
++        }
+         base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+             FROM_HERE, base::BindOnce(
+                 [](base::WeakPtr<SpaceModel> model, SpaceId space,
+--- a/chrome/browser/ui/spaces/BUILD.gn
++++ b/chrome/browser/ui/spaces/BUILD.gn
+@@ -5,6 +5,7 @@
+ source_set("spaces") {
+   public = [
+     "browsr_export_space.h",
++    "command_result_source.h",
+     "space.h",
+     "space_id.h",
+     "space_model.h",

@@ -158,3 +158,4 @@ windows-webui-navigation-native-width.patch
 recover-interrupted-workspace.patch
 minimal-new-tab-search.patch
 recovery-retry-and-branding.patch
+command-bar-result-opener.patch

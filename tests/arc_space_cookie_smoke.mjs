@@ -46,6 +46,7 @@ async function check(userData, firstRun, shared) {
     const session = await openHomeFixture(userData, child);
     browser = session.browser;
     async function page(route) {
+      let activated = false;
       for (let i = 0; i < 150; i++) {
         const targets = await (await fetch(session.base + '/json/list')).json();
         const target = targets.find(t => t.type === 'page' && t.url === origin + route && t.title === 'Cookie fixture');
@@ -54,8 +55,17 @@ async function check(userData, firstRun, shared) {
           sockets.push(tab);
           return tab;
         }
+        if (!activated) {
+          const pending = targets.find(t => t.type === 'page' && t.url === origin + route);
+          if (pending) {
+            await browser.send('Target.activateTarget', {targetId: pending.id});
+            activated = true;
+          }
+        }
         await delay(100);
       }
+      console.error('Synthetic fixture targets:', JSON.stringify((await (await fetch(session.base + '/json/list')).json())
+          .filter(t => t.type === 'page').map(t => ({url:t.url,title:t.title}))));
       throw Error('Missing synthetic tab for ' + route);
     }
     async function evaluate(tab, expression) {
