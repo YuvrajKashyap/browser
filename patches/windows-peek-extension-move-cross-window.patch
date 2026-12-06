@@ -1,0 +1,48 @@
+--- a/chrome/browser/extensions/api/tabs/tabs_api.cc
++++ b/chrome/browser/extensions/api/tabs/tabs_api.cc
+@@ -1995,9 +1995,42 @@
+               ChromeExtensionFunctionDetails(this), *window_id, error);
+           if (!target)
+             return false;
+-          if (target->GetBrowserWindowInterface() != browser) {
+-            *error = "Moving Peek to another window is not supported.";
+-            return false;
++          auto* target_browser = target->GetBrowserWindowInterface();
++          if (target_browser != browser) {
++            if (!target_browser ||
++                target_browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) {
++              *error = ExtensionTabUtil::kCanOnlyMoveTabsWithinNormalWindowsError;
++              return false;
++            }
++            auto* source_controller = ExtensionTabUtil::GetControllerFromWindowID(
++                ChromeExtensionFunctionDetails(this),
++                ExtensionTabUtil::GetWindowId(browser), error);
++            if (!source_controller)
++              return false;
++            auto validation = tabs_util::ValidateTabForMove(
++                source_controller, target_browser->GetProfile(), contents);
++            if (!validation.has_value()) {
++              *error = std::move(validation.error());
++              return false;
++            }
++            auto* target_tabs = ExtensionTabUtil::GetEditableTabList(*target_browser);
++            if (!target_tabs) {
++              *error = ExtensionTabUtil::kTabStripNotEditableError;
++              return false;
++            }
++            int index = *new_index;
++            if (index < 0 || index > target_tabs->GetTabCount())
++              index = target_tabs->GetTabCount();
++            if (ExtensionTabUtil::SupportsTabGroups(target_browser) && index > 0 &&
++                index < target_tabs->GetTabCount()) {
++              auto* previous = target_tabs->GetTab(index - 1);
++              auto* next = target_tabs->GetTab(index);
++              if (previous && next && previous->GetGroup() &&
++                  previous->GetGroup() == next->GetGroup()) {
++                *error = tabs_constants::kInvalidTabIndexBreaksGroupContiguity;
++                return false;
++              }
++            }
+           }
+         }
+         promoted = BrowserLocationBarModelDelegate::PromotePeek(
