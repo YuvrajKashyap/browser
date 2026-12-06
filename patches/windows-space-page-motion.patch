@@ -1,0 +1,44 @@
+--- a/chrome/browser/ui/views/frame/multi_contents_view.cc
++++ b/chrome/browser/ui/views/frame/multi_contents_view.cc
+@@ -74,6 +74,7 @@
+                                            kSplitViewContentInset,
+                                            kSplitViewContentInset,
+                                            kSplitViewContentInset)) {
++  SetID(VIEW_ID_CONTENTS_SPLIT);
+   SetLayoutManager(std::make_unique<views::DelegatingLayoutManager>(this));
+   SetProperty(views::kElementIdentifierKey, kMultiContentsViewElementId);
+ 
+--- a/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc
++++ b/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/views/spaces/space_tab_visibility_controller.h"
+ 
++#include "chrome/browser/ui/view_ids.h"
+ #include "chrome/browser/ui/stedding_ui_metrics.h"
+ #include <algorithm>
+ #include <optional>
+@@ -188,6 +189,23 @@
+   settings.SetTransitionDuration(base::Milliseconds(160));
+   settings.SetTweenType(gfx::Tween::FAST_OUT_SLOW_IN);
+   container->layer()->SetTransform(gfx::Transform());
++
++  views::Widget* widget = tab_strip_root_->GetWidget();
++  views::View* page = widget && widget->GetContentsView()
++                          ? widget->GetContentsView()->GetViewByID(
++                                VIEW_ID_CONTENTS_SPLIT)
++                          : nullptr;
++  if (!page) return;
++  if (!page->layer()) {
++    page->SetPaintToLayer();
++    page->layer()->SetFillsBoundsOpaquely(false);
++  }
++  page->layer()->GetAnimator()->StopAnimating();
++  page->layer()->SetTransform(start);
++  ui::ScopedLayerAnimationSettings page_settings(page->layer()->GetAnimator());
++  page_settings.SetTransitionDuration(base::Milliseconds(160));
++  page_settings.SetTweenType(gfx::Tween::FAST_OUT_SLOW_IN);
++  page->layer()->SetTransform(gfx::Transform());
+ }
+ 
+ void SpaceTabVisibilityController::OnSpaceMetadataChanged(const SpaceId& id) {
