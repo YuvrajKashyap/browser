@@ -1,0 +1,54 @@
+--- a/chrome/browser/ui/views/location_bar/browsr_site_controls.cc
++++ b/chrome/browser/ui/views/location_bar/browsr_site_controls.cc
+@@ -18,6 +18,8 @@
+ #include "content/public/browser/visibility.h"
+ #include "chrome/browser/command_updater.h"
+ #include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/share/share_attempt.h"
++#include "chrome/browser/ui/sharing_hub/sharing_hub_bubble_controller.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+@@ -136,11 +138,7 @@
+         kShare, ui::kColorLabelForeground, 16));
+     share->SetPreferredSize(gfx::Size(230, 34));
+     share->SetBackground(views::CreateRoundedRectBackground(tile_fill, 5));
+-    share->SetEnabled(!IsPeek() && bar->command_updater()->IsCommandEnabled(IDC_SHARING_HUB));
+-    if (IsPeek()) {
+-      share->SetTooltipText(u"Open Peek in a tab to share this page");
+-      share->GetViewAccessibility().SetDescription(u"Open Peek in a tab to share this page");
+-    }
++    share->SetEnabled(IsPeek() || bar->command_updater()->IsCommandEnabled(IDC_SHARING_HUB));
+     AddChildView(std::make_unique<views::Separator>());
+     auto* heading = AddChildView(std::make_unique<views::Label>(u"Extensions"));
+     heading->SetFontList(heading->font_list().DeriveWithWeight(gfx::Font::Weight::SEMIBOLD));
+@@ -243,7 +241,16 @@
+         bar_->GetLocationBarModel()->GetSecurityLevel() == security_state::SECURE;
+   }
+   void RunCommand(int command) {
+-    if (!Current() || (command == IDC_SHARING_HUB && IsPeek())) { Close(); return; }
++    if (!Current()) { Close(); return; }
++    if (command == IDC_SHARING_HUB && IsPeek()) {
++      auto contents = web_contents()->GetWeakPtr();
++      Close();
++      if (contents) {
++        sharing_hub::SharingHubBubbleController::CreateOrGetFromWebContents(
++            contents.get())->ShowBubble(share::ShareAttempt(contents.get()));
++      }
++      return;
++    }
+     auto bar = bar_;
+     Close();
+     if (bar && bar->command_updater()->IsCommandEnabled(command))
+--- a/chrome/browser/ui/views/location_bar/BUILD.gn
++++ b/chrome/browser/ui/views/location_bar/BUILD.gn
+@@ -122,7 +122,9 @@
+       "//chrome/browser/page_info",
+       "//chrome/browser/record_replay:impl",
+       "//chrome/browser/search_engines",
++      "//chrome/browser/share",
+       "//chrome/browser/sharing_hub",
++      "//chrome/browser/ui/sharing_hub:sharing_hub",
+       "//chrome/browser/signin",
+       "//chrome/browser/themes",
+       "//chrome/browser/translate",
