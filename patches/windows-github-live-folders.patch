@@ -1,0 +1,878 @@
+diff --git a/chrome/browser/ui/spaces/BUILD.gn b/chrome/browser/ui/spaces/BUILD.gn
+--- a/chrome/browser/ui/spaces/BUILD.gn
++++ b/chrome/browser/ui/spaces/BUILD.gn
+@@ -17,6 +17,10 @@
+     "space_model.cc",
+     "tab_space_restore_data.cc",
+   ]
++  if (is_win) {
++    public += [ "github_live_folder.h" ]
++    sources += [ "github_live_folder.cc" ]
++  }
+   public_deps = [
+     "//base",
+     "//chrome/browser/ui/tabs:tab_strip",
+@@ -38,6 +42,9 @@
+     "//content/public/browser",
+     "//chrome/browser/ui/browser_window",
+   ]
++  if (is_win) {
++    deps += [ ":github_live_folder_data" ]
++  }
+ }
+ 
+ source_set("browsr_archive") {
+@@ -81,3 +88,21 @@
+     "//testing/gtest",
+   ]
+ }
++
++if (is_win) {
++  source_set("github_live_folder_data") {
++    public = [ "github_live_folder_data.h" ]
++    sources = [ "github_live_folder_data.cc" ]
++    public_deps = [ "//base" ]
++    deps = [ "//url" ]
++  }
++  executable("browsr_github_live_folder_tests") {
++    testonly = true
++    sources = [ "github_live_folder_unittest.cc" ]
++    deps = [
++      ":github_live_folder_data",
++      "//testing/gtest",
++      "//testing/gtest:gtest_main",
++    ]
++  }
++}
+diff --git a/chrome/browser/ui/tabs/tab_strip_prefs.cc b/chrome/browser/ui/tabs/tab_strip_prefs.cc
+--- a/chrome/browser/ui/tabs/tab_strip_prefs.cc
++++ b/chrome/browser/ui/tabs/tab_strip_prefs.cc
+@@ -26,6 +26,7 @@
+   registry->RegisterBooleanPref(prefs::kOrganizerPanelPinnedToTabstrip, true);
+   registry->RegisterBooleanPref(prefs::kEverythingMenuPinnedToTabstrip, true);
+   registry->RegisterBooleanPref(prefs::kTabScrollButtonsPinnedToTabstrip, true);
++  registry->RegisterDictionaryPref(kBrowsrGitHubFolders);
+   registry->RegisterDictionaryPref(kBrowsrSharedSpaces);
+   registry->RegisterDictionaryPref(spaces::kThemeChoicesPref);
+   registry->RegisterDictionaryPref(kBrowsrSharedPins);
+diff --git a/chrome/browser/ui/tabs/tab_strip_prefs.h b/chrome/browser/ui/tabs/tab_strip_prefs.h
+--- a/chrome/browser/ui/tabs/tab_strip_prefs.h
++++ b/chrome/browser/ui/tabs/tab_strip_prefs.h
+@@ -20,6 +20,7 @@
+ inline constexpr int kDefaultBrowsrAutoArchiveHours = 12;
+ inline constexpr char kBrowsrFavoriteIcons[] = "browsr.favorites.home_icons";
+ inline constexpr char kBrowsrSharedPins[] = "browsr.pins.catalog";
++inline constexpr char kBrowsrGitHubFolders[] = "browsr.live_folders.github";
+ inline constexpr char kBrowsrSharedSpaces[] = "browsr.spaces.catalog";
+ 
+ enum class TabSearchPosition {
+diff --git a/chrome/browser/ui/views/spaces/space_switcher_view.cc b/chrome/browser/ui/views/spaces/space_switcher_view.cc
+--- a/chrome/browser/ui/views/spaces/space_switcher_view.cc
++++ b/chrome/browser/ui/views/spaces/space_switcher_view.cc
+@@ -4,6 +4,13 @@
+ 
+ #include "chrome/browser/ui/views/spaces/space_switcher_view.h"
+ #include "chrome/browser/ui/views/spaces/space_theme_editor.h"
++
++#include "build/build_config.h"
++#if BUILDFLAG(IS_WIN)
++#include "chrome/browser/ui/spaces/github_live_folder.h"
++#include "chrome/browser/ui/dialogs/browser_dialogs.h"
++#include "ui/base/models/dialog_model.h"
++#endif
+ 
+ #include <array>
+ #include "base/strings/string_util.h"
+@@ -13,6 +20,7 @@
+ #include <utility>
+ 
+ #include "base/functional/bind.h"
++#include "base/functional/callback_helpers.h"
+ #include "chrome/app/chrome_command_ids.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "components/prefs/pref_service.h"
+@@ -143,6 +151,9 @@
+ constexpr int kEditTheme = 112;
+ constexpr int kOrganizeSpace = 113;
+ constexpr int kExportSpace = 114;
++#if BUILDFLAG(IS_WIN)
++constexpr int kLiveMenu = 115, kLiveConnect = 116, kLiveRefresh = 117, kLiveRemove = 118;
++#endif
+ constexpr int kExportDestinationBase = 200000;
+ constexpr int kNewSpaceCommand = 148;
+ constexpr int kNewFolder = 210;
+@@ -284,6 +295,9 @@
+ 
+ SpaceSwitcherView::SpaceSwitcherView(SpaceModel& model, BrowserWindowInterface& browser)
+     : model_(model), browser_(browser) {
++#if BUILDFLAG(IS_WIN)
++  StartGitHubLiveFolders(browser.GetProfile());
++#endif
+   SetLayoutManager(std::make_unique<views::FillLayout>());
+ 
+   // Renaming happens in place: the icon row swaps for a field of the same
+@@ -569,6 +583,20 @@
+   menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
+   if (!browser_->GetProfile()->IsOffTheRecord())
+     menu_model_->AddItem(kNewFolder, u"New Folder");
++#if BUILDFLAG(IS_WIN)
++  if (browser_->GetProfile()->IsRegularProfile()) {
++    live_menu_ = std::make_unique<ui::SimpleMenuModel>(this);
++    if (HasGitHubLiveFolder(browser_->GetProfile(),menu_space_->ToString())) {
++      auto status = GitHubLiveFolderStatus(browser_->GetProfile());
++      if (!status.empty()) live_menu_->AddTitle(status);
++      live_menu_->AddItem(kLiveRefresh,u"Refresh Pull Requests");
++      live_menu_->AddItem(kLiveRemove,u"Disconnect Pull Requests");
++    } else {
++      live_menu_->AddItem(kLiveConnect,u"Connect GitHub Pull Requests…");
++    }
++    menu_model_->AddSubMenu(kLiveMenu,u"Live Folders",live_menu_.get());
++  }
++#endif
+   export_destinations_.clear();
+   export_menu_ = std::make_unique<ui::SimpleMenuModel>(this);
+   if (!browser_->GetProfile()->IsOffTheRecord()) {
+@@ -595,6 +623,26 @@
+ }
+ 
+ void SpaceSwitcherView::ExecuteCommand(int command_id, int event_flags) {
++#if BUILDFLAG(IS_WIN)
++  if (menu_space_ && browser_->GetProfile()->IsRegularProfile()) {
++    const auto id = menu_space_->ToString();
++    auto* profile = browser_->GetProfile();
++    if (command_id == kLiveConnect) {
++      ui::DialogModel::Builder dialog;
++      dialog.SetTitle(u"Connect GitHub Pull Requests?")
++          .AddParagraph(ui::DialogModelLabel(u"Browsr will use the signed-in account in GitHub CLI to read your open pull requests and review requests, including your teams. This Space will show matching private repositories your account can access."))
++          .AddParagraph(ui::DialogModelLabel(u"Install GitHub CLI for Windows and sign in to github.com with gh auth login. The folder refreshes every 15 minutes while Browsr is open."))
++          .AddCancelButton(base::DoNothing())
++          .AddOkButton(base::BindOnce([](base::WeakPtr<Profile> source, std::string space) {
++            if (source) ConnectGitHubLiveFolder(source.get(),space);
++          },profile->GetWeakPtr(),id),ui::DialogModel::Button::Params().SetLabel(u"Connect"));
++      chrome::ShowBrowserModal(&*browser_,dialog.Build());
++      return;
++    }
++    if (command_id == kLiveRefresh) {RefreshGitHubLiveFolder(profile); return;}
++    if (command_id == kLiveRemove) {RemoveGitHubLiveFolder(profile,id); return;}
++  }
++#endif
+   if (!menu_space_) {
+     if (command_id >= kMoveTabDestinationBase) {
+       size_t index = static_cast<size_t>(command_id - kMoveTabDestinationBase);
+diff --git a/chrome/browser/ui/views/spaces/space_switcher_view.h b/chrome/browser/ui/views/spaces/space_switcher_view.h
+--- a/chrome/browser/ui/views/spaces/space_switcher_view.h
++++ b/chrome/browser/ui/views/spaces/space_switcher_view.h
+@@ -117,6 +117,7 @@
+ 
+   // Which Space the open context menu belongs to.
+   std::optional<SpaceId> menu_space_;
++  std::unique_ptr<ui::SimpleMenuModel> live_menu_;
+   std::unique_ptr<ui::SimpleMenuModel> export_menu_;
+   std::vector<SpaceId> export_destinations_;
+   bool editing_icon_ = false;
+diff --git a/chrome/browser/ui/spaces/github_live_folder.h b/chrome/browser/ui/spaces/github_live_folder.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/spaces/github_live_folder.h
+@@ -0,0 +1,14 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#ifndef CHROME_BROWSER_UI_SPACES_GITHUB_LIVE_FOLDER_H_
++#define CHROME_BROWSER_UI_SPACES_GITHUB_LIVE_FOLDER_H_
++#include <string>
++class Profile;
++namespace spaces {
++void StartGitHubLiveFolders(Profile* profile);
++bool HasGitHubLiveFolder(Profile* profile, const std::string& space);
++std::u16string GitHubLiveFolderStatus(Profile* profile);
++void ConnectGitHubLiveFolder(Profile* profile, const std::string& space);
++void RefreshGitHubLiveFolder(Profile* profile);
++void RemoveGitHubLiveFolder(Profile* profile, const std::string& space);
++}  // namespace spaces
++#endif  // CHROME_BROWSER_UI_SPACES_GITHUB_LIVE_FOLDER_H_
+diff --git a/chrome/browser/ui/spaces/github_live_folder.cc b/chrome/browser/ui/spaces/github_live_folder.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/spaces/github_live_folder.cc
+@@ -0,0 +1,263 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#include "chrome/browser/ui/spaces/github_live_folder.h"
++
++#include <memory>
++#include <string>
++#include <utility>
++
++#include "base/base_paths_win.h"
++#include "base/command_line.h"
++#include "base/files/file_util.h"
++#include "base/functional/bind.h"
++#include "base/json/json_reader.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/path_service.h"
++#include "base/process/launch.h"
++#include "base/process/process.h"
++#include "base/strings/string_util.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/supports_user_data.h"
++#include "base/task/thread_pool.h"
++#include "base/timer/timer.h"
++#include "base/values.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/spaces/github_live_folder_data.h"
++#include "chrome/browser/ui/tabs/tab_strip_prefs.h"
++#include "components/prefs/pref_service.h"
++#include "components/prefs/scoped_user_pref_update.h"
++
++namespace spaces {
++namespace {
++
++std::optional<base::Value> ReadAPI(const base::FilePath& executable,
++                                   const std::string& endpoint,
++                                   const std::string& projection,
++                                   bool paginate = false,
++                                   std::string search = {}) {
++  base::CommandLine command(executable);
++  command.AppendArg("api");
++  command.AppendArg("--hostname");
++  command.AppendArg("github.com");
++  if (paginate) {
++    command.AppendArg("--paginate");
++    command.AppendArg("--slurp");
++  }
++  if (!paginate) {
++    command.AppendArg("--jq");
++    command.AppendArg(projection);
++  }
++  command.AppendArg(endpoint);
++  if (!search.empty()) {
++    command.AppendArg("-f");
++    command.AppendArg(
++        "query=query($queryText:String!, $endCursor:String) { viewer { id } "
++        "search(query:$queryText,type:ISSUE,first:100,after:$endCursor) { "
++        "issueCount pageInfo { hasNextPage endCursor } nodes { ... on "
++        "PullRequest { title url } } } }");
++    command.AppendArg("-f");
++    command.AppendArg("queryText=" + search);
++  }
++  base::LaunchOptions options;
++  options.start_hidden = true;
++  options.current_directory = executable.DirName();
++  options.environment[L"GH_PROMPT_DISABLED"] = L"1";
++  options.environment[L"GH_NO_UPDATE_NOTIFIER"] = L"1";
++  std::string output;
++  int exit_code = -1;
++  const auto deadline = base::TimeTicks::Now() + base::Seconds(45);
++  bool aborted = false;
++  auto receive = [&](const base::Process& child, std::string_view chunk) {
++    if (aborted) {
++      return;
++    }
++    if (base::TimeTicks::Now() >= deadline ||
++        output.size() + chunk.size() > 4 * 1024 * 1024) {
++      aborted = true;
++      child.Terminate(1, false);
++      return;
++    }
++    output.append(chunk);
++  };
++  if (!base::GetAppOutputWithExitCodeAndTimeout(
++          command.GetCommandLineString(), false, nullptr, &exit_code,
++          base::Seconds(50), options, receive) ||
++      aborted || exit_code != 0) {
++    return std::nullopt;
++  }
++  auto value = base::JSONReader::Read(output, base::JSON_PARSE_RFC);
++  if (!value || !paginate) {
++    return value;
++  }
++  return ProjectGitHubPages(*value, endpoint == "graphql");
++}
++
++Pulls GetPulls(std::string expected) {
++  base::FilePath directory;
++  if (!base::PathService::Get(base::DIR_PROGRAM_FILES6432, &directory)) {
++    return {.error =
++                u"Install GitHub CLI for Windows, then run gh auth login."};
++  }
++  const auto executable =
++      directory.AppendASCII("GitHub CLI").AppendASCII("gh.exe");
++  if (!base::PathExists(executable)) {
++    return {.error =
++                u"Install GitHub CLI for Windows, then run gh auth login."};
++  }
++  return CollectGitHubPulls(std::move(expected),
++                            base::BindRepeating(&ReadAPI, executable));
++}
++
++void ApplyFolder(PrefService* prefs,
++                 const std::string& space,
++                 const std::map<std::string, std::string>& items,
++                 bool subscribed) {
++  ScopedDictPrefUpdate pins(prefs, tabs::kBrowsrSharedPins);
++  ScopedDictPrefUpdate folders(prefs, tabs::kBrowsrFolderRows);
++  ReconcileGitHubFolder(pins.Get(), folders.Get(), space, items, subscribed);
++}
++
++const int kService = 0;
++class LiveService final : public base::SupportsUserData::Data {
++ public:
++  explicit LiveService(Profile* profile) : profile_(profile) {}
++  void Start() {
++    if (Subscribed() && !timer_.IsRunning()) {
++      timer_.Start(FROM_HERE, base::Minutes(15), this, &LiveService::Refresh);
++      Refresh();
++    }
++  }
++  bool Subscribed() const {
++    const auto* spaces = Settings().FindDict("spaces");
++    return spaces && !spaces->empty();
++  }
++  bool Has(const std::string& space) const {
++    const auto* spaces = Settings().FindDict("spaces");
++    return spaces && spaces->contains(space);
++  }
++  void Connect(const std::string& space) {
++    if (Has(space)) {
++      return;
++    }
++    {
++      ScopedDictPrefUpdate update(profile_->GetPrefs(),
++                                  tabs::kBrowsrGitHubFolders);
++      update->EnsureDict("spaces")->Set(space, true);
++    }
++    if (timer_.IsRunning()) {
++      Refresh();
++    } else {
++      Start();
++    }
++  }
++  void Remove(const std::string& space) {
++    if (!Has(space)) {
++      return;
++    }
++    {
++      ScopedDictPrefUpdate update(profile_->GetPrefs(),
++                                  tabs::kBrowsrGitHubFolders);
++      auto* spaces = update->EnsureDict("spaces");
++      spaces->Remove(space);
++      if (spaces->empty()) {
++        update->Remove("account");
++        status_.clear();
++        timer_.Stop();
++        weak_.InvalidateWeakPtrs();
++        running_ = false;
++      }
++    }
++    ApplyFolder(profile_->GetPrefs(), space, {}, false);
++  }
++  void Refresh() {
++    if (!Subscribed() || running_) {
++      return;
++    }
++    running_ = true;
++    status_ = u"Refreshing pull requests…";
++    const auto* id = Settings().FindString("account");
++    base::ThreadPool::PostTaskAndReplyWithResult(
++        FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
++        base::BindOnce(&GetPulls, id ? *id : std::string()),
++        base::BindOnce(&LiveService::Received, weak_.GetWeakPtr()));
++  }
++  const std::u16string& status() const { return status_; }
++
++ private:
++  const base::DictValue& Settings() const {
++    return profile_->GetPrefs()->GetDict(tabs::kBrowsrGitHubFolders);
++  }
++  void Received(Pulls result) {
++    running_ = false;
++    if (!Subscribed()) {
++      return;
++    }
++    if (!result.error.empty()) {
++      status_ = std::move(result.error);
++      return;
++    }
++    auto* prefs = profile_->GetPrefs();
++    {
++      ScopedDictPrefUpdate update(prefs, tabs::kBrowsrGitHubFolders);
++      update->Set("account", result.account);
++    }
++    const auto* spaces = Settings().FindDict("spaces");
++    const auto* catalog =
++        prefs->GetDict(tabs::kBrowsrSharedSpaces).FindList("spaces");
++    if (!catalog) {
++      return;
++    }
++    for (const auto& def : *catalog) {
++      const auto* id = def.is_dict() ? def.GetDict().FindString("id") : nullptr;
++      if (id && spaces->contains(*id)) {
++        ApplyFolder(prefs, *id, result.titles, true);
++      }
++    }
++    status_ = u"Up to date";
++  }
++  raw_ptr<Profile> profile_;
++  base::RepeatingTimer timer_;
++  std::u16string status_;
++  bool running_ = false;
++  base::WeakPtrFactory<LiveService> weak_{this};
++};
++
++LiveService* Service(Profile* profile) {
++  if (!profile || !profile->IsRegularProfile()) {
++    return nullptr;
++  }
++  if (!profile->GetUserData(&kService)) {
++    profile->SetUserData(&kService, std::make_unique<LiveService>(profile));
++  }
++  return static_cast<LiveService*>(profile->GetUserData(&kService));
++}
++}  // namespace
++void StartGitHubLiveFolders(Profile* profile) {
++  if (auto* s = Service(profile)) {
++    s->Start();
++  }
++}
++bool HasGitHubLiveFolder(Profile* profile, const std::string& space) {
++  auto* s = Service(profile);
++  return s && s->Has(space);
++}
++std::u16string GitHubLiveFolderStatus(Profile* profile) {
++  auto* s = Service(profile);
++  return s ? s->status() : std::u16string();
++}
++void ConnectGitHubLiveFolder(Profile* profile, const std::string& space) {
++  if (auto* s = Service(profile)) {
++    s->Connect(space);
++  }
++}
++void RemoveGitHubLiveFolder(Profile* profile, const std::string& space) {
++  if (auto* s = Service(profile)) {
++    s->Remove(space);
++  }
++}
++void RefreshGitHubLiveFolder(Profile* profile) {
++  if (auto* s = Service(profile)) {
++    s->Refresh();
++  }
++}
++}  // namespace spaces
+diff --git a/chrome/browser/ui/spaces/github_live_folder_data.h b/chrome/browser/ui/spaces/github_live_folder_data.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/spaces/github_live_folder_data.h
+@@ -0,0 +1,29 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#ifndef CHROME_BROWSER_UI_SPACES_GITHUB_LIVE_FOLDER_DATA_H_
++#define CHROME_BROWSER_UI_SPACES_GITHUB_LIVE_FOLDER_DATA_H_
++
++#include <map>
++#include <optional>
++#include <string>
++
++#include "base/functional/callback.h"
++#include "base/values.h"
++
++namespace spaces {
++struct Pulls {
++  std::string account;
++  std::map<std::string, std::string> titles;
++  std::u16string error;
++};
++using GitHubRead = base::RepeatingCallback<std::optional<
++    base::Value>(const std::string&, const std::string&, bool, std::string)>;
++std::optional<base::Value> ProjectGitHubPages(const base::Value& raw,
++                                              bool graph);
++Pulls CollectGitHubPulls(std::string expected, const GitHubRead& read);
++void ReconcileGitHubFolder(base::DictValue& pin_store,
++                           base::DictValue& folder_store,
++                           const std::string& space,
++                           const std::map<std::string, std::string>& items,
++                           bool subscribed);
++}  // namespace spaces
++#endif  // CHROME_BROWSER_UI_SPACES_GITHUB_LIVE_FOLDER_DATA_H_
+diff --git a/chrome/browser/ui/spaces/github_live_folder_data.cc b/chrome/browser/ui/spaces/github_live_folder_data.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/spaces/github_live_folder_data.cc
+@@ -0,0 +1,250 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#include "chrome/browser/ui/spaces/github_live_folder_data.h"
++
++#include <algorithm>
++#include <vector>
++
++#include "base/strings/string_util.h"
++#include "url/gurl.h"
++
++namespace spaces {
++namespace {
++bool ValidName(const std::string* s) {
++  return s && !s->empty() && s->size() <= 100 &&
++         std::ranges::all_of(*s, [](char c) {
++           return base::IsAsciiAlpha(c) || base::IsAsciiDigit(c) || c == '-' ||
++                  c == '_';
++         });
++}
++
++}  // namespace
++
++std::optional<base::Value> ProjectGitHubPages(const base::Value& raw,
++                                              bool graph) {
++  if (!raw.is_list()) {
++    return std::nullopt;
++  }
++  base::ListValue result;
++  for (const auto& page : raw.GetList()) {
++    if (graph) {
++      const auto* data = page.is_dict() && !page.GetDict().contains("errors")
++                             ? page.GetDict().FindDict("data")
++                             : nullptr;
++      const auto* search = data ? data->FindDict("search") : nullptr;
++      const auto* viewer = data ? data->FindDict("viewer") : nullptr;
++      const auto* account = viewer ? viewer->FindString("id") : nullptr;
++      const auto* items = search ? search->FindList("nodes") : nullptr;
++      if (!account || !items || !search->FindInt("issueCount")) {
++        return std::nullopt;
++      }
++      base::DictValue group;
++      group.Set("account", *account);
++      group.Set("total_count", *search->FindInt("issueCount"));
++      group.Set("items", items->Clone());
++      result.Append(std::move(group));
++    } else {
++      if (!page.is_list()) {
++        return std::nullopt;
++      }
++      for (const auto& team : page.GetList()) {
++        const auto* org =
++            team.is_dict() ? team.GetDict().FindDict("organization") : nullptr;
++        const auto* login = org ? org->FindString("login") : nullptr;
++        const auto* slug =
++            team.is_dict() ? team.GetDict().FindString("slug") : nullptr;
++        if (!login || !slug) {
++          return std::nullopt;
++        }
++        base::DictValue record;
++        record.Set("org", *login);
++        record.Set("slug", *slug);
++        result.Append(std::move(record));
++      }
++    }
++  }
++  return base::Value(std::move(result));
++}
++
++Pulls CollectGitHubPulls(std::string expected, const GitHubRead& read) {
++  const auto viewer = read.Run("user", "{login,node_id}", false, {});
++  const auto* who = viewer ? viewer->GetIfDict() : nullptr;
++  const auto* login = who ? who->FindString("login") : nullptr;
++  const auto* account = who ? who->FindString("node_id") : nullptr;
++  if (!ValidName(login) || !account || account->empty()) {
++    return {.error =
++                u"Sign in to github.com with gh auth login, then refresh."};
++  }
++  if (!expected.empty() && expected != *account) {
++    return {.error =
++                u"Switch GitHub CLI to the connected account, then refresh."};
++  }
++  std::vector<std::string> filters = {"author:" + *login,
++                                      "review-requested:" + *login};
++  const auto teams = read.Run("user/teams?per_page=100", {}, true, {});
++  if (!teams || !teams->is_list()) {
++    return {.error =
++                u"Allow GitHub CLI to read team memberships, then refresh."};
++  }
++  for (const auto& team : teams->GetList()) {
++    const auto* dict = team.GetIfDict();
++    const auto* org = dict ? dict->FindString("org") : nullptr;
++    const auto* slug = dict ? dict->FindString("slug") : nullptr;
++    if (!ValidName(org) || !ValidName(slug)) {
++      return {.error =
++                  u"GitHub returned an unreadable team. Try refreshing later."};
++    }
++    filters.push_back("team-review-requested:" + *org + "/" + *slug);
++  }
++  Pulls result;
++  // Batch teams within the API's query length and boolean operator limits.
++  for (size_t offset = 0; offset < filters.size();) {
++    std::string query = "is:open is:pr (";
++    for (int count = 0; offset < filters.size() && count < 5; ++count) {
++      if (count && query.size() + filters[offset].size() > 240) {
++        break;
++      }
++      if (count) {
++        query += " OR ";
++      }
++      query += filters[offset++];
++    }
++    query += ")";
++    const auto data = read.Run("graphql", {}, true, query);
++    if (!data || !data->is_list() || data->GetList().empty()) {
++      return {.error =
++                  u"GitHub refresh failed. Check access or try again later."};
++    }
++    size_t seen = 0;
++    int total = -1;
++    for (const auto& page : data->GetList()) {
++      auto* batch = page.GetIfDict();
++      const auto* items = batch ? batch->FindList("items") : nullptr;
++      if (!items || !batch->FindInt("total_count") ||
++          !batch->FindString("account") ||
++          *batch->FindString("account") != *account) {
++        return {.error =
++                    u"GitHub returned incomplete results. Previous items are "
++                    u"saved."};
++      }
++      total = *batch->FindInt("total_count");
++      for (const auto& item : *items) {
++        ++seen;
++        const auto* row = item.GetIfDict();
++        const auto* address = row ? row->FindString("url") : nullptr;
++        const auto* title = row ? row->FindString("title") : nullptr;
++        GURL url(address ? *address : "");
++        if (!url.SchemeIs("https") || url.host() != "github.com" ||
++            url.has_port() || url.has_username() || url.has_password() ||
++            !title || url.path().find("/pull/") == std::string::npos) {
++          return {.error =
++                      u"GitHub returned an unexpected pull request. Previous "
++                      u"items are saved."};
++        }
++        result.titles.insert_or_assign(url.spec(), *title);
++      }
++    }
++    if (total < 0 || seen != static_cast<size_t>(total)) {
++      return {.error =
++                  u"GitHub returned a partial list. Previous items are saved."};
++    }
++  }
++  // The globally active CLI account can change while the requests are running.
++  const auto after = read.Run("user", "{node_id}", false, {});
++  const auto* final_id = after && after->is_dict()
++                             ? after->GetDict().FindString("node_id")
++                             : nullptr;
++  if (!final_id || *final_id != *account) {
++    return {.error =
++                u"GitHub account changed during refresh. Previous items are "
++                u"saved."};
++  }
++  result.account = *account;
++  return result;
++}
++
++// User-created rows and identically-addressed ordinary pins are independent.
++void ReconcileGitHubFolder(base::DictValue& pin_store,
++                           base::DictValue& folder_store,
++                           const std::string& space,
++                           const std::map<std::string, std::string>& items,
++                           bool subscribed) {
++  const std::string root = "folder:github:" + space;
++  const std::string prefix = "github:" + space + ":";
++  auto* records = pin_store.EnsureDict("records");
++  auto* order = pin_store.EnsureList("order");
++  auto* removed = pin_store.EnsureDict("removed");
++  std::vector<std::string> obsolete;
++  for (const auto [id, value] : *records) {
++    if (id.starts_with(prefix) &&
++        !items.contains(std::string(id.substr(prefix.size())))) {
++      obsolete.emplace_back(id);
++    }
++  }
++  for (const auto& id : obsolete) {
++    records->Remove(id);
++    removed->Set(id, true);
++    order->EraseValue(base::Value(id));
++  }
++
++  auto* previous = folder_store.EnsureList(space);
++  base::ListValue rows;
++  bool found = false;
++  auto add_live = [&] {
++    base::DictValue folder;
++    folder.Set("id", root);
++    folder.Set("depth", 0);
++    folder.Set("pin", true);
++    folder.Set("folder", "Pull Requests");
++    rows.Append(std::move(folder));
++    for (const auto& [url, title] : items) {
++      const std::string id = prefix + url;
++      const std::string item = "tab:" + id;
++      auto* record = records->EnsureDict(id);
++      record->Set("home", url);
++      record->Set("title", title);
++      record->Set("space", space);
++      record->Set("folder_item", item);
++      record->Set("favorite", false);
++      removed->Remove(id);
++      if (!order->contains(id)) {
++        order->Append(id);
++      }
++      base::DictValue row;
++      row.Set("id", item);
++      row.Set("pin", true);
++      row.Set("depth", 1);
++      rows.Append(std::move(row));
++    }
++  };
++  bool inside = false;
++  for (const auto& value : *previous) {
++    const auto* row = value.GetIfDict();
++    const auto* id = row ? row->FindString("id") : nullptr;
++    if (id && *id == root) {
++      found = true;
++      inside = true;
++      if (subscribed) {
++        add_live();
++      }
++      continue;
++    }
++    if (id && id->starts_with("tab:" + prefix)) {
++      continue;
++    }
++    auto copy = value.Clone();
++    const int depth = row ? row->FindInt("depth").value_or(0) : 0;
++    if (!depth) {
++      inside = false;
++    }
++    if (inside && !subscribed) {
++      copy.GetDict().Set("depth", depth - 1);
++    }
++    rows.Append(std::move(copy));
++  }
++  if (subscribed && !found) {
++    add_live();
++  }
++  folder_store.Set(space, std::move(rows));
++}
++
++}  // namespace spaces
+diff --git a/chrome/browser/ui/spaces/github_live_folder_unittest.cc b/chrome/browser/ui/spaces/github_live_folder_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/spaces/github_live_folder_unittest.cc
+@@ -0,0 +1,125 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#include "base/functional/bind.h"
++#include "base/json/json_reader.h"
++#include "chrome/browser/ui/spaces/github_live_folder_data.h"
++#include "testing/gtest/include/gtest/gtest.h"
++
++namespace spaces {
++namespace {
++constexpr char kURL[] = "https://github.com/org/project/pull/7";
++class GitHubFixture {
++ public:
++  Pulls Read(std::string expected) {
++    return CollectGitHubPulls(
++        std::move(expected),
++        base::BindRepeating(&GitHubFixture::Reply, base::Unretained(this)));
++  }
++  std::string query_text;
++  std::string viewer = "user-1";
++  std::string graph_viewer = "user-1";
++  int total = 1;
++  bool fail = false;
++
++ private:
++  std::optional<base::Value> Reply(const std::string& route,
++                                   const std::string& projection,
++                                   bool paged,
++                                   std::string query) {
++    if (route == "user") {
++      base::DictValue user;
++      user.Set("login", "agent");
++      user.Set("node_id", viewer);
++      return base::Value(std::move(user));
++    }
++    if (route == "user/teams?per_page=100" && paged) {
++      return base::JSONReader::Read(R"([{"org":"org","slug":"design"}])",
++                                    base::JSON_PARSE_RFC);
++    }
++    if (route != "graphql" || !paged || fail) {
++      return std::nullopt;
++    }
++    query_text = query;
++    base::DictValue row;
++    row.Set("url", kURL);
++    row.Set("title", "Private fixture");
++    base::ListValue items;
++    items.Append(std::move(row));
++    base::DictValue page;
++    page.Set("items", std::move(items));
++    page.Set("total_count", total);
++    page.Set("account", graph_viewer);
++    base::ListValue pages;
++    pages.Append(std::move(page));
++    return base::Value(std::move(pages));
++  }
++};
++TEST(GitHubLiveFolder, CollectsPaginatedRawGitHubResponses) {
++  auto teams = base::JSONReader::Read(
++      R"([[{"organization":{"login":"first"},"slug":"a"}],[{"organization":{"login":"second"},"slug":"b"}]])",
++      base::JSON_PARSE_RFC);
++  ASSERT_TRUE(teams);
++  auto projected = ProjectGitHubPages(*teams, false);
++  ASSERT_TRUE(projected);
++  ASSERT_EQ(projected->GetList().size(), 2u);
++  EXPECT_EQ(*projected->GetList()[1].GetDict().FindString("org"), "second");
++  auto graph = base::JSONReader::Read(
++      R"([{"data":{"viewer":{"id":"user-1"},"search":{"issueCount":1,"nodes":[{"url":"https://github.com/org/project/pull/7","title":"PR"}]}}}])",
++      base::JSON_PARSE_RFC);
++  ASSERT_TRUE(graph);
++  projected = ProjectGitHubPages(*graph, true);
++  ASSERT_TRUE(projected);
++  EXPECT_EQ(*projected->GetList()[0].GetDict().FindInt("total_count"), 1);
++  auto error = base::JSONReader::Read(R"([{"errors":[{"message":"denied"}]}])",
++                                      base::JSON_PARSE_RFC);
++  EXPECT_FALSE(ProjectGitHubPages(*error, true));
++}
++TEST(GitHubLiveFolder, SearchesAuthoredDirectAndTeamReviews) {
++  GitHubFixture source;
++  auto result = source.Read("");
++  EXPECT_TRUE(result.error.empty());
++  EXPECT_EQ(result.account, source.viewer);
++  EXPECT_EQ(result.titles[kURL], "Private fixture");
++  for (const char* term : {"author:agent", "review-requested:agent",
++                           "team-review-requested:org/design"}) {
++    EXPECT_NE(source.query_text.find(term), std::string::npos);
++  }
++}
++TEST(GitHubLiveFolder, RejectsWrongAccountOrIncompleteRefresh) {
++  GitHubFixture source;
++  EXPECT_FALSE(source.Read("different").error.empty());
++  source.graph_viewer = "other";
++  EXPECT_FALSE(source.Read("user-1").error.empty());
++  source.graph_viewer = source.viewer;
++  source.total = 2;
++  EXPECT_FALSE(source.Read("user-1").error.empty());
++  source.fail = true;
++  EXPECT_FALSE(source.Read("user-1").error.empty());
++}
++TEST(GitHubLiveFolder, PreservesOtherPinsAndReconcilesClosedAndReopenedPRs) {
++  base::DictValue catalog, folders;
++  catalog.EnsureDict("records")->EnsureDict("manual")->Set("home", kURL);
++  catalog.EnsureList("order")->Append("manual");
++  const std::string id = std::string("github:space:") + kURL;
++  auto check = [&](bool present) {
++    EXPECT_EQ(catalog.FindDict("records")->contains(id), present);
++    EXPECT_TRUE(catalog.FindDict("records")->contains("manual"));
++    EXPECT_EQ(catalog.FindList("order")->size(), present ? 2u : 1u);
++  };
++  ReconcileGitHubFolder(catalog, folders, "space", {{kURL, "First"}}, true);
++  check(true);
++  ReconcileGitHubFolder(catalog, folders, "space", {{kURL, "Edited"}}, true);
++  check(true);
++  const auto* saved = catalog.FindDict("records")->FindDict(id);
++  ASSERT_TRUE(saved);
++  EXPECT_EQ(*saved->FindString("title"), "Edited");
++  ReconcileGitHubFolder(catalog, folders, "space", {}, true);
++  check(false);
++  EXPECT_EQ(folders.FindList("space")->size(), 1u);
++  ReconcileGitHubFolder(catalog, folders, "space", {{kURL, "Reopened"}}, true);
++  check(true);
++  ReconcileGitHubFolder(catalog, folders, "space", {}, false);
++  check(false);
++  EXPECT_TRUE(folders.FindList("space")->empty());
++}
++}  // namespace
++}  // namespace spaces
