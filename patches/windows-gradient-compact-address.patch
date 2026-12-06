@@ -1,0 +1,52 @@
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+index f1ce6d0073..80b37969b7 100644
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -243,9 +243,8 @@ class AddressActionButton : public views::ImageButton {
+     SetImageVerticalAlignment(ALIGN_MIDDLE);
+   }
+ 
+-  void SetCompactAddressBackground(bool enabled, SkColor background) {
++  void SetCompactAddressBackground(bool enabled, SkColor /*background*/) {
+     compact_background_enabled_ = enabled;
+-    compact_background_ = background;
+     UpdateBackground();
+   }
+ 
+@@ -258,13 +257,12 @@ class AddressActionButton : public views::ImageButton {
+   void UpdateBackground() {
+     const bool hot = GetState() == STATE_HOVERED || GetState() == STATE_PRESSED;
+     if (compact_background_enabled_) {
+-      SkColor fill = compact_background_;
+-      if (hot && GetColorProvider()) {
+-        fill = color_utils::AlphaBlend(
+-            GetColorProvider()->GetColor(kColorToolbarText), fill,
+-            static_cast<SkAlpha>(GetState() == STATE_PRESSED ? 28 : 12));
+-      }
+-      SetBackground(views::CreateRoundedRectBackground(fill, 6));
++      SetBackground(hot && GetColorProvider()
++                        ? views::CreateRoundedRectBackground(
++                              SkColorSetA(GetColorProvider()->GetColor(kColorToolbarText),
++                                          GetState() == STATE_PRESSED ? 28 : 12),
++                              6)
++                        : nullptr);
+     } else {
+       SetBackground(hot && GetColorProvider()
+                         ? views::CreateRoundedRectBackground(
+@@ -277,7 +275,6 @@ class AddressActionButton : public views::ImageButton {
+   }
+ 
+   bool compact_background_enabled_ = false;
+-  SkColor compact_background_ = SK_ColorTRANSPARENT;
+ };
+ 
+ BEGIN_METADATA(AddressActionButton)
+@@ -1785,7 +1782,7 @@ void LocationBarView::RefreshBackground() {
+     SetBackground(views::CreateSolidBackground(background_color_));
+   } else {
+     SetBackground(CreateRoundRectBackground(
+-        background_color_, border_color, size(),
++        compact_width ? SK_ColorTRANSPARENT : background_color_, border_color, size(),
+         /*blend_mode=*/SkBlendMode::kSrcOver,
+         /*antialias=*/true, /*should_border_scale=*/true));
+   }

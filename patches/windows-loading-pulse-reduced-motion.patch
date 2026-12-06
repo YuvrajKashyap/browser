@@ -1,0 +1,24 @@
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -215,7 +215,8 @@
+   void SetLoading(bool loading) {
+     if (loading == GetVisible()) return;
+     SetVisible(loading);
+-    if (loading && gfx::Animation::ShouldRenderRichAnimation()) {
++    if (loading && gfx::Animation::ShouldRenderRichAnimation() &&
++        !gfx::Animation::PrefersReducedMotion()) {
+       animation_.StartThrobbing(-1);
+     } else {
+       animation_.Reset();
+@@ -224,7 +225,10 @@
+   void AnimationProgressed(const gfx::Animation*) override { SchedulePaint(); }
+   void OnPaint(gfx::Canvas* canvas) override {
+     cc::PaintFlags flags;
+-    const auto alpha = static_cast<SkAlpha>(80 + 80 * animation_.GetCurrentValue());
++    const bool animate = gfx::Animation::ShouldRenderRichAnimation() &&
++                         !gfx::Animation::PrefersReducedMotion();
++    const auto alpha = static_cast<SkAlpha>(
++        animate ? 160 * animation_.GetCurrentValue() : 120);
+     flags.setColor(SkColorSetA(GetColorProvider()->GetColor(kColorToolbarText), alpha));
+     flags.setAntiAlias(true);
+     canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()), 1.5f, flags);

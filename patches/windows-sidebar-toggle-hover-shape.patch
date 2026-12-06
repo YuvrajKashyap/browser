@@ -1,0 +1,23 @@
+diff --git a/chrome/browser/ui/views/tabs/vertical/top_container_button.cc b/chrome/browser/ui/views/tabs/vertical/top_container_button.cc
+index 5afe273856..08f0f5924c 100644
+--- a/chrome/browser/ui/views/tabs/vertical/top_container_button.cc
++++ b/chrome/browser/ui/views/tabs/vertical/top_container_button.cc
+@@ -11,6 +11,7 @@
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/compositor/layer.h"
+ #include "ui/views/actions/action_view_interface.h"
++#include "ui/views/controls/highlight_path_generator.h"
+ #include "ui/gfx/vector_icon_types.h"
+ #include "ui/views/widget/widget.h"
+ 
+@@ -73,6 +74,10 @@ TopContainerButton::~TopContainerButton() = default;
+ 
+ void TopContainerButton::UseBrowsrGlyph(bool menu) {
+   browsr_menu_glyph_ = menu;
++  if (!menu) {
++    // Match the rounded square hover surface used by the sidebar toggle.
++    views::InstallRoundRectHighlightPathGenerator(this, gfx::Insets(), 6);
++  }
+   SetTextSubpixelRenderingEnabled(false);
+   UpdateIcon(ui::ImageModel::FromVectorIcon(menu ? kMenuGlyph : kSidebarGlyph, GetForegroundColor()));
+ }

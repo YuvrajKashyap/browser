@@ -1,0 +1,39 @@
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+index 74e512307c..f36913f6a9 100644
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -1014,10 +1014,10 @@ void LocationBarView::Layout(PassKey) {
+     site_controls->SetEnabled(!compact_empty);
+   }
+   if (compact_secure || compact_empty) {
+-    leading_decorations.AddDecoration(vertical_padding, location_height, false,
++    leading_decorations.AddDecoration(0, height(), false,
+                                       0, 0, icon_left, copy);
+     location_icon_view_->SetVisible(false);
+-    trailing_decorations.AddDecoration(vertical_padding, location_height, false,
++    trailing_decorations.AddDecoration(0, height(), false,
+                                        0, 0, trailing_decorations_edge_padding, site_controls);
+   } else if (ShouldShowKeywordBubble()) {
+     location_icon_view_->SetVisible(false);
+@@ -1131,8 +1131,8 @@ void LocationBarView::Layout(PassKey) {
+     omnibox_view_->SetHorizontalAlignment(text_alignment);
+   }
+ #endif
+-  if (compact_empty) {
+-    // Rest the hint on a single rounded field that fills the toolbar height.
++  if (compact_empty || compact_secure) {
++    // Compact address controls use the full toolbar height for hover feedback.
+     location_bounds.set_y(0);
+     location_bounds.set_height(height());
+   }
+@@ -1648,6 +1648,10 @@ void LocationBarView::RefreshBackground() {
+             omnibox_view_->GetInsets().width(),
+         omnibox_view_->GetText() == host ? omnibox_view_->GetUnelidedTextWidth()
+                                          : 0);
++    if (empty_space) {
++      // Give the placeholder the same breathing room as the active address.
++      text_width += 12;
++    }
+ #if BUILDFLAG(IS_WIN)
+     if (neutral_http) {
+       // Keep the HTTP scheme and full address, including ports, available in

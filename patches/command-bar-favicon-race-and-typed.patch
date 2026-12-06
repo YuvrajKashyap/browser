@@ -1,0 +1,133 @@
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.cc
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+@@ -203,9 +203,17 @@
+     icon_->SetImage(icon);
+   }
+ 
+-  void SetDestination(const GURL& url) { destination_ = url; }
++  void SetDestination(const GURL& url) {
++    destination_ = url;
++    ++favicon_generation_;
++    favicon_priority_ = 0;
++  }
+   const GURL& destination() const { return destination_; }
+-  void SetFavicon(const gfx::Image& image) {
++  uint64_t favicon_generation() const { return favicon_generation_; }
++  base::WeakPtr<ResultRow> GetWeakPtr() { return weak_factory_.GetWeakPtr(); }
++  void SetFavicon(const gfx::Image& image, uint64_t generation, int priority) {
++    if (generation != favicon_generation_ || priority < favicon_priority_) return;
++    favicon_priority_ = priority;
+     icon_->SetImage(ui::ImageModel::FromImage(image));
+   }
+ 
+@@ -245,6 +253,9 @@
+   raw_ptr<views::ImageView> icon_;
+   raw_ptr<views::Label> title_;
+   raw_ptr<views::Label> action_;
++  uint64_t favicon_generation_ = 0;
++  int favicon_priority_ = 0;
++  base::WeakPtrFactory<ResultRow> weak_factory_{this};
+ };
+ 
+ BEGIN_METADATA(CommandBarView, ResultRow)
+@@ -747,12 +758,17 @@
+   }
+   if (typed_destination_.is_valid()) {
+     if (home_query || select_split) selected_row_ = 1;
+-    SetRow(row_index++, base::BindRepeating(&CommandBarView::OpenTypedText,
+-                            base::Unretained(this)),
++    ResultRow* typed_row = SetRow(
++        row_index++, base::BindRepeating(&CommandBarView::OpenTypedText,
++                                         base::Unretained(this)),
+         query, search ? u"Search" : edit_location_ ? u"Go" : u"Open",
+         ui::ImageModel::FromVectorIcon(search ? vector_icons::kSearchIcon
+                                              : vector_icons::kGlobeIcon,
+                                        ui::kColorLabelForeground, 18), selected_row_ == 0);
++    if (!search) {
++      typed_row->SetDestination(typed_destination_);
++      RequestFavicon(typed_row, typed_destination_);
++    }
+   }
+ 
+   for (const Result& result : results_) {
+@@ -792,22 +808,7 @@
+     // an asynchronous response cannot paint an icon onto a different result.
+     row->SetDestination(result.destination);
+     if (!has_live_favicon && result.destination.is_valid()) {
+-      auto* service = FaviconServiceFactory::GetForProfile(
+-          browser_->GetProfile(), ServiceAccessType::EXPLICIT_ACCESS);
+-      if (service) {
+-        service->GetFaviconImageForPageURL(
+-            result.destination,
+-            base::BindOnce(
+-                [](base::WeakPtr<CommandBarView> bar, const GURL& url,
+-                   const favicon_base::FaviconImageResult& image) {
+-                  if (!bar || bar->closing_ || image.image.IsEmpty()) return;
+-                  for (const auto& child : bar->list_->contents()->children()) {
+-                    auto* row = static_cast<ResultRow*>(child.get());
+-                    if (row->destination() == url) row->SetFavicon(image.image);
+-                  }
+-                }, weak_factory_.GetWeakPtr(), result.destination),
+-            &favicon_queries_);
+-      }
++      RequestFavicon(row, result.destination);
+     }
+     // Imported Arc pins can have artwork even when the page has never been
+     // loaded in this profile. The sidebar stores it by the original item id.
+@@ -829,21 +830,36 @@
+                 *bytes, data_decoder::mojom::ImageCodec::kDefault, true,
+                 1024 * 1024, gfx::Size(32, 32),
+                 base::BindOnce(
+-                    [](base::WeakPtr<CommandBarView> bar, const GURL& url,
++                    [](base::WeakPtr<ResultRow> row, const GURL& url,
++                       tabs::TabHandle tab_handle, uint64_t generation,
+                        const SkBitmap& bitmap) {
+-                      if (!bar || bar->closing_ || bitmap.drawsNothing()) return;
+-                      for (const auto& child : bar->list_->contents()->children()) {
+-                        auto* row = static_cast<ResultRow*>(child.get());
+-                        if (row->destination() == url) {
+-                          row->SetFavicon(gfx::Image(
+-                              gfx::ImageSkia::CreateFrom1xBitmap(bitmap)));
+-                        }
+-                      }
+-                    }, weak_factory_.GetWeakPtr(), result.destination));
++                      auto* tab = tab_handle.Get();
++                      if (!row || !tab || row->destination() != url ||
++                          tab->GetContents()->GetVisibleURL() != url ||
++                          bitmap.drawsNothing()) return;
++                      row->SetFavicon(gfx::Image(
++                          gfx::ImageSkia::CreateFrom1xBitmap(bitmap)), generation, 1);
++                    }, row->GetWeakPtr(), result.destination, result.tab,
++                    row->favicon_generation()));
+           }
+         }
+       }
+     }
++}
++
++void CommandBarView::RequestFavicon(ResultRow* row, const GURL& url) {
++  auto* service = FaviconServiceFactory::GetForProfile(
++      browser_->GetProfile(), ServiceAccessType::EXPLICIT_ACCESS);
++  if (!service) return;
++  service->GetFaviconImageForPageURL(
++      url,
++      base::BindOnce(
++          [](base::WeakPtr<ResultRow> row, const GURL& url, uint64_t generation,
++             const favicon_base::FaviconImageResult& image) {
++            if (row && row->destination() == url && !image.image.IsEmpty())
++              row->SetFavicon(image.image, generation, 2);
++          }, row->GetWeakPtr(), url, row->favicon_generation()),
++      &favicon_queries_);
+ }
+ 
+ CommandBarView::ResultRow* CommandBarView::SetRow(std::optional<size_t> index, base::RepeatingClosure activate,
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.h
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.h
+@@ -130,6 +130,7 @@
+   void FindProfilePages(const std::u16string& query);
+   void OnHistoryResults(const std::u16string& query, history::QueryResults matches);
+   void AddResultRow(const Result& result, bool chosen, std::optional<size_t> index = std::nullopt);
+   class ResultRow;
++  void RequestFavicon(ResultRow* row, const GURL& url);
+   ResultRow* SetRow(std::optional<size_t> index, base::RepeatingClosure activate,
+               const std::u16string& title, const std::u16string& hint,

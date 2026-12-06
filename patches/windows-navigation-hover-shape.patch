@@ -1,0 +1,20 @@
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -488,6 +488,17 @@ void ToolbarView::Init() {
+         window_manager ? &window_manager->GetMetricsDispatcher() : nullptr));
+   }
+ 
++#if BUILDFLAG(IS_WIN)
++  if (base::FeatureList::IsEnabled(stedding::kArcStyleWindow)) {
++    for (ToolbarButton* button : {back_.get(), forward_.get(),
++                                  static_cast<ToolbarButton*>(reload_.get())}) {
++      if (button) {
++        button->SetFocusRingCornerRadius(6);
++      }
++    }
++  }
++#endif
++
+   if (!features::IsWebUIHomeButtonEnabled()) {
+     home_ = AddChildView(std::make_unique<HomeButton>(
+         browser_, base::BindRepeating(callback, browser_, IDC_HOME)));

@@ -1,0 +1,264 @@
+--- a/chrome/browser/ui/views/tabs/tab/tab_close_button.h
++++ b/chrome/browser/ui/views/tabs/tab/tab_close_button.h
+@@ -39,6 +39,7 @@
+   // changes (this class does not track tab activation state), and when the
+   // theme changes.
+   void SetColors(TabStyle::TabColors colors);
++  void SetShowMinus(bool show_minus);
+ 
+   // views::LabelButton:
+   View* GetTooltipHandlerForPoint(const gfx::Point& point) override;
+@@ -66,6 +67,7 @@
+   MouseEventCallback mouse_event_callback_;
+ 
+   TabStyle::TabColors colors_;
++  bool show_minus_ = false;
+ };
+ 
+ #endif  // CHROME_BROWSER_UI_VIEWS_TABS_TAB_TAB_CLOSE_BUTTON_H_
+--- a/chrome/browser/ui/views/tabs/tab/tab_close_button.cc
++++ b/chrome/browser/ui/views/tabs/tab/tab_close_button.cc
+@@ -205,10 +205,17 @@
+   *mask = SkPath::Rect(gfx::RectToSkRect(GetMirroredRect(GetContentsBounds())));
+   return true;
+ }
++void TabCloseButton::SetShowMinus(bool show_minus) {
++  if (show_minus_ == show_minus)
++    return;
++  show_minus_ = show_minus;
++  UpdateIcon();
++}
++
+ void TabCloseButton::UpdateIcon() {
+-  const auto& icon = features::IsRoundedIconsEnabled()
+-                         ? kCloseWeight500CustomIcon
+-                         : kCloseTabChromeRefreshOldIcon;
++  const auto& icon = show_minus_ ? kRemoveIcon
++      : features::IsRoundedIconsEnabled() ? kCloseWeight500CustomIcon
++                                         : kCloseTabChromeRefreshOldIcon;
+ 
+   SetImageModel(views::Button::STATE_NORMAL,
+                 ui::ImageModel::FromVectorIcon(
+--- a/chrome/browser/ui/views/tabs/common/tab_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
+@@ -1401,6 +1401,11 @@
+   tabs::TabInterface* tab = const_cast<tabs::TabInterface*>(GetTabInterface());
+ 
+   ApplyFavoriteArtwork(tab);
++  auto* spaces = spaces::SpaceModel::From(tab->GetBrowserWindowInterface());
++  const bool is_open_space_pin = orientation_ == TabStripOrientation::kVertical &&
++      spaces && spaces->IsSpacePinned(tab) &&
++      !spaces::SpaceModel::IsUnopenedPinMirror(tab);
++  close_button_->SetShowMinus(is_open_space_pin);
+   if (tabs::ShouldUpdateAccessibleName(old_data, tab_data_)) {
+     UpdateAccessibleName();
+   }
+@@ -1515,6 +1520,19 @@
+     base::RecordAction(base::UserMetricsAction(
+         tab_styling_->delegate()->IsLeftSplitTab() ? "CloseTab_StartTabInSplit"
+                                                    : "CloseTab_EndTabInSplit"));
++  }
++
++  // An unloaded Space pin is its saved sidebar entry. Removing it should
++  // remove the catalog record before closing its placeholder tab; a live pin
++  // instead closes normally and is recreated as an unloaded entry.
++  tabs::TabInterface* tab = const_cast<tabs::TabInterface*>(GetTabInterface());
++  auto* model = spaces::SpaceModel::From(tab->GetBrowserWindowInterface());
++  if (orientation_ == TabStripOrientation::kVertical && model &&
++      model->IsSpacePinned(tab) && spaces::SpaceModel::IsUnopenedPinMirror(tab)) {
++    base::WeakPtr<TabView> self = weak_ptr_factory_.GetWeakPtr();
++    model->SetSpacePinned(tab, false);
++    if (!self || !collection_node_)
++      return;
+   }
+ 
+   // Hide the interactive close button while the tab is animating out.
+--- a/chrome/browser/ui/spaces/space_model.h
++++ b/chrome/browser/ui/spaces/space_model.h
+@@ -183,6 +183,9 @@
+   void RememberTabActivity(tabs::TabInterface* tab, base::Time now);
+   GURL PinHome(const tabs::TabInterface* tab) const;
+   bool IsSpacePinned(const tabs::TabInterface* tab) const;
++  // A catalog mirror that has not been opened in this window. Unlike
++  // NeedsReload(), this does not include discarded live tabs.
++  static bool IsUnopenedPinMirror(const tabs::TabInterface* tab);
+   const base::ListValue* FolderRows() const;
+   void NameFolder(const std::string& id, const std::string& parent, const std::string& name);
+   void MoveActiveTabToFolder(const std::string& folder);
+--- a/chrome/browser/ui/spaces/space_model.cc
++++ b/chrome/browser/ui/spaces/space_model.cc
+@@ -72,7 +72,6 @@
+ // These markers belong to a WebContents, which survives a tab-strip transfer.
+ constexpr char kTransferredPin[] = "browsr.transferred-pin";
+ constexpr char kVisitedSpaceTab = 0;
+-constexpr char kUnopenedMirror[] = "browsr.unopened-pin-mirror";
+ 
+ constexpr SkColor kDefaultSpaceColor = SkColorSetRGB(0x5B, 0x6B, 0x8C);
+ 
+@@ -883,7 +882,11 @@
+   // make every Space reopen on the same tab.
+   if (selection.active_tab_changed()) {
+     if (auto* selected = tab_strip_model->GetActiveWebContents()) {
+-      selected->RemoveUserData(&kUnopenedMirror);
++      if (UnopenedPinMirror::Read(selected)) {
++        UnopenedPinMirror::Write(selected, false);
++        if (auto* selected_tab = tabs::TabInterface::GetFromContents(selected))
++          SaveTabToSession(selected_tab, SpaceForTab(selected_tab));
++      }
+     }
+     RecordActivation(tab_strip_model->GetActiveTab());
+     if (tabs::TabInterface* const active = tab_strip_model->GetActiveTab();
+@@ -1083,6 +1086,8 @@
+   }
+   service->AddTabExtraData(session_id_, tab_id, kSessionTabSpaceKey,
+                                     id.ToString());
++  service->AddTabExtraData(session_id_, tab_id, kSessionUnopenedPinKey,
++                           UnopenedPinMirror::Read(contents) ? "1" : "0");
+   const std::u16string display_name = TabDisplayName::Read(contents);
+   service->AddTabExtraData(session_id_, tab_id, kSessionTabDisplayNameKey,
+                             base::UTF16ToUTF8(display_name));
+@@ -1376,6 +1381,10 @@
+   }
+ }
+ 
++bool SpaceModel::IsUnopenedPinMirror(const tabs::TabInterface* tab) {
++  return tab && UnopenedPinMirror::Read(tab->GetContents());
++}
++
+ void SpaceModel::QueuePinReconcile() {
+   if (!pin_window_ || applying_pins_ || pin_reconcile_queued_) return;
+   pin_reconcile_queued_ = true;
+@@ -1385,7 +1394,10 @@
+ 
+ void SpaceModel::OnTabChangedAt(tabs::TabInterface* tab, TabChangeType) {
+   if (!tab->GetContents()->GetController().NeedsReload()) {
+-    tab->GetContents()->RemoveUserData(&kUnopenedMirror);
++    if (UnopenedPinMirror::Read(tab->GetContents())) {
++      UnopenedPinMirror::Write(tab->GetContents(), false);
++      SaveTabToSession(tab, SpaceForTab(tab));
++    }
+   }
+   if (pin_window_) {
+     auto* contents = tab->GetContents();
+@@ -1533,14 +1545,14 @@
+       // instance in this window may have its own page, history or form state.
+       auto* contents = tab->GetContents();
+       const int index = strip->GetIndexOfTab(tab);
+-      if (contents->GetUserData(&kUnopenedMirror) &&
++      if (UnopenedPinMirror::Read(contents) &&
+           contents->GetController().NeedsReload() &&
+           !strip->IsTabSelected(index) && !tab->GetGroup() && !tab->GetSplit()) {
+         strip->CloseWebContentsAt(index, TabCloseTypes::CLOSE_NONE);
+         continue;
+       }
+       const SpaceId space = SpaceForTab(tab);
+-      contents->RemoveUserData(&kUnopenedMirror);
++      UnopenedPinMirror::Write(contents, false);
+       contents->RemoveUserData(TabSpaceRestoreData::UserDataKey());
+       TabSpaceRestoreData::CreateForWebContents(contents, space.ToString(), false);
+       SharedPinIdentity::SetArcItem(contents, "local:" + SpaceId::GenerateNew().ToString());
+@@ -1607,8 +1619,9 @@
+         std::nullopt, false, favorite, {}, {}, nullptr, {}, extra, true, std::nullopt);
+     if (auto* tab = contents ? tabs::TabInterface::GetFromContents(contents) : nullptr) {
+       if (contents->GetController().NeedsReload()) {
+-        contents->SetUserData(&kUnopenedMirror,
+-                              std::make_unique<base::SupportsUserData::Data>());
++        UnopenedPinMirror::Write(contents, true);
++        SaveTabToSession(tab, SpaceForTab(tab));
++        contents->NotifyNavigationStateChanged(content::INVALIDATE_TYPE_TAB);
+       }
+       existing.emplace(id, tab->GetHandle());
+       added = true;
+--- a/chrome/browser/ui/spaces/space_model_window_unittest.cc
++++ b/chrome/browser/ui/spaces/space_model_window_unittest.cc
+@@ -23,6 +23,7 @@
+ #include "chrome/test/base/browser_with_test_window_test.h"
+ #include "components/tabs/public/tab_interface.h"
+ #include "content/public/browser/web_contents.h"
++#include "content/public/browser/navigation_controller.h"
+ #include "testing/gtest/include/gtest/gtest.h"
+ #include "url/gurl.h"
+ 
+@@ -380,6 +381,24 @@
+   EXPECT_TRUE(model().PinHome(first).is_empty());
+ }
+ 
++TEST_F(SpaceWindowTest, RestoresUnopenedPinStateFromSession) {
++  auto* tab = OpenTab();
++  model().SetSpacePinned(tab, true);
++  RestoreSpaceFromExtraData(tab->GetContents(), {{kSessionUnopenedPinKey, "1"}});
++  EXPECT_TRUE(SpaceModel::IsUnopenedPinMirror(tab));
++  UnopenedPinMirror::Write(tab->GetContents(), false);
++  EXPECT_FALSE(SpaceModel::IsUnopenedPinMirror(tab));
++}
++
++TEST_F(SpaceWindowTest, DiscardedSpacePinIsNotAnUnopenedMirror) {
++  auto* tab = OpenTab();
++  model().SetSpacePinned(tab, true);
++  tab->GetContents()->GetController().SetNeedsReload();
++  ASSERT_TRUE(tab->GetContents()->GetController().NeedsReload());
++  EXPECT_FALSE(SpaceModel::IsUnopenedPinMirror(tab));
++  EXPECT_TRUE(model().IsSpacePinned(tab));
++}
++
+ TEST_F(SpaceWindowTest, SpacePinKeepsFirstCommittedHomeUntilUnpinned) {
+   auto* tab = OpenTab();
+   model().SetSpacePinned(tab, true);
+--- a/chrome/browser/ui/spaces/tab_space_restore_data.h
++++ b/chrome/browser/ui/spaces/tab_space_restore_data.h
+@@ -71,6 +71,22 @@
+   WEB_CONTENTS_USER_DATA_KEY_DECL();
+ };
+ 
++inline constexpr char kSessionUnopenedPinKey[] = "browsr.pin.unopened";
++
++// This tracks a deliberately closed catalog mirror, independently of renderer
++// discard state, and is saved with the window's session.
++class UnopenedPinMirror : public content::WebContentsUserData<UnopenedPinMirror> {
++ public:
++  static bool Read(content::WebContents* contents);
++  static void Write(content::WebContents* contents, bool unopened);
++  ~UnopenedPinMirror() override;
++ private:
++  friend class content::WebContentsUserData<UnopenedPinMirror>;
++  explicit UnopenedPinMirror(content::WebContents* contents);
++  bool unopened_ = false;
++  WEB_CONTENTS_USER_DATA_KEY_DECL();
++};
++
+ inline constexpr char kSessionPinIdKey[] = "browsr.pin.id";
+ 
+ class SharedPinIdentity : public content::WebContentsUserData<SharedPinIdentity> {
+--- a/chrome/browser/ui/spaces/tab_space_restore_data.cc
++++ b/chrome/browser/ui/spaces/tab_space_restore_data.cc
+@@ -58,6 +58,20 @@
+ ArchiveActivity::~ArchiveActivity() = default;
+ WEB_CONTENTS_USER_DATA_KEY_IMPL(ArchiveActivity);
+ 
++UnopenedPinMirror::UnopenedPinMirror(content::WebContents* contents)
++    : content::WebContentsUserData<UnopenedPinMirror>(*contents) {}
++UnopenedPinMirror::~UnopenedPinMirror() = default;
++WEB_CONTENTS_USER_DATA_KEY_IMPL(UnopenedPinMirror);
++
++bool UnopenedPinMirror::Read(content::WebContents* contents) {
++  auto* data = contents ? FromWebContents(contents) : nullptr;
++  return data && data->unopened_;
++}
++void UnopenedPinMirror::Write(content::WebContents* contents, bool unopened) {
++  if (contents)
++    GetOrCreateForWebContents(contents)->unopened_ = unopened;
++}
++
+ SharedPinIdentity::SharedPinIdentity(content::WebContents* contents)
+     : content::WebContentsUserData<SharedPinIdentity>(*contents) {}
+ SharedPinIdentity::~SharedPinIdentity() = default;
+@@ -116,6 +130,9 @@
+   if (seen != extra_data.end() && base::StringToInt64(seen->second, &ms) && ms > 0)
+     ArchiveActivity::GetOrCreateForWebContents(web_contents)->last_seen =
+         std::min(base::Time::FromMillisecondsSinceUnixEpoch(ms), base::Time::Now());
++  const auto unopened = extra_data.find(kSessionUnopenedPinKey);
++  if (unopened != extra_data.end() && unopened->second == "1")
++    UnopenedPinMirror::Write(web_contents, true);
+   const auto id = extra_data.find(kSessionPinIdKey);
+   if (id != extra_data.end() && id->second.size() <= 4096)
+     SharedPinIdentity::Write(web_contents, id->second);

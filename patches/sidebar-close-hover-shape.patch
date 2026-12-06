@@ -1,0 +1,12 @@
+--- a/chrome/browser/ui/views/tabs/common/tab_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
+@@ -358,6 +358,9 @@
+                                   this,
+                                   kGlowHoverAnimationDuration)
+                             : nullptr) {
++  if (orientation_ == TabStripOrientation::kVertical) {
++    views::InstallRoundRectHighlightPathGenerator(close_button_, gfx::Insets(), 5);
++  }
+   tabs::TabInterface* tab = const_cast<tabs::TabInterface*>(GetTabInterface());
+   BrowserWindowInterface* browser_window = tab->GetBrowserWindowInterface();
+ 

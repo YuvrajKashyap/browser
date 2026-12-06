@@ -1,0 +1,13 @@
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.cc
+@@ -179,6 +179,10 @@
+     const bool has_pins = show_rows && std::any_of(ordered.begin(), boundary, visible);
+     add_row(container.clear_line_, has_today, container.clear_line_->GetPreferredSize().height());
+     add_row(container.plain_line_, has_pins && !has_today, 1);
++    // The separator's generous hit area extends below its hairline. Let the
++    // New Tab row use that lower space, keeping the visible controls close.
++    if (has_today)
++      height -= 8;
+     add_row(container.new_tab_, show_rows, GetLayoutConstant(LayoutConstant::kVerticalTabHeight));
+   };
+ 

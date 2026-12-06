@@ -1,0 +1,59 @@
+--- a/chrome/browser/ui/spaces/space_model.cc
++++ b/chrome/browser/ui/spaces/space_model.cc
+@@ -882,7 +882,8 @@
+   // make every Space reopen on the same tab.
+   if (selection.active_tab_changed()) {
+     if (auto* selected = tab_strip_model->GetActiveWebContents()) {
+-      if (UnopenedPinMirror::Read(selected)) {
++      if (UnopenedPinMirror::Read(selected) &&
++          (!pin_window_ || !SessionRestore::IsRestoring(pin_window_->GetProfile()))) {
+         UnopenedPinMirror::Write(selected, false);
+         if (auto* selected_tab = tabs::TabInterface::GetFromContents(selected))
+           SaveTabToSession(selected_tab, SpaceForTab(selected_tab));
+@@ -1374,6 +1375,13 @@
+ 
+ void SpaceModel::OnPinsRestoreFinished(Profile* profile, int) {
+   if (pin_window_ && pin_window_->GetProfile() == profile) {
++    // Session restore may temporarily select tabs while rebuilding the strip.
++    // Only its final selected pin is actually opened in this window.
++    auto* selected = tab_strip_model_ ? tab_strip_model_->GetActiveTab() : nullptr;
++    if (selected && UnopenedPinMirror::Read(selected->GetContents())) {
++      UnopenedPinMirror::Write(selected->GetContents(), false);
++      SaveTabToSession(selected, SpaceForTab(selected));
++    }
+     // Insert notifications may already have queued a reconciliation before
+     // SessionRestore posted its own destruction. Queue again after that turn.
+     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+@@ -1393,12 +1401,6 @@
+ }
+ 
+ void SpaceModel::OnTabChangedAt(tabs::TabInterface* tab, TabChangeType) {
+-  if (!tab->GetContents()->GetController().NeedsReload()) {
+-    if (UnopenedPinMirror::Read(tab->GetContents())) {
+-      UnopenedPinMirror::Write(tab->GetContents(), false);
+-      SaveTabToSession(tab, SpaceForTab(tab));
+-    }
+-  }
+   if (pin_window_) {
+     auto* contents = tab->GetContents();
+     if (auto audio = ExplicitTabAudio::Read(contents);
+--- a/chrome/browser/ui/spaces/space_model_window_unittest.cc
++++ b/chrome/browser/ui/spaces/space_model_window_unittest.cc
+@@ -390,6 +390,17 @@
+   EXPECT_FALSE(SpaceModel::IsUnopenedPinMirror(tab));
+ }
+ 
++TEST_F(SpaceWindowTest, BackgroundPinUpdateDoesNotOpenSavedMirror) {
++  auto* pin = OpenTab();
++  model().SetSpacePinned(pin, true);
++  OpenTab();  // Keep the marked pin in the background.
++  UnopenedPinMirror::Write(pin->GetContents(), true);
++  pin->GetContents()->NotifyNavigationStateChanged(content::INVALIDATE_TYPE_TAB);
++  EXPECT_TRUE(SpaceModel::IsUnopenedPinMirror(pin));
++  tabs().ActivateTabAt(tabs().GetIndexOfTab(pin));
++  EXPECT_FALSE(SpaceModel::IsUnopenedPinMirror(pin));
++}
++
+ TEST_F(SpaceWindowTest, DiscardedSpacePinIsNotAnUnopenedMirror) {
+   auto* tab = OpenTab();
+   model().SetSpacePinned(tab, true);

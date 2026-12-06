@@ -1,0 +1,117 @@
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.cc
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+@@ -15,6 +15,7 @@
+ #include <string>
+ #include <utility>
+ 
++#include "base/base64.h"
+ #include "base/containers/span.h"
+ #include "base/functional/bind.h"
+ #include "base/i18n/case_conversion.h"
+@@ -44,6 +45,10 @@
+ #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+ #include "chrome/browser/ui/spaces/space.h"
+ #include "chrome/browser/ui/spaces/space_model.h"
++#include "chrome/browser/ui/spaces/tab_space_restore_data.h"
++#include "chrome/browser/ui/tabs/tab_strip_prefs.h"
++#include "components/prefs/pref_service.h"
++#include "services/data_decoder/public/cpp/decode_image.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/grit/theme_resources.h"
+@@ -457,7 +462,7 @@
+     std::u16string space_name;
+     if (spaces && !spaces->IsTabInActiveSpace(tab))
+       space_name = spaces->DisplayName(spaces->SpaceForTab(tab));
+-    results_.push_back({tab->GetHandle(), title, space_name});
++    results_.push_back({tab->GetHandle(), title, space_name, 0, 0, url});
+   };
+   std::vector<tabs::TabInterface*> recent;
+   if (query.empty() && spaces) {
+@@ -490,7 +495,7 @@
+         (!Matches(entry->GetTitle(), folded) &&
+          !Matches(url_formatter::FormatUrl(entry->url()), folded))) continue;
+     if (!shown_urls_.insert(entry->url()).second) continue;
+-    results_.push_back({{}, entry->GetTitle(), u"Archived", 0, entry->id()});
++    results_.push_back({{}, entry->GetTitle(), u"Archived", 0, entry->id(), entry->url()});
+     if (--remaining == 0) break;
+   }
+ }
+@@ -770,11 +775,14 @@
+     if (result.opens_home) {
+       icon = ui::ImageModel::FromResourceId(IDR_PRODUCT_LOGO_32);
+     }
++    bool has_live_favicon = false;
+     if (auto* tab = result.tab.Get()) {
+-      if (auto* driver = favicon::ContentFaviconDriver::FromWebContents(tab->GetContents())) {
++      if (auto* driver = favicon::ContentFaviconDriver::FromWebContents(tab->GetContents());
++          driver && driver->FaviconIsValid()) {
+         const gfx::Image favicon = driver->GetFavicon();
+         if (!favicon.IsEmpty()) {
+           icon = ui::ImageModel::FromImage(favicon);
++          has_live_favicon = true;
+         }
+       }
+     }
+@@ -783,7 +791,7 @@
+     // Rows are reused while typing. Associate the current URL with the row so
+     // an asynchronous response cannot paint an icon onto a different result.
+     row->SetDestination(result.destination);
+-    if (!result.tab.Get() && result.destination.is_valid()) {
++    if (!has_live_favicon && result.destination.is_valid()) {
+       auto* service = FaviconServiceFactory::GetForProfile(
+           browser_->GetProfile(), ServiceAccessType::EXPLICIT_ACCESS);
+       if (service) {
+@@ -801,6 +809,41 @@
+             &favicon_queries_);
+       }
+     }
++    // Imported Arc pins can have artwork even when the page has never been
++    // loaded in this profile. The sidebar stores it by the original item id.
++    if (!has_live_favicon && result.destination.is_valid()) {
++      if (auto* tab = result.tab.Get()) {
++        auto* contents = tab->GetContents();
++        auto* profile = browser_->GetProfile();
++        const auto id = spaces::SharedPinIdentity::ArcItem(contents);
++        const auto* art = !profile->IsOffTheRecord() && !id.empty()
++            ? profile->GetPrefs()->GetDict(tabs::kBrowsrFavoriteIcons).FindDict(id)
++            : nullptr;
++        const auto* home = art ? art->FindString("home") : nullptr;
++        const auto* png = art ? art->FindString("png") : nullptr;
++        if (home && png && png->size() <= 350000 &&
++            GURL(*home) == result.destination) {
++          auto bytes = base::Base64Decode(*png);
++          if (bytes) {
++            data_decoder::DecodeImageIsolated(
++                *bytes, data_decoder::mojom::ImageCodec::kDefault, true,
++                1024 * 1024, gfx::Size(32, 32),
++                base::BindOnce(
++                    [](base::WeakPtr<CommandBarView> bar, const GURL& url,
++                       const SkBitmap& bitmap) {
++                      if (!bar || bar->closing_ || bitmap.drawsNothing()) return;
++                      for (const auto& child : bar->list_->contents()->children()) {
++                        auto* row = static_cast<ResultRow*>(child.get());
++                        if (row->destination() == url) {
++                          row->SetFavicon(gfx::Image(
++                              gfx::ImageSkia::CreateFrom1xBitmap(bitmap)));
++                        }
++                      }
++                    }, weak_factory_.GetWeakPtr(), result.destination));
++          }
++        }
++      }
++    }
+ }
+ 
+ CommandBarView::ResultRow* CommandBarView::SetRow(std::optional<size_t> index, base::RepeatingClosure activate,
+--- a/chrome/browser/ui/views/commandbar/BUILD.gn
++++ b/chrome/browser/ui/views/commandbar/BUILD.gn
+@@ -25,6 +25,8 @@
+     "//chrome/browser/favicon",
+     "//components/history/core/browser",
+     "//components/query_parser",
++    "//components/prefs",
++    "//services/data_decoder/public/cpp",
+     "//chrome/browser/ui/spaces:browsr_archive",
+     "//components/bookmarks/browser",
+     "//chrome/browser/ui/navigator",

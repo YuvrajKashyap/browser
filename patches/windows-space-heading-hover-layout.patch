@@ -1,0 +1,30 @@
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+@@ -99,6 +99,7 @@
+     edit_ = AddChildView(std::make_unique<views::LabelButton>(
+         base::BindRepeating(&SpaceHeadingRow::Edit, base::Unretained(this)), u"Edit"));
+     edit_->SetEnabledTextColors(kColorTabForegroundInactiveFrameActive);
++    edit_->SetTextSubpixelRenderingEnabled(false);
+     edit_->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 8)));
+     edit_->SetTooltipText(u"Rename Space");
+     edit_->SetVisible(false);
+@@ -127,11 +128,17 @@
+   }
+   void OnMouseEntered(const ui::MouseEvent& event) override {
+     views::View::OnMouseEntered(event);
+-    if (!editing_) edit_->SetVisible(true);
++    if (!editing_ && !edit_->GetVisible()) {
++      edit_->SetVisible(true);
++      InvalidateLayout();
++    }
+   }
+   void OnMouseExited(const ui::MouseEvent& event) override {
+     views::View::OnMouseExited(event);
+-    if (!GetLocalBounds().Contains(event.location())) edit_->SetVisible(false);
++    if (!GetLocalBounds().Contains(event.location()) && edit_->GetVisible()) {
++      edit_->SetVisible(false);
++      InvalidateLayout();
++    }
+   }
+  private:
+   void Layout(PassKey) override {

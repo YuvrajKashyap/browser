@@ -1,0 +1,12 @@
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+@@ -93,7 +93,8 @@
+     name_->SetEnabledTextColors(kColorTabForegroundInactiveFrameActive);
+     name_->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 8)));
+     name_->SetTooltipText(u"Switch Space");
+-    layout->SetFlexForView(name_, 1);
++    auto* spacer = AddChildView(std::make_unique<views::View>());
++    layout->SetFlexForView(spacer, 1);
+     edit_ = AddChildView(std::make_unique<views::LabelButton>(
+         base::BindRepeating(&SpaceHeadingRow::Edit, base::Unretained(this)), u"Edit"));
+     edit_->SetEnabledTextColors(kColorTabForegroundInactiveFrameActive);

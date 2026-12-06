@@ -1,0 +1,27 @@
+diff --git a/chrome/browser/resources/webui_toolbar/back_forward_button.css b/chrome/browser/resources/webui_toolbar/back_forward_button.css
+index e8d6b25688..0aa7d2c705 100644
+--- a/chrome/browser/resources/webui_toolbar/back_forward_button.css
++++ b/chrome/browser/resources/webui_toolbar/back_forward_button.css
+@@ -15,6 +15,10 @@
+   height: 100%;
+ }
+ 
++#button {
++  border-radius: 6px;
++}
++
+ :host(#back) {
+   align-self: stretch;
+   height: auto;
+diff --git a/chrome/browser/resources/webui_toolbar/reload_button.css b/chrome/browser/resources/webui_toolbar/reload_button.css
+index 56b2ccfba0..de0e82a6bd 100644
+--- a/chrome/browser/resources/webui_toolbar/reload_button.css
++++ b/chrome/browser/resources/webui_toolbar/reload_button.css
+@@ -14,3 +14,7 @@
+   margin: 0;
+   overflow: hidden;
+ }
++
++#button {
++  border-radius: 6px;
++}

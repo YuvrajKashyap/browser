@@ -1,0 +1,10 @@
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+@@ -83,6 +83,7 @@
+   METADATA_HEADER(SpaceHeadingRow, views::View)
+  public:
+   SpaceHeadingRow() {
++    SetNotifyEnterExitOnChild(true);
+     auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
+         views::BoxLayout::Orientation::kHorizontal));
+     name_ = AddChildView(std::make_unique<SpaceHeadingNameButton>(
