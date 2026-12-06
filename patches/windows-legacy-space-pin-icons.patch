@@ -1,0 +1,82 @@
+--- a/chrome/browser/ui/tabs/tab_strip_prefs.h
++++ b/chrome/browser/ui/tabs/tab_strip_prefs.h
+@@ -19,6 +19,7 @@
+ inline constexpr char kBrowsrAutoArchiveHours[] = "browsr.archive.inactive_hours";
+ inline constexpr int kDefaultBrowsrAutoArchiveHours = 12;
+ inline constexpr char kBrowsrFavoriteIcons[] = "browsr.favorites.home_icons";
++inline constexpr char kBrowsrPinIconsUpgraded[] = "browsr.pins.imported_icons_upgraded";
+ inline constexpr char kBrowsrSharedPins[] = "browsr.pins.catalog";
+ inline constexpr char kBrowsrGitHubFolders[] = "browsr.live_folders.github";
+ inline constexpr char kBrowsrSharedSpaces[] = "browsr.spaces.catalog";
+--- a/chrome/browser/ui/tabs/tab_strip_prefs.cc
++++ b/chrome/browser/ui/tabs/tab_strip_prefs.cc
+@@ -31,6 +31,7 @@
+   registry->RegisterDictionaryPref(spaces::kThemeChoicesPref);
+   registry->RegisterDictionaryPref(kBrowsrSharedPins);
+   registry->RegisterDictionaryPref(kBrowsrFavoriteIcons);
++  registry->RegisterBooleanPref(kBrowsrPinIconsUpgraded, false);
+   registry->RegisterIntegerPref(kBrowsrAutoArchiveHours, kDefaultBrowsrAutoArchiveHours);
+   registry->RegisterDictionaryPref(kBrowsrFolderRows);
+   registry->RegisterDictionaryPref(kBrowsrFolderExpanded);
+--- a/chrome/browser/ui/spaces/browsr_import.cc
++++ b/chrome/browser/ui/spaces/browsr_import.cc
+@@ -365,7 +365,7 @@
+   profile->GetPrefs()->SetDict(tabs::kBrowsrFolderRows, std::move(spaces));
+ }
+ 
+-// Keep original Favorite artwork by Arc identity. Two homes on the same
++// Keep imported pin artwork by Arc identity. Two homes on the same
+ // host can deliberately have different images.
+ void RetainFavoriteIcons(Profile* profile, const base::ListValue& entries) {
+   auto retained = profile->GetPrefs()->GetDict(tabs::kBrowsrFavoriteIcons).Clone();
+@@ -377,7 +377,7 @@
+     const auto* id = row->FindString("source");
+     const auto* home = row->FindString("home");
+     const auto* icon = row->FindDict("favicon");
+-    if (!kind || *kind != "favorite" || !id || id->empty() || id->size() > 4096 ||
++    if (!kind || (*kind != "favorite" && *kind != "pin") || !id || id->empty() || id->size() > 4096 ||
+         retained.contains(*id) || !home || !GURL(*home).SchemeIsHTTPOrHTTPS() || !icon)
+       continue;
+     const auto* png = icon->FindString("png");
+@@ -595,7 +595,7 @@
+   // Upgrade an already-used workspace from its own retained transfer. This
+   // reads artwork only. It never launches a page or re-applies workspace data.
+   static bool checked_existing_icons = false;
+-  if (!checked_existing_icons && !profile->GetPrefs()->HasPrefPath(tabs::kBrowsrFavoriteIcons)) {
++  if (!checked_existing_icons && !profile->GetPrefs()->GetBoolean(tabs::kBrowsrPinIconsUpgraded)) {
+     checked_existing_icons = true;
+     base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, {base::MayBlock()},
+         base::BindOnce([](base::FilePath dir) -> std::optional<base::Value> {
+@@ -610,11 +610,11 @@
+           const auto* tabs = data->GetDict().FindList("tabs");
+           if (!tabs) return;
+           RetainFavoriteIcons(profile.get(), *tabs);
++          profile->GetPrefs()->SetBoolean(::tabs::kBrowsrPinIconsUpgraded, true);
+           if (!window || window->IsDeleteScheduled()) return;
+           auto* strip = window->GetTabStripModel();
+           for (int i = 0; i < strip->count(); ++i)
+-            if (strip->GetTabAtIndex(i)->IsPinned())
+-              strip->GetWebContentsAt(i)->NotifyNavigationStateChanged(content::INVALIDATE_TYPE_TAB);
++            strip->GetWebContentsAt(i)->NotifyNavigationStateChanged(content::INVALIDATE_TYPE_TAB);
+         }, browser->GetWeakPtr(), profile->GetWeakPtr()));
+   }
+   if (!args->HasSwitch("browsr-import-workspace")) return;
+--- a/chrome/browser/ui/views/tabs/common/tab_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
+@@ -1309,8 +1309,15 @@
+ }
+ 
+ void TabView::ApplyFavoriteArtwork(tabs::TabInterface* tab) {
+-  if (!tab->IsPinned()) return;
+   auto* contents = tab->GetContents();
++  if (!tab->IsPinned()) {
++    // Imported Space pins use their saved artwork only while asleep. Live
++    // pages keep their own icons, including updates and badges.
++    auto* window = tab->GetBrowserWindowInterface();
++    auto* model = window ? spaces::SpaceModel::From(window) : nullptr;
++    if (!model || !model->IsSpacePinned(tab) || contents->IsLoading() ||
++        !contents->GetController().NeedsReload()) return;
++  }
+   auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
+   if (!profile || profile->IsOffTheRecord()) return;
+   const auto id = spaces::SharedPinIdentity::ArcItem(contents);
