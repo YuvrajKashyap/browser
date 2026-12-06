@@ -66,7 +66,7 @@ def check(executable):
                 controls = json.loads(subprocess.check_output([
                     "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                     str(Path(__file__).with_name("read_blank_space_controls.ps1")), str(hwnd)
-                ], text=True, timeout=30))
+                ], encoding="utf-8", timeout=30))
                 points = []
                 for name in ("Space 0", "Space 1"):
                     row = next(item for item in controls if item["name"] == name and

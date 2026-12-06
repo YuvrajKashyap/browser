@@ -25,7 +25,7 @@ def controls(hwnd):
     output = subprocess.check_output([
         "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
         "-File", str(script), str(hwnd),
-    ], text=True, timeout=20)
+    ], encoding="utf-8", timeout=20)
     return json.loads(output)
 
 

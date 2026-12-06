@@ -139,7 +139,7 @@ def capture_maximized_states(hwnd, evidence, prefix):
         time.sleep(.65)
         rows = json.loads(subprocess.check_output(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
             "-File", str(Path(__file__).with_name("read_blank_space_controls.ps1")), str(hwnd)],
-            text=True, timeout=30))
+            encoding="utf-8", timeout=30))
         doc = max((row for row in rows if row["kind"] == "ControlType.Document"),
                   key=lambda row: row["width"] * row["height"])
         x, y = round(doc["left"]-visible.left), round(doc["top"]-visible.top)
@@ -229,7 +229,7 @@ def capture(executable, evidence, secure_page=False, reference_host=False):
                 "The gradients under the toolbar and Windows caption controls are disconnected", blank_bar)
             controls = json.loads(subprocess.check_output(["powershell", "-NoProfile", "-ExecutionPolicy",
                 "Bypass", "-File", str(Path(__file__).with_name("read_blank_space_controls.ps1")),
-                str(hwnd)], text=True, timeout=30))
+                str(hwnd)], encoding="utf-8", timeout=30))
             (evidence / "controls.json").write_text(json.dumps(controls,indent=2), encoding="utf-8")
             # WM_MOUSEMOVE targets the synthetic HWND even when its desktop is hidden.
             new_tab = next(c for c in controls if "New Tab" in c["name"] and c["left"] < 230)
@@ -296,7 +296,7 @@ def capture(executable, evidence, secure_page=False, reference_host=False):
             def palette_controls():
                 rows = json.loads(subprocess.check_output(["powershell","-NoProfile",
                     "-ExecutionPolicy","Bypass","-File",str(Path(__file__).with_name(
-                        "read_blank_space_controls.ps1")),str(hwnd)],text=True,timeout=15))
+                        "read_blank_space_controls.ps1")),str(hwnd)],encoding="utf-8",timeout=15))
                 return rows if any(row["name"] == "Command bar" for row in rows) else None
             palette = wait_for(palette_controls, 8)
             assert any("Home" in row["name"] for row in palette), palette
@@ -335,7 +335,7 @@ def capture(executable, evidence, secure_page=False, reference_host=False):
             page_controls = json.loads(subprocess.check_output([
                 "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                 str(Path(__file__).with_name("read_blank_space_controls.ps1")), str(hwnd)
-            ], text=True, timeout=30))
+            ], encoding="utf-8", timeout=30))
             assert any(row["name"] == "Reload" and row["enabled"] for row in page_controls), (
                 "Reload remains disabled after switching from an unselected Space to a web page")
             (evidence / "measurements.json").write_text(json.dumps({"emptyColors":len(colors),
@@ -381,7 +381,7 @@ def capture(executable, evidence, secure_page=False, reference_host=False):
                     capture_maximized_states(hwnd, evidence, "youtube")
                     edited = json.loads(subprocess.check_output(["powershell", "-NoProfile", "-ExecutionPolicy",
                         "Bypass", "-File", str(Path(__file__).with_name("read_blank_space_controls.ps1")),
-                        str(hwnd), "-OpenAddress"], text=True, timeout=20))
+                        str(hwnd), "-OpenAddress"], encoding="utf-8", timeout=20))
                     addresses = [row["value"] for row in edited if row.get("value")]
                     assert any("www.youtube.com/robots.txt" in text for text in addresses), addresses
                     (evidence / "youtube-edit.json").write_text(json.dumps(addresses), encoding="utf-8")

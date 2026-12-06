@@ -1,5 +1,7 @@
 param([Parameter(Mandatory)][long]$WindowHandle, [switch]$FocusNewTab, [switch]$OpenAddress)
 $ErrorActionPreference = 'Stop'
+# Preserve Unicode UI labels when emitting JSON through a redirected pipe.
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $window = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$WindowHandle)
 if ($OpenAddress) {
