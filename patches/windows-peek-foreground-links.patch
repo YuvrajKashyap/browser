@@ -1,0 +1,91 @@
+diff --git a/chrome/browser/ui/views/peek/peek_view.h b/chrome/browser/ui/views/peek/peek_view.h
+--- a/chrome/browser/ui/views/peek/peek_view.h
++++ b/chrome/browser/ui/views/peek/peek_view.h
+@@ -53,6 +53,10 @@
+ 
+  public:
+   static void Show(tabs::TabInterface* source, const content::OpenURLParams& request);
++
++  // Adopts a renderer-created foreground page without interrupting its load.
++  static bool ShowExisting(tabs::TabInterface* source,
++                           std::unique_ptr<content::WebContents>& contents);
+ 
+   // The open peek in `browser_view`, or null.
+   static PeekView* GetOpen(BrowserView* browser_view);
+diff --git a/chrome/browser/ui/views/peek/peek_view.cc b/chrome/browser/ui/views/peek/peek_view.cc
+--- a/chrome/browser/ui/views/peek/peek_view.cc
++++ b/chrome/browser/ui/views/peek/peek_view.cc
+@@ -110,6 +110,25 @@
+     peek->contents_->GetController().LoadURLWithParams(load);
+     peek->web_view_->RequestFocus();
+   }
++}
++
++bool PeekView::ShowExisting(
++    tabs::TabInterface* source,
++    std::unique_ptr<content::WebContents>& contents) {
++  auto* peek = OpenOrGet(source);
++  if (!peek || !contents) {
++    return false;
++  }
++  peek->web_view_->SetWebContents(nullptr);
++  peek->Observe(nullptr);
++  peek->contents_->SetDelegate(nullptr);
++  peek->contents_ = std::move(contents);
++  peek->contents_->SetDelegate(peek);
++  peek->Observe(peek->contents_.get());
++  peek->web_view_->SetWebContents(peek->contents_.get());
++  peek->UpdateTitle();
++  peek->web_view_->RequestFocus();
++  return true;
+ }
+ 
+ void PeekView::BindSource(tabs::TabInterface* source) {
+diff --git a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
+--- a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
++++ b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
+@@ -48,6 +48,7 @@
+ #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+ #include "chrome/browser/ui/tab_dialogs.h"
+ #include "chrome/browser/ui/tab_modal_confirm_dialog.h"
++#include "chrome/browser/ui/spaces/space_model.h"
+ #include "chrome/browser/ui/tabs/tab_enums.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
+@@ -89,6 +90,7 @@
+ #include "content/public/common/drop_data.h"
+ #include "content/public/common/url_constants.h"
+ #include "content/public/common/window_container_type.mojom-shared.h"
++#include "net/base/registry_controlled_domains/registry_controlled_domain.h"
+ #include "extensions/browser/extension_registry.h"
+ #include "extensions/browser/extension_system.h"
+ #include "extensions/browser/guest_view/mime_handler_view/mime_handler_view_guest.h"
+@@ -742,6 +744,28 @@
+     const blink::mojom::WindowFeatures& window_features,
+     bool user_gesture,
+     bool* was_blocked) {
++  // Foreground links opened from a pinned site stay over their source page.
++  // Adopt the renderer-created contents so the opener and navigation survive.
++  auto* source_tab = source ? tabs::TabInterface::MaybeGetFromContents(source) : nullptr;
++  auto* space_model = spaces::SpaceModel::From(&browser_.get());
++  if (source_tab && source_tab->IsActivated() && user_gesture &&
++      browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
++      disposition == ui::mojom::WindowOpenDisposition::kNewForegroundTab &&
++      !window_features.is_split && target_url.SchemeIsHTTPOrHTTPS() &&
++      (source_tab->IsPinned() || (space_model && space_model->IsSpacePinned(source_tab)))) {
++    GURL home = space_model ? space_model->PinHome(source_tab) : GURL();
++    if (!home.SchemeIsHTTPOrHTTPS())
++      home = source->GetLastCommittedURL();
++    if (home.SchemeIsHTTPOrHTTPS() &&
++        !net::registry_controlled_domains::SameDomainOrHost(
++            home, target_url,
++            net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES)) {
++      auto* peek_contents = new_contents.get();
++      if (stedding::PeekView::ShowExisting(source_tab, new_contents))
++        return peek_contents;
++    }
++  }
++
+   // Handle a window.open() split tab request. The renderer chooses a tab or
+   // popup disposition as the fallback, and the browser decides whether to
+   // create the split. The renderer doesn't send the request if the user's
