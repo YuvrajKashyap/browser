@@ -1,0 +1,13 @@
+diff --git a/chrome/browser/ui/views/peek/peek_view.cc b/chrome/browser/ui/views/peek/peek_view.cc
+--- a/chrome/browser/ui/views/peek/peek_view.cc
++++ b/chrome/browser/ui/views/peek/peek_view.cc
+@@ -206,7 +206,8 @@
+ }
+ 
+ PeekView::~PeekView() {
+-  BrowserLocationBarModelDelegate::SetPeekContents(browser_->GetTabStripModel(), nullptr);
++  if (BrowserLocationBarModelDelegate::GetPeekContents(browser_->GetTabStripModel()) == contents_.get())
++    BrowserLocationBarModelDelegate::SetPeekContents(browser_->GetTabStripModel(), nullptr);
+   ClearFaviconBadge();
+   if (web_view_) {
+     web_view_->SetWebContents(nullptr);
