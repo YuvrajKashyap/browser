@@ -13,6 +13,7 @@ public static class BrowsrAddressFixture {
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extraInfo);
     public struct Rect { public int left, top, right, bottom; }
     public struct Point { public int x, y; }
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
@@ -54,7 +55,7 @@ $types = [System.Windows.Automation.ControlType]
 $scope = [System.Windows.Automation.TreeScope]::Descendants
 $url = 'https://workspace.google.com/robots.txt'
 $profile = Join-Path $env:TEMP ('browsr-host-' + [guid]::NewGuid())
-$null = New-Item -ItemType Directory -Path $CaptureDirectory
+$null = New-Item -ItemType Directory -Path $CaptureDirectory -Force
 $publicKey = @'
 const crypto = require('node:crypto');
 const key = crypto.generateKeyPairSync('rsa', {modulusLength:2048}).publicKey.export({type:'spki',format:'der'});
@@ -67,7 +68,7 @@ $default = New-Item -ItemType Directory -Path (Join-Path $profile 'Default') -Fo
     Set-Content -LiteralPath (Join-Path $default.FullName 'Preferences') -Encoding ascii
 $colors = @('MediumOrchid','RoyalBlue','DarkOrange','SeaGreen','Crimson','DarkCyan')
 $extensions = foreach ($i in 1..6) {
-    $folder = (New-Item -ItemType Directory -Path (Join-Path $CaptureDirectory "test-extension-$i")).FullName
+    $folder = (New-Item -ItemType Directory -Path (Join-Path $CaptureDirectory "test-extension-$i") -Force).FullName
     $manifest = @{manifest_version=3; name="Panel fixture $i"; version='1.0';action=@{default_popup='popup.html';default_icon='icon.png'}}
     if ($i -eq 1) { $manifest.key=$publicKey.key }
     $icon = New-Object Drawing.Bitmap 32,32
@@ -101,6 +102,118 @@ function Capture-OwnedWindow([IntPtr]$handle) {
         $graphics.Dispose()
     }
     return $image
+}
+function ScreenWindowBounds([IntPtr]$handle) {
+    $rect = New-Object BrowsrAddressFixture+Rect
+    if (![BrowsrAddressFixture]::GetWindowRect($handle,[ref]$rect)) {throw 'No window bounds for hover capture'}
+    return [Drawing.Rectangle]::new($rect.left,$rect.top,($rect.right-$rect.left),($rect.bottom-$rect.top))
+}
+function Capture-ScreenWindow([IntPtr]$handle) {
+    $bounds = ScreenWindowBounds $handle
+    if ([BrowsrAddressFixture]::GetForegroundWindow() -ne $handle) {throw 'The browser window lost foreground ownership during hover capture'}
+    $image = New-Object Drawing.Bitmap $bounds.Width,$bounds.Height
+    $graphics = [Drawing.Graphics]::FromImage($image)
+    try {$graphics.CopyFromScreen($bounds.Left,$bounds.Top,0,0,$image.Size)} finally {$graphics.Dispose()}
+    return $image
+}
+function Count-ChangedPixels($before,$after,[Drawing.Rectangle]$screenRegion,[Drawing.Rectangle]$windowBounds,[int]$threshold = 8) {
+    $left = [Math]::Max($screenRegion.Left,$windowBounds.Left) - $windowBounds.Left
+    $top = [Math]::Max($screenRegion.Top,$windowBounds.Top) - $windowBounds.Top
+    $right = [Math]::Min($screenRegion.Right,$windowBounds.Right) - $windowBounds.Left
+    $bottom = [Math]::Min($screenRegion.Bottom,$windowBounds.Bottom) - $windowBounds.Top
+    $changed = 0
+    for ($y=$top; $y -lt $bottom; $y++) {
+        for ($x=$left; $x -lt $right; $x++) {
+            $a=$before.GetPixel($x,$y); $b=$after.GetPixel($x,$y)
+            if ([Math]::Abs($a.R-$b.R)+[Math]::Abs($a.G-$b.G)+[Math]::Abs($a.B-$b.B) -ge $threshold) {$changed++}
+        }
+    }
+    return $changed
+}
+function Measure-AddressHoverTargets {
+    $copy = Wait-For { NamedButton 'Copy\s*&?URL' } 'Copy Link target missing during hover checks'
+    $site = Wait-For { NamedButton '^Site controls$' } 'Site controls target missing during hover checks'
+    $edit = Wait-For {
+        foreach ($entry in (Elements $types::Edit)) {
+            $value = $null
+            if ($entry.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$value) -and
+                $value.Current.Value -like '*workspace.google*') { return $entry }
+        }
+    } 'Domain field missing during hover checks'
+    $editBounds = $edit.Current.BoundingRectangle
+    $domain = Elements $types::Text | Where-Object {
+        if ($_.Current.Name -notmatch 'workspace\.google\.com') { return $false }
+        $bounds = $_.Current.BoundingRectangle
+        # The fixture page itself contains its own workspace.google.com
+        # sitemap links. Only accept an inline address-bar text node.
+        $bounds.Width -gt 0 -and $bounds.Height -gt 0 -and
+            $bounds.Left -ge $editBounds.Left -and
+            $bounds.Right -le $editBounds.Right -and
+            $bounds.Top -ge $editBounds.Top -and
+            $bounds.Bottom -le $editBounds.Bottom
+    } | Select-Object -First 1
+    $copyBounds=$copy.Current.BoundingRectangle; $siteBounds=$site.Current.BoundingRectangle
+    if (!$domain -or $domain.Current.BoundingRectangle.Width -lt 20) {
+        # Some Chromium builds expose the whole edit control but no child text
+        # node. Restrict the fallback to the hostname side of the address field.
+        $r=$edit.Current.BoundingRectangle
+        $end=[Math]::Min($siteBounds.Left,$r.Right)-4
+        $start=[Math]::Max($r.Left+8,$copyBounds.Right+4)
+        if ($end-$start -lt 24) {
+            # Some builds expose the editable hostname region separately from
+            # the adjacent Copy and Site controls. In that case the edit
+            # bounds are already the isolated target; the page-text match was
+            # filtered above to avoid selecting matching sitemap content.
+            $domainRect=[Drawing.Rectangle]::new([int][Math]::Floor($r.Left),[int][Math]::Floor($r.Top),
+                [int][Math]::Ceiling($r.Width),[int][Math]::Ceiling($r.Height))
+        } else {
+            $domainRect=[Drawing.Rectangle]::new([int][Math]::Floor($start),[int][Math]::Floor($r.Top),
+                [int][Math]::Ceiling($end-$start),[int][Math]::Ceiling($r.Height))
+        }
+    } else {
+        $r=$domain.Current.BoundingRectangle
+        $domainRect=[Drawing.Rectangle]::new([int][Math]::Floor($r.Left),[int][Math]::Floor($r.Top),
+            [int][Math]::Ceiling($r.Width),[int][Math]::Ceiling($r.Height))
+    }
+    $targets=@(
+        [pscustomobject]@{Name='copy-link';Rect=[Drawing.Rectangle]::new([int]$copyBounds.Left,[int]$copyBounds.Top,[int]$copyBounds.Width,[int]$copyBounds.Height)},
+        [pscustomobject]@{Name='domain';Rect=$domainRect},
+        [pscustomobject]@{Name='site-controls';Rect=[Drawing.Rectangle]::new([int]$siteBounds.Left,[int]$siteBounds.Top,[int]$siteBounds.Width,[int]$siteBounds.Height)})
+    foreach ($target in $targets) {
+        $bounds=ScreenWindowBounds $hwnd
+        # The bottom-right of the public text page is blank and lies outside
+        # every address-bar target, giving each sample the same resting state.
+        [System.Windows.Forms.Cursor]::Position=[Drawing.Point]::new(($bounds.Right-18),($bounds.Bottom-18))
+        Start-Sleep -Milliseconds 300
+        $resting=Capture-ScreenWindow $hwnd
+        try {
+            $region=$target.Rect
+            [System.Windows.Forms.Cursor]::Position=[Drawing.Point]::new(($region.Left+[int]($region.Width/2)),($region.Top+[int]($region.Height/2)))
+            Start-Sleep -Milliseconds 350
+            $hover=Capture-ScreenWindow $hwnd
+            try {
+                $targetDelta=Count-ChangedPixels $resting $hover $region $bounds
+                $crop=[Drawing.Rectangle]::new(($region.Left-$bounds.Left),($region.Top-$bounds.Top),$region.Width,$region.Height)
+                $restPart=$resting.Clone($crop,$resting.PixelFormat); $hoverPart=$hover.Clone($crop,$hover.PixelFormat)
+                try {
+                    $restPart.Save((Join-Path $CaptureDirectory "address-hover-$($target.Name)-rest.png"))
+                    $hoverPart.Save((Join-Path $CaptureDirectory "address-hover-$($target.Name)-hover.png"))
+                } finally {$restPart.Dispose();$hoverPart.Dispose()}
+                if ($targetDelta -lt 4) {throw "Hover over $($target.Name) changed only $targetDelta target pixels."}
+                foreach ($other in $targets | Where-Object { $_.Name -ne $target.Name }) {
+                    # The address field and Copy control share the omnibox
+                    # capsule. Its low-alpha hover tint may extend across the
+                    # capsule without changing the neighboring control itself;
+                    # count only a stronger independent state change there.
+                    $adjacentDelta=Count-ChangedPixels $resting $hover $other.Rect $bounds 24
+                    if ($adjacentDelta -gt 4) {throw "Hover over $($target.Name) changed adjacent $($other.Name) by $adjacentDelta pixels."}
+                }
+                Write-Output "Native hover $($target.Name): $targetDelta pixels changed; adjacent targets stayed within 4 pixels."
+            } finally {$hover.Dispose()}
+        } finally {$resting.Dispose()}
+    }
+    $bounds=ScreenWindowBounds $hwnd
+    [System.Windows.Forms.Cursor]::Position=[Drawing.Point]::new(($bounds.Right-18),($bounds.Bottom-18))
 }
 function Test-PaintedExtensionIcons($image) {
     $seen = @{}
@@ -182,7 +295,29 @@ try {
     if (NamedButton 'Bookmark this tab|Edit bookmark for this tab') { throw 'The idle secure host still shows a bookmark star.' }
     $painted = Get-FixtureImageText (Join-Path $CaptureDirectory 'secure-toolbar-detail.png')
     if ($painted -notmatch 'workspace\.google\.com') {throw "The painted toolbar truncated the host. Windows read '$painted'."}
+    Measure-AddressHoverTargets
     Focused
+    $copyBounds = (NamedButton 'Copy\s*&?URL').Current.BoundingRectangle
+    $siteBounds = (NamedButton '^Site controls$').Current.BoundingRectangle
+    $addressX = [int](($copyBounds.Right + $siteBounds.Left) / 2)
+    $addressY = [int](($copyBounds.Top + $copyBounds.Bottom) / 2)
+    [System.Windows.Forms.Cursor]::Position = [Drawing.Point]::new($addressX, $addressY)
+    [BrowsrAddressFixture]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+    [BrowsrAddressFixture]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+    $centeredEdit = Wait-For {
+        Elements $types::Edit | Where-Object {
+            $value = $null
+            $_.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$value) -and
+                $value.Current.Value -eq $url -and
+                $_.Current.BoundingRectangle.Top -gt $copyBounds.Bottom
+        } | Select-Object -First 1
+    } 'Clicking the address did not open the centered editor with the full URL.'
+    $windowBounds = ScreenWindowBounds $hwnd
+    $center = $centeredEdit.Current.BoundingRectangle
+    if ([Math]::Abs(($center.Left + $center.Right) / 2 - ($windowBounds.Left + $windowBounds.Right) / 2) -gt 80) {
+        throw 'The address editor is not centered in the window.'
+    }
+    Press '{ESC}'
     Invoke-Control (NamedButton '^Site controls$')
     try {
         $share = Wait-For {Find-PanelControl 'Share URL'} 'The site panel did not open.'

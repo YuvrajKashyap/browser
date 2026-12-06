@@ -1,0 +1,31 @@
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -767,10 +767,24 @@
+ 
+ void ToolbarView::UpdateBrowsrMenuVisibility() {
+ #if BUILDFLAG(IS_WIN)
++  const bool arc_frame =
++      should_display_vertical_tabs_ &&
++      browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
++      base::FeatureList::IsEnabled(stedding::kArcStyleWindow);
+   if (app_menu_button_) {
+-    app_menu_button_->SetUsesBrowsrMenu(should_display_vertical_tabs_ &&
+-        browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
+-        base::FeatureList::IsEnabled(stedding::kArcStyleWindow));
++    app_menu_button_->SetUsesBrowsrMenu(arc_frame);
++  }
++  // At 150% scale Arc's Back, Forward and Reload centers are 54 px apart.
++  // Keep the native hit targets and reserve the intervening caption space.
++  for (auto* button : {back_.get(), forward_.get()}) {
++    if (!button) {
++      continue;
++    }
++    if (arc_frame) {
++      button->SetProperty(views::kMarginsKey, gfx::Insets::TLBR(0, 0, 0, 10));
++    } else {
++      button->ClearProperty(views::kMarginsKey);
++    }
+   }
+ #endif
+ }

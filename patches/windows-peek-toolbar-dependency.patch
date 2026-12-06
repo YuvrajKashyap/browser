@@ -1,0 +1,11 @@
+diff --git a/chrome/browser/ui/views/toolbar/BUILD.gn b/chrome/browser/ui/views/toolbar/BUILD.gn
+--- a/chrome/browser/ui/views/toolbar/BUILD.gn
++++ b/chrome/browser/ui/views/toolbar/BUILD.gn
+@@ -228,6 +228,7 @@
+   }
+ 
+   deps = [
++    "//chrome/browser/ui:browser_location_bar_model_delegate",
+     "//chrome/browser/ui/views/tabs/vertical",
+     ":toolbar",
+     "//base:i18n",

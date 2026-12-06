@@ -1,0 +1,21 @@
+diff --git a/chrome/browser/ui/views/peek/peek_view.cc b/chrome/browser/ui/views/peek/peek_view.cc
+--- a/chrome/browser/ui/views/peek/peek_view.cc
++++ b/chrome/browser/ui/views/peek/peek_view.cc
+@@ -298,6 +298,8 @@
+   web_view_->SetWebContents(nullptr);
+   Observe(nullptr);
+   contents_->SetDelegate(nullptr);
++  // The tab insertion will install a tab-based embedding tracker.
++  webui::SetBrowserWindowInterface(contents_.get(), nullptr);
+   const GURL url = contents_->GetLastCommittedURL().is_empty()
+                        ? contents_->GetVisibleURL()
+                        : contents_->GetLastCommittedURL();
+@@ -332,6 +334,8 @@
+   web_view_->SetWebContents(nullptr);
+   Observe(nullptr);
+   contents_->SetDelegate(nullptr);
++  // The tab insertion will install a tab-based embedding tracker.
++  webui::SetBrowserWindowInterface(contents_.get(), nullptr);
+   const GURL url = contents_->GetLastCommittedURL().is_empty()
+                        ? contents_->GetVisibleURL()
+                        : contents_->GetLastCommittedURL();

@@ -1,0 +1,62 @@
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -194,6 +194,9 @@
+ 
+ namespace {
+ 
++DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kBrowsrLeadingAddressSpacer);
++DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kBrowsrTrailingAddressSpacer);
++
+ // Gets the display mode for a given browser.
+ ToolbarView::DisplayMode GetDisplayMode(BrowserWindowInterface* browser) {
+   // Checked in this order because even tabbed PWAs use the CUSTOM_TAB
+@@ -1573,6 +1576,28 @@
+   // Call super implementation to ensure layout manager and child layouts
+   // happen.
+   LayoutSuperclass<AccessiblePaneView>(this);
++#if BUILDFLAG(IS_WIN)
++  if (location_bar_view_ && location_bar_view_->compact_address_width() > 0 &&
++      should_display_vertical_tabs_ && !base::i18n::IsRTL() && GetWidget()) {
++    auto* leading = GetViewByElementId(kBrowsrLeadingAddressSpacer);
++    auto* trailing = GetViewByElementId(kBrowsrTrailingAddressSpacer);
++    if (leading && trailing) {
++      // The resting address stays near the center of the whole window even
++      // when extension buttons, a download indicator, or the rail change width.
++      auto* root = GetWidget()->GetRootView();
++      const int offset = browser_view_->IsVerticalTabStripCollapsed() ? -30 : 38;
++      const int center = views::View::ConvertPointToTarget(
++          root, this, gfx::Point(root->width() / 2 + offset, 0)).x();
++      gfx::Rect field = location_bar_view_->bounds();
++      const int min_x = leading->x();
++      const int max_x = trailing->bounds().right() - field.width();
++      if (min_x <= max_x) {
++        field.set_x(std::clamp(center - field.width() / 2, min_x, max_x));
++        location_bar_view_->SetBoundsRect(field);
++      }
++    }
++  }
++#endif
+ }
+ 
+ void ToolbarView::OnThemeChanged() {
+@@ -1702,11 +1727,14 @@
+               .WithOrder(location_bar_flex_order);
+       const size_t location_bar_index =
+           GetIndexOf(location_bar_view_.get()).value();
+-      AddChildViewAt(std::make_unique<views::View>(), location_bar_index)
+-          ->SetProperty(views::kFlexBehaviorKey, spacer_rule);
+-      // The location bar has shifted along by one.
+-      AddChildViewAt(std::make_unique<views::View>(), location_bar_index + 2)
+-          ->SetProperty(views::kFlexBehaviorKey, spacer_rule);
++      auto* leading = AddChildViewAt(std::make_unique<views::View>(), location_bar_index);
++      leading->SetProperty(views::kFlexBehaviorKey, spacer_rule);
++      leading->SetProperty(views::kElementIdentifierKey, kBrowsrLeadingAddressSpacer);
++      leading->SetCanProcessEventsWithinSubtree(false);
++      auto* trailing = AddChildViewAt(std::make_unique<views::View>(), location_bar_index + 2);
++      trailing->SetProperty(views::kFlexBehaviorKey, spacer_rule);
++      trailing->SetProperty(views::kElementIdentifierKey, kBrowsrTrailingAddressSpacer);
++      trailing->SetCanProcessEventsWithinSubtree(false);
+     }
+   }
+ 

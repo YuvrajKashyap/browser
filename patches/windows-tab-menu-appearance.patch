@@ -1,0 +1,108 @@
+--- /dev/null
++++ b/ui/views/controls/menu/dark_menu.h
+@@ -0,0 +1,15 @@
++// Copyright 2026 The Browsr Authors
++// SPDX-License-Identifier: GPL-3.0-only
++#ifndef UI_VIEWS_CONTROLS_MENU_DARK_MENU_H_
++#define UI_VIEWS_CONTROLS_MENU_DARK_MENU_H_
++
++#include "ui/base/interaction/element_identifier.h"
++#include "ui/views/views_export.h"
++
++namespace views {
++// Mark the first menu item to opt a menu and its descendants into the
++// compact, neutral dark appearance.
++DECLARE_EXPORTED_ELEMENT_IDENTIFIER_VALUE(VIEWS_EXPORT, kDarkMenuHeader);
++}  // namespace views
++
++#endif  // UI_VIEWS_CONTROLS_MENU_DARK_MENU_H_
+--- a/ui/views/controls/menu/menu_model_adapter.cc
++++ b/ui/views/controls/menu/menu_model_adapter.cc
+@@ -17,7 +17,9 @@
+ #include "ui/base/models/menu_model.h"
+ #include "ui/gfx/image/image.h"
+ #include "ui/gfx/paint_vector_icon.h"
++#include "ui/views/controls/menu/dark_menu.h"
+ #include "ui/views/controls/menu/menu_controller.h"
++#include "ui/native_theme/native_theme.h"
+ #include "ui/views/controls/menu/menu_item_view.h"
+ #include "ui/views/controls/menu/menu_separator.h"
+ #include "ui/views/controls/menu/submenu_view.h"
+@@ -25,6 +27,8 @@
+ #include "ui/views/view_utils.h"
+ 
+ namespace views {
++
++DEFINE_EXPORTED_ELEMENT_IDENTIFIER_VALUE(kDarkMenuHeader);
+ 
+ MenuModelAdapter::MenuModelAdapter(
+     ui::MenuModel* menu_model,
+@@ -94,6 +98,12 @@
+ }
+ 
+ std::optional<SkColor> MenuModelAdapter::GetLabelColor(int command_id) const {
++  if (command_id == ui::MenuModel::kTitleId && menu_model_->GetItemCount() &&
++      menu_model_->GetElementIdentifierAt(0) == kDarkMenuHeader &&
++      menu_->GetSubmenu()->GetNativeTheme()->forced_colors() ==
++          ui::ColorProviderKey::ForcedColors::kNone) {
++    return SkColorSetRGB(150, 150, 150);
++  }
+   // Use STYLE_PRIMARY for title item. This aligns with 3-dot menu title style.
+   return command_id == ui::MenuModel::kTitleId
+              ? std::make_optional(
+@@ -389,6 +399,10 @@
+     item->SetEnabled(type != ui::MenuModel::TYPE_TITLE &&
+                      model->IsEnabledAt(i));
+     item->SetVisible(model->IsVisibleAt(i));
++    if (menu_model_->GetItemCount() &&
++        menu_model_->GetElementIdentifierAt(0) == kDarkMenuHeader) {
++      item->set_vertical_margin(6);
++    }
+ 
+     if (is_submenu) {
+       const auto item_type = item->GetType();
+--- a/ui/views/controls/menu/menu_host.cc
++++ b/ui/views/controls/menu/menu_host.cc
+@@ -26,6 +26,8 @@
+ #include "ui/gfx/geometry/rect.h"
+ #include "ui/gfx/native_ui_types.h"
+ #include "ui/native_theme/native_theme.h"
++#include "ui/views/controls/menu/dark_menu.h"
++#include "ui/views/view_class_properties.h"
+ #include "ui/views/controls/menu/menu_controller.h"
+ #include "ui/views/controls/menu/menu_host_root_view.h"
+ #include "ui/views/controls/menu/menu_item_view.h"
+@@ -191,6 +193,13 @@
+   }
+ 
+   Init(std::move(params));
++  const auto* root = submenu_->GetMenuItem()->GetRootMenuItem()->GetSubmenu();
++  if (!root->children().empty() &&
++      root->children().front()->GetProperty(kElementIdentifierKey) == kDarkMenuHeader &&
++      GetNativeTheme()->forced_colors() == ui::ColorProviderKey::ForcedColors::kNone) {
++    SetColorModeOverride(ui::ColorProviderKey::ColorMode::kDark);
++    SetUserColorOverride(SkColorSetRGB(64, 64, 64));
++  }
+   std::optional<std::string> show_menu_host_duration_histogram =
+       menu_controller->TakeShowMenuHostDurationHistogram();
+   CHECK(!menu_controller->TakeShowMenuHostDurationHistogram().has_value());
+--- a/chrome/browser/ui/views/tabs/tab/tab_context_menu_controller.cc
++++ b/chrome/browser/ui/views/tabs/tab/tab_context_menu_controller.cc
+@@ -9,6 +9,7 @@
+ #include "extensions/buildflags/buildflags.h"
+ #include "ui/gfx/geometry/rect.h"
+ #include "ui/views/controls/menu/menu_runner.h"
++#include "ui/views/controls/menu/dark_menu.h"
+ 
+ #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+ #include "chrome/browser/extensions/context_menu_matcher.h"
+@@ -26,6 +27,9 @@
+     TabMenuModel* tab_menu_model,
+     base::RepeatingClosure on_menu_closed) {
+   model_ = std::move(model);
++  if (model_->GetItemCount() && (model_->GetTypeAt(0) == ui::MenuModel::TYPE_TITLE || (tab_handle_.Get() && tab_handle_.Get()->IsSplit()))) {
++    model_->SetElementIdentifierAt(0, views::kDarkMenuHeader);
++  }
+ 
+   tab_menu_model_ = nullptr;
+   if (tab_menu_model && tab_menu_model == model_.get()) {

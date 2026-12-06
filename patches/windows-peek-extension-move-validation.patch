@@ -1,0 +1,21 @@
+--- a/chrome/browser/extensions/api/tabs/tabs_api.cc
++++ b/chrome/browser/extensions/api/tabs/tabs_api.cc
+@@ -1988,6 +1988,18 @@
+           *error = ExtensionTabUtil::kTabStripNotEditableError;
+           return false;
+         }
++        // Validate the destination before transferring ownership out of Peek.
++        // Cross-window moves need additional group and profile validation.
++        if (window_id) {
++          auto* target = ExtensionTabUtil::GetControllerFromWindowID(
++              ChromeExtensionFunctionDetails(this), *window_id, error);
++          if (!target)
++            return false;
++          if (target->GetBrowserWindowInterface() != browser) {
++            *error = "Moving Peek to another window is not supported.";
++            return false;
++          }
++        }
+         promoted = BrowserLocationBarModelDelegate::PromotePeek(
+             browser->GetTabStripModel(), contents);
+         break;

@@ -1,0 +1,11 @@
+diff --git a/chrome/browser/ui/views/peek/peek_view.cc b/chrome/browser/ui/views/peek/peek_view.cc
+--- a/chrome/browser/ui/views/peek/peek_view.cc
++++ b/chrome/browser/ui/views/peek/peek_view.cc
+@@ -525,6 +525,7 @@
+   ClearFaviconBadge();
+   auto badge = std::make_unique<views::ImageView>();
+   badge->SetCanProcessEventsWithinSubtree(false);
++  badge->GetViewAccessibility().SetName(u"Peek site icon");
+   badge->SetBackground(views::CreateRoundedRectBackground(SK_ColorWHITE, 5));
+   badge->SetImage(ui::ImageModel::FromImageSkia(
+       gfx::ImageSkia::CreateFrom1xBitmap(bitmaps.front())));

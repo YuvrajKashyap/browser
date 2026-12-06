@@ -1,0 +1,70 @@
+--- a/chrome/browser/ui/views/spaces/space_switcher_view.cc
++++ b/chrome/browser/ui/views/spaces/space_switcher_view.cc
+@@ -110,7 +110,7 @@
+         GetColorProvider()) {
+       SetBackground(views::CreateRoundedRectBackground(
+           SkColorSetA(GetColorProvider()->GetColor(ui::kColorLabelForeground),
+-                      GetState() == STATE_PRESSED ? 0x30 : 0x1C), 7));
++                      GetState() == STATE_PRESSED ? 0x20 : 0x10), 7));
+     } else {
+       SetBackground(nullptr);
+     }
+@@ -260,8 +260,9 @@
+     }
+     if (hot && GetColorProvider()) {
+       SetBackground(views::CreateRoundedRectBackground(
+-          SkColorSetA(GetColorProvider()->GetColor(ui::kColorLabelForeground),
+-                      GetState() == STATE_PRESSED ? 0x38 : 0x24), 6));
++          GetNativeTheme()->forced_colors() != ui::ColorProviderKey::ForcedColors::kNone
++              ? GetColorProvider()->GetColor(ui::kColorFocusableBorderFocused)
++              : SkColorSetA(SK_ColorBLACK, GetState() == STATE_PRESSED ? 0x32 : 0x1C), 6));
+     } else {
+       SetBackground(nullptr);
+     }
+@@ -335,7 +336,7 @@
+               self->hover_callback_.Run(entered ? label : std::u16string(),
+                                         gfx::ToEnclosingRect(bounds));
+             },
+-            base::Unretained(this), name));
++            base::Unretained(this), library ? std::u16string(u"Archive") : name));
+     const auto* colors = GetColorProvider();
+     const SkColor color = colors ? colors->GetColor(ui::kColorLabelForeground)
+                                  : SK_ColorWHITE;
+@@ -415,7 +416,6 @@
+             base::Unretained(this), i, name));
+     button->SetHorizontalAlignment(gfx::ALIGN_CENTER);
+     button->SetPreferredSize(gfx::Size(kIconSize, kActionSize));
+-    button->SetTooltipText(name);
+     button->set_context_menu_controller(this);
+     button->SetBorder(views::CreateEmptyBorder(0));
+     button->SetAccessibleName(name);
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -269,7 +269,7 @@
+     // its own so that it paints above the content area's layer.
+     auto name_pill = std::make_unique<views::Label>();
+     name_pill->SetBackground(views::CreateRoundedRectBackground(
+-        SkColorSetRGB(0x2C, 0x2D, 0x33), 8));
++        SkColorSetRGB(46, 46, 46), 5));
+     name_pill->SetEnabledColor(SkColorSetA(SK_ColorWHITE, 0xE0));
+     name_pill->SetSubpixelRenderingEnabled(false);
+     name_pill->SetCanProcessEventsWithinSubtree(false);
+@@ -1422,7 +1422,7 @@
+   space_hover_pill_->SetText(name);
+   const gfx::Size text = space_hover_pill_->GetPreferredSize();
+   const int width = text.width() + 16;
+-  const int height = text.height() + 6;
++  const int height = std::max(30, text.height() + 6);
+   // Centred over the chip, floating just above the row, clamped to the
+   // sidebar.
+   int x = chip_bounds.CenterPoint().x() - width / 2;
+--- a/chrome/browser/ui/views/spaces/space_switcher_view.cc
++++ b/chrome/browser/ui/views/spaces/space_switcher_view.cc
+@@ -21,6 +21,7 @@
+ #include "ui/base/mojom/menu_source_type.mojom.h"
+ #include "ui/color/color_id.h"
+ #include "ui/color/color_provider.h"
++#include "ui/native_theme/native_theme.h"
+ #include "ui/compositor/layer.h"
+ #include "ui/views/border.h"
+ #include "ui/views/accessibility/view_accessibility.h"

@@ -1,0 +1,17 @@
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -1428,9 +1428,12 @@
+   const int height = std::max(30, text.height() + 6);
+   // Centred over the chip, floating just above the row, clamped to the
+   // sidebar.
+-  int x = chip_bounds.CenterPoint().x() - width / 2;
++  gfx::RectF anchor(chip_bounds);
++  views::View::ConvertRectToTarget(space_switcher_->parent(), this, &anchor);
++  const gfx::Rect button = gfx::ToEnclosingRect(anchor);
++  int x = button.CenterPoint().x() - width / 2;
+   x = std::clamp(x, 4, std::max(4, this->width() - width - 4));
+-  const int y = chip_bounds.y() - height - 4;
++  const int y = button.y() - height - 4;
+   space_hover_pill_->SetBoundsRect(gfx::Rect(x, y, width, height));
+   if (!space_hover_pill_->GetVisible()) {
+     auto* layer = space_hover_pill_->layer();

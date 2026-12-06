@@ -1,0 +1,11 @@
+--- a/chrome/browser/resources/new_tab_page/app.css
++++ b/chrome/browser/resources/new_tab_page/app.css
+@@ -185,7 +185,7 @@
+ 
+ #searchboxContainer {
+   --cr-focus-outline-color: var(--color-searchbox-results-icon-focused-outline);
+-  display: inherit;
++  display: none;
+   margin-bottom: 16px;
+   position: relative;
+   z-index: 2;

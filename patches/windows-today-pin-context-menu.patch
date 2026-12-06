@@ -1,0 +1,441 @@
+diff --git a/chrome/browser/ui/tabs/tab_menu_model.cc b/chrome/browser/ui/tabs/tab_menu_model.cc
+--- a/chrome/browser/ui/tabs/tab_menu_model.cc
++++ b/chrome/browser/ui/tabs/tab_menu_model.cc
+@@ -17,6 +17,7 @@
+ #include "chrome/browser/ui/spaces/browsr_pin_editor.h"
+ #include "chrome/browser/ui/spaces/space_model.h"
+ #include "chrome/browser/ui/spaces/tab_space_restore_data.h"
++#include "chrome/browser/ui/tab_ui_helper.h"
+ #include "ui/base/models/dialog_model.h"
+ #include "base/i18n/rtl.h"
+ #include "base/metrics/user_metrics.h"
+@@ -50,6 +51,7 @@
+ #include "chrome/browser/ui/tabs/tab_menu_model_delegate.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
++#include "chrome/browser/ui/tabs/tab_enums.h"
+ #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
+ #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/browser/ui/web_applications/app_browser_controller.h"
+@@ -88,6 +90,14 @@
+ constexpr int kEditPinnedPage = 62;
+ static_assert(tabs::CommandSpaceUnpin < kEditPinnedPage);
+ DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kPinnedPageAddress);
++DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kRenameSidebarTab);
++
++constexpr int kBrowsrRenameTab = 64;
++constexpr int kBrowsrArchiveOtherTabs = 65;
++constexpr int kBrowsrArchiveTabsBelow = 66;
++constexpr int kBrowsrRemovePin = 67;
++constexpr int kBrowsrMoveSpaceBase = 500000;
++constexpr int kBrowsrNewSpace = 510000;
+ 
+ void ShowPinnedPageEditor(tabs::TabInterface* tab) {
+   if (!spaces::CanEditPinnedPage(tab))
+@@ -114,7 +124,81 @@
+       .SetInitiallyFocusedField(kPinnedPageAddress);
+   chrome::ShowBrowserModal(window, dialog.Build());
+ }
+-}
++
++}  // namespace
++
++namespace spaces {
++
++class BrowsrSpaceMoveMenu : public ui::SimpleMenuModel,
++                            public ui::SimpleMenuModel::Delegate {
++ public:
++  BrowsrSpaceMoveMenu(SpaceModel* model, tabs::TabHandle tab)
++      : ui::SimpleMenuModel(this), model_(model), tab_(tab) {
++    int command = kBrowsrMoveSpaceBase;
++    for (const auto& space : model_->spaces()) {
++      commands_.push_back({command, space->id()});
++      AddCheckItem(command++, model_->DisplayName(space->id()));
++    }
++    AddSeparator(ui::NORMAL_SEPARATOR);
++    AddItem(kBrowsrNewSpace, u"New Space…");
++  }
++  ~BrowsrSpaceMoveMenu() override = default;
++
++  bool IsCommandIdChecked(int command_id) const override {
++    if (!tab_.Get() || !model_) return false;
++    for (const auto& [id, space] : commands_) {
++      if (id == command_id) return model_->SpaceForTab(tab_.Get()) == space;
++    }
++    return false;
++  }
++  void ExecuteCommand(int command_id, int) override {
++    tabs::TabInterface* tab = tab_.Get();
++    if (!tab || !model_) return;
++    for (const auto& [id, space] : commands_) {
++      if (id == command_id) {
++        model_->SetSpaceForTab(tab, space);
++        model_->SetActiveSpace(space);
++        return;
++      }
++    }
++    if (command_id != kBrowsrNewSpace) return;
++    auto* window = tab->GetBrowserWindowInterface();
++    if (!window) return;
++    ui::DialogModel::Builder dialog;
++    dialog.SetTitle(u"New Space")
++        .AddTextfield(kRenameSidebarTab, u"Name", u"")
++        .AddOkButton(base::BindRepeating(
++            [](base::WeakPtr<tabs::TabInterface> tab,
++               base::WeakPtr<BrowserWindowInterface> owner,
++               ui::DialogModel* model) {
++              if (!tab || !owner ||
++                  tab->GetBrowserWindowInterface() != owner.get())
++                return true;
++              const std::u16string name =
++                  model->GetTextfieldByUniqueId(kRenameSidebarTab)->text();
++              if (name.empty()) return false;
++              auto* spaces = SpaceModel::From(owner.get());
++              if (!spaces) return true;
++              Space* created = spaces->AddSpace(base::UTF16ToUTF8(name),
++                                                 SkColorSetRGB(0x5B, 0x6B, 0x8C));
++              if (created) {
++                spaces->SetSpaceForTab(tab.get(), created->id());
++                spaces->SetActiveSpace(created->id());
++              }
++              return true;
++            }, tab->GetWeakPtr(), window->GetWeakPtr(), dialog.model()),
++            ui::DialogModel::Button::Params().SetLabel(u"Create"))
++        .AddCancelButton(base::DoNothing());
++    chrome::ShowBrowserModal(window, dialog.Build());
++  }
++
++ private:
++  raw_ptr<SpaceModel> model_;
++  tabs::TabHandle tab_;
++  std::vector<std::pair<int, SpaceId>> commands_;
++};
++
++}  // namespace spaces
+ 
+ DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(TabMenuModel, kAddANoteTabMenuItem);
+ DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(TabMenuModel, kSplitTabsMenuItem);
+@@ -369,6 +453,65 @@
+       tab_strip_->delegate()->GetBrowserWindowInterface());
+   bool showing_vertical_tabs =
+       controller && controller->ShouldDisplayVerticalTabs();
++
++  // Arc-style menus belong to one ordinary vertical-sidebar row. Split rows
++  // are handled by TabStripCollectionController before this model is built.
++  spaces::SpaceModel* space_model = spaces::SpaceModel::From(
++      tab_strip_->delegate()->GetBrowserWindowInterface());
++  if (showing_vertical_tabs && space_model && context_tab_ptr &&
++      !context_tab_ptr->IsSplit() && !context_tab_ptr->IsPinned() &&
++      tabs.size() == 1 &&
++      !spaces::SpaceModel::IsEmptySpaceSurface(context_tab_ptr) &&
++      base::FeatureList::IsEnabled(stedding::kArcStyleWindow)) {
++    const bool is_pin = space_model->IsSpacePinned(context_tab_ptr);
++    AddItem(63, u"Tab Context Menu");
++    SetEnabledAt(GetItemCount() - 1, false);
++    AddItem(TabStripModel::CommandCopyURL, u"Copy Link");
++    AddItem(kBrowsrRenameTab, u"Rename…");
++    AddItem(TabStripModel::CommandToggleSiteMuted, u"Mute");
++    SetEnabledAt(GetItemCount() - 1,
++                 tab_strip_->IsContextMenuCommandEnabled(
++                     context_tab, TabStripModel::CommandToggleSiteMuted));
++    if (is_pin && spaces::CanEditPinnedPage(context_tab_ptr))
++      AddItem(kEditPinnedPage, u"Edit Pinned Page…");
++    AddItem(TabStripModel::CommandAddToSplit,
++            is_pin ? u"Open in Split View" : u"Add Split View");
++    AddItem(TabStripModel::CommandDuplicate, u"Duplicate");
++    browsr_space_move_submenu_ =
++        std::make_unique<spaces::BrowsrSpaceMoveMenu>(space_model, context_tab);
++    AddSubMenu(510001, u"Move to Space", browsr_space_move_submenu_.get());
++    AddSeparator(ui::NORMAL_SEPARATOR);
++    if (is_pin) {
++      AddItem(kBrowsrRemovePin, u"Remove Pin");
++    } else {
++      AddItem(kBrowsrArchiveOtherTabs, u"Archive Other Tabs");
++      int eligible_others = 0;
++      const spaces::SpaceId target_space =
++          space_model->SpaceForTab(context_tab_ptr);
++      for (int i = 0; i < tab_strip_->count(); ++i) {
++        tabs::TabInterface* candidate = tab_strip_->GetTabAtIndex(i);
++        if (candidate && candidate != context_tab_ptr &&
++            !candidate->IsPinned() && !candidate->IsSplit() &&
++            !space_model->IsSpacePinned(candidate) &&
++            space_model->SpaceForTab(candidate) == target_space)
++          ++eligible_others;
++      }
++      SetEnabledAt(GetItemCount() - 1, eligible_others > 0);
++      AddItem(TabStripModel::CommandCloseTab, u"Archive Tab");
++      AddItem(kBrowsrArchiveTabsBelow, u"Archive Tabs Below");
++      int eligible_below = 0;
++      const int context_index = tab_strip_->GetIndexOfTab(context_tab_ptr);
++      for (int i = context_index + 1; i < tab_strip_->count(); ++i) {
++        tabs::TabInterface* candidate = tab_strip_->GetTabAtIndex(i);
++        if (candidate && !candidate->IsPinned() && !candidate->IsSplit() &&
++            !space_model->IsSpacePinned(candidate) &&
++            space_model->SpaceForTab(candidate) == target_space)
++          ++eligible_below;
++      }
++      SetEnabledAt(GetItemCount() - 1, eligible_below > 0);
++    }
++    return;
++  }
+ 
+   if (showing_vertical_tabs) {
+     AddItemWithStringId(TabStripModel::CommandNewTabToRight,
+@@ -805,8 +948,71 @@
+ // Overridden to execute core context menu command logic on activation for
+ // extension items.
+ void TabMenuModel::ActivatedAt(size_t index, int event_flags) {
+-  if (GetCommandIdAt(index) == kEditPinnedPage) {
++  const int command = GetCommandIdAt(index);
++  if (command == kEditPinnedPage) {
+     ShowPinnedPageEditor(tab_interface_.get());
++    return;
++  }
++  if (command == kBrowsrRenameTab) {
++    tabs::TabInterface* tab = tab_interface_.get();
++    if (!tab || !tab->GetContents()) return;
++    BrowserWindowInterface* window = tab->GetBrowserWindowInterface();
++    ui::DialogModel::Builder dialog;
++    const std::u16string current =
++        spaces::TabDisplayName::Read(tab->GetContents());
++    dialog.SetTitle(u"Rename Tab")
++        .AddTextfield(kRenameSidebarTab, u"Name", current)
++        .AddOkButton(base::BindRepeating(
++            [](base::WeakPtr<tabs::TabInterface> target,
++               base::WeakPtr<BrowserWindowInterface> owner,
++               ui::DialogModel* model) {
++              if (!target || !owner ||
++                  target->GetBrowserWindowInterface() != owner.get())
++                return true;
++              if (auto* spaces = spaces::SpaceModel::From(owner.get()))
++                spaces->SetTabDisplayName(
++                    target.get(),
++                    model->GetTextfieldByUniqueId(kRenameSidebarTab)->text());
++              return true;
++            }, tab->GetWeakPtr(), window->GetWeakPtr(), dialog.model()))
++        .AddCancelButton(base::DoNothing())
++        .SetInitiallyFocusedField(kRenameSidebarTab);
++    chrome::ShowBrowserModal(window, dialog.Build());
++    return;
++  }
++  if (command == kBrowsrRemovePin) {
++    tabs::TabInterface* tab = tab_interface_.get();
++    auto* model = tab ? spaces::SpaceModel::From(
++                            tab->GetBrowserWindowInterface())
++                      : nullptr;
++    if (model && tab && model->IsSpacePinned(tab))
++      model->SetSpacePinned(tab, false);
++    return;
++  }
++  if (command == kBrowsrArchiveOtherTabs ||
++      command == kBrowsrArchiveTabsBelow) {
++    tabs::TabInterface* tab = tab_interface_.get();
++    spaces::SpaceModel* model = tab ? spaces::SpaceModel::From(
++                                          tab->GetBrowserWindowInterface())
++                                    : nullptr;
++    if (!tab || !model || !tab_strip_) return;
++    const int context_index = tab_strip_->GetIndexOfTab(tab);
++    if (context_index < 0) return;
++    const spaces::SpaceId target_space = model->SpaceForTab(tab);
++    std::vector<int> close_indices;
++    for (int i = 0; i < tab_strip_->count(); ++i) {
++      tabs::TabInterface* candidate = tab_strip_->GetTabAtIndex(i);
++      if (!candidate || candidate == tab || candidate->IsPinned() ||
++          candidate->IsSplit() || model->IsSpacePinned(candidate) ||
++          model->SpaceForTab(candidate) != target_space)
++        continue;
++      if (command == kBrowsrArchiveOtherTabs || i > context_index)
++        close_indices.push_back(i);
++    }
++    for (auto it = close_indices.rbegin(); it != close_indices.rend(); ++it)
++      tab_strip_->CloseWebContentsAt(
++          *it, TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB |
++                   TabCloseTypes::CLOSE_USER_GESTURE);
+     return;
+   }
+ #if BUILDFLAG(ENABLE_EXTENSIONS)
+diff --git a/chrome/browser/ui/tabs/tab_menu_model.h b/chrome/browser/ui/tabs/tab_menu_model.h
+--- a/chrome/browser/ui/tabs/tab_menu_model.h
++++ b/chrome/browser/ui/tabs/tab_menu_model.h
+@@ -23,6 +23,7 @@
+ 
+ class TabStripModel;
+ class TabMenuModelDelegate;
++namespace spaces { class BrowsrSpaceMoveMenu; }
+ 
+ // A menu model that builds the contents of the tab context menu. To make sure
+ // the menu reflects the real state of the tab a new TabMenuModel should be
+@@ -108,6 +109,7 @@
+   std::unique_ptr<ui::SimpleMenuModel> glic_tab_sub_menu_model_;
+   std::unique_ptr<ui::SimpleMenuModel> contextual_tasks_tab_sub_menu_model_;
+   std::unique_ptr<ui::SimpleMenuModel> send_tab_to_self_submenu_;
++  std::unique_ptr<spaces::BrowsrSpaceMoveMenu> browsr_space_move_submenu_;
+ 
+   // `tab_strip_` needs to outlive this class.
+   raw_ptr<TabStripModel> tab_strip_;
+diff --git a/chrome/browser/ui/tab_ui_helper.cc b/chrome/browser/ui/tab_ui_helper.cc
+--- a/chrome/browser/ui/tab_ui_helper.cc
++++ b/chrome/browser/ui/tab_ui_helper.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/ui/tab_ui_helper.h"
++#include "chrome/browser/ui/spaces/tab_space_restore_data.h"
+ 
+ #include <optional>
+ #include <utility>
+@@ -147,6 +148,10 @@
+ }
+ 
+ std::u16string TabUIHelper::GetTitle() const {
++  const std::u16string display_name =
++      spaces::TabDisplayName::Read(web_contents());
++  if (!display_name.empty())
++    return display_name;
+   if (pending_navigation_state_.has_value()) {
+     return pending_navigation_state_->title;
+   }
+@@ -161,6 +166,11 @@
+ #else
+   return std::u16string();
+ #endif
++}
++
++void TabUIHelper::SetDisplayName(std::u16string name) {
++  spaces::TabDisplayName::Write(web_contents(), std::move(name));
++  tab_ui_change_callbacks_.Notify();
+ }
+ 
+ bool TabUIHelper::ShouldRenderLoadingTitle() {
+diff --git a/chrome/browser/ui/tab_ui_helper.h b/chrome/browser/ui/tab_ui_helper.h
+--- a/chrome/browser/ui/tab_ui_helper.h
++++ b/chrome/browser/ui/tab_ui_helper.h
+@@ -59,6 +59,8 @@
+   // Get the title of the tab. When the associated WebContents' title is empty,
+   // a customized title is used.
+   std::u16string GetTitle() const;
++  // Sets a persistent sidebar title without changing the document title.
++  void SetDisplayName(std::u16string name);
+ 
+   bool ShouldRenderLoadingTitle();
+ 
+diff --git a/chrome/browser/ui/spaces/space_model.cc b/chrome/browser/ui/spaces/space_model.cc
+--- a/chrome/browser/ui/spaces/space_model.cc
++++ b/chrome/browser/ui/spaces/space_model.cc
+@@ -43,6 +43,7 @@
+ #include "chrome/browser/ui/spaces/tab_space_restore_data.h"
+ #include "chrome/browser/ui/stedding_ui_metrics.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/tab_ui_helper.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
+ #include "chrome/browser/ui/tabs/tab_strip_user_gesture_details.h"
+ #include "chrome/common/webui_url_constants.h"
+@@ -1082,6 +1083,9 @@
+   }
+   service->AddTabExtraData(session_id_, tab_id, kSessionTabSpaceKey,
+                                     id.ToString());
++  const std::u16string display_name = TabDisplayName::Read(contents);
++  service->AddTabExtraData(session_id_, tab_id, kSessionTabDisplayNameKey,
++                            base::UTF16ToUTF8(display_name));
+   if (const auto* token = SpaceSelectedTab::Read(contents))
+     service->AddTabExtraData(session_id_, tab_id, kSessionSelectionToken, *token);
+   const auto item = SharedPinIdentity::ArcItem(contents);
+@@ -1122,6 +1126,14 @@
+   SaveTabToSession(tab, id);
+   PublishPinChange(tab);
+   observers_.Notify(&Observer::OnTabSpaceChanged, tab);
++}
++
++void SpaceModel::SetTabDisplayName(tabs::TabInterface* tab,
++                                   std::u16string name) {
++  if (!tab || !tab->GetContents()) return;
++  if (auto* helper = TabUIHelper::From(tab))
++    helper->SetDisplayName(std::move(name));
++  SaveTabToSession(tab, SpaceForTab(tab));
+ }
+ 
+ bool SpaceModel::IsEmptySpaceSurface(const tabs::TabInterface* tab) {
+diff --git a/chrome/browser/ui/spaces/space_model.h b/chrome/browser/ui/spaces/space_model.h
+--- a/chrome/browser/ui/spaces/space_model.h
++++ b/chrome/browser/ui/spaces/space_model.h
+@@ -175,6 +175,7 @@
+ 
+   // Moves `tab` to `id`. Does nothing if `id` is not a Space in this model.
+   void SetSpaceForTab(tabs::TabInterface* tab, const SpaceId& id);
++  void SetTabDisplayName(tabs::TabInterface* tab, std::u16string name);
+ 
+   // Arc's second pin tier: pinned within its Space, shown above the Clear
+   // line there, and skipped by Clear -- unlike Chromium-pinned tabs, which are
+diff --git a/chrome/browser/ui/spaces/tab_space_restore_data.cc b/chrome/browser/ui/spaces/tab_space_restore_data.cc
+--- a/chrome/browser/ui/spaces/tab_space_restore_data.cc
++++ b/chrome/browser/ui/spaces/tab_space_restore_data.cc
+@@ -9,12 +9,30 @@
+ #include <utility>
+ 
+ #include "base/strings/string_number_conversions.h"
++#include "base/strings/utf_string_conversions.h"
+ 
+ #include "chrome/browser/ui/spaces/space_model.h"
+ #include "chrome/browser/ui/tabs/tab_muted_utils.h"
+ #include "content/public/browser/web_contents.h"
+ 
+ namespace spaces {
++
++TabDisplayName::TabDisplayName(content::WebContents* contents)
++    : content::WebContentsUserData<TabDisplayName>(*contents) {}
++TabDisplayName::~TabDisplayName() = default;
++WEB_CONTENTS_USER_DATA_KEY_IMPL(TabDisplayName);
++
++std::u16string TabDisplayName::Read(content::WebContents* contents) {
++  auto* data = contents ? FromWebContents(contents) : nullptr;
++  return data ? data->name_ : std::u16string();
++}
++
++void TabDisplayName::Write(content::WebContents* contents,
++                           std::u16string name) {
++  if (!contents) return;
++  auto* data = GetOrCreateForWebContents(contents);
++  data->name_ = std::move(name);
++}
+ 
+ ExplicitTabAudio::ExplicitTabAudio(content::WebContents* contents)
+     : content::WebContentsUserData<ExplicitTabAudio>(*contents) {}
+@@ -81,6 +99,10 @@
+ void RestoreSpaceFromExtraData(
+     content::WebContents* web_contents,
+     const std::map<std::string, std::string>& extra_data) {
++  const auto display_name = extra_data.find(kSessionTabDisplayNameKey);
++  if (display_name != extra_data.end() && display_name->second.size() <= 4096)
++    TabDisplayName::Write(web_contents,
++                          base::UTF8ToUTF16(display_name->second));
+   if (const auto token = extra_data.find(kSessionSelectionToken); token != extra_data.end())
+     SpaceSelectedTab::Restore(web_contents, token->second);
+   const auto audio = extra_data.find(kSessionTabMutedKey);
+diff --git a/chrome/browser/ui/spaces/tab_space_restore_data.h b/chrome/browser/ui/spaces/tab_space_restore_data.h
+--- a/chrome/browser/ui/spaces/tab_space_restore_data.h
++++ b/chrome/browser/ui/spaces/tab_space_restore_data.h
+@@ -20,6 +20,23 @@
+ 
+ // The key a tab's Space is written under in the session's per-tab extra data.
+ inline constexpr char kSessionTabSpaceKey[] = "stedding.space";
++inline constexpr char kSessionTabDisplayNameKey[] = "browsr.tab.display_name";
++
++// A sidebar-only label for a tab. This deliberately does not change the
++// document title or a pinned page's home URL.
++class TabDisplayName : public content::WebContentsUserData<TabDisplayName> {
++ public:
++  static std::u16string Read(content::WebContents* contents);
++  static void Write(content::WebContents* contents, std::u16string name);
++  const std::u16string& name() const { return name_; }
++  ~TabDisplayName() override;
++
++ private:
++  friend class content::WebContentsUserData<TabDisplayName>;
++  explicit TabDisplayName(content::WebContents* contents);
++  std::u16string name_;
++  WEB_CONTENTS_USER_DATA_KEY_DECL();
++};
+ 
+ inline constexpr char kSessionArcItemKey[] = "browsr.arc.item";
+ inline constexpr char kSessionTabMutedKey[] = "browsr.tab.muted";
+

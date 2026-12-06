@@ -1,0 +1,65 @@
+diff --git a/chrome/browser/ui/bookmarks/bookmark_bar_controller.cc b/chrome/browser/ui/bookmarks/bookmark_bar_controller.cc
+--- a/chrome/browser/ui/bookmarks/bookmark_bar_controller.cc
++++ b/chrome/browser/ui/bookmarks/bookmark_bar_controller.cc
+@@ -3,6 +3,8 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/ui/bookmarks/bookmark_bar_controller.h"
++
++#include "chrome/browser/ui/spaces/empty_space_url.h"
+ 
+ #include "base/feature_list.h"
+ #include "base/types/to_address.h"
+@@ -56,8 +58,9 @@
+     entry = web_contents->GetController().GetVisibleEntry();
+   }
+   const GURL& url = entry->GetURL();
+-  return search::IsWebUINewTabPageOrigin(url) ||
+-         search::NavEntryIsInstantNTP(web_contents, entry);
++  return url != spaces::kBrowsrEmptySpaceURL &&
++         (search::IsWebUINewTabPageOrigin(url) ||
++          search::NavEntryIsInstantNTP(web_contents, entry));
+ }
+ 
+ }  // namespace
+diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -2912,6 +2912,9 @@
+     return;
+   }
+ 
++  // Navigation can commit the blank surface without changing the active tab.
++  // Refresh the command before the native Reload control refreshes its mode.
++  command_updater_->UpdateCommandEnabled(IDC_RELOAD, CanReload(browser_));
+   window()->UpdateReloadStopState(is_loading, force);
+   command_updater_->UpdateCommandEnabled(IDC_STOP, is_loading);
+   UpdateCloseFindOrStop();
+diff --git a/chrome/browser/ui/views/toolbar/reload_button.cc b/chrome/browser/ui/views/toolbar/reload_button.cc
+--- a/chrome/browser/ui/views/toolbar/reload_button.cc
++++ b/chrome/browser/ui/views/toolbar/reload_button.cc
+@@ -111,7 +111,8 @@
+     double_click_timer_.Stop();
+     mode_switch_timer_.Stop();
+     SetVisibleMode(mode);
+-    SetEnabled(true);
++    SetEnabled(mode == Mode::kStop || !command_updater_ ||
++               command_updater_->IsCommandEnabled(IDC_RELOAD));
+ 
+     // We want to disable the button if we're preventing a change from stop to
+     // reload due to hovering, but not if we're preventing a change from
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -1056,6 +1056,11 @@
+   // |omnibox_view_| has an opaque background, so ensure it doesn't paint atop
+   // the rounded ends.
+   location_bounds.Intersect(GetLocalBoundsWithoutEndcaps());
++  if (compact_empty) {
++    // Rest the hint on a single rounded field that fills the toolbar height.
++    location_bounds.set_y(0);
++    location_bounds.set_height(height());
++  }
+ 
+   if (!ime_inline_autocomplete_view_->GetVisible() &&
+       !omnibox_additional_text_view_->GetVisible()) {

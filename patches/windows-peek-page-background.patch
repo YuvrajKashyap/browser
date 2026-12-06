@@ -1,0 +1,30 @@
+diff --git a/chrome/browser/ui/views/peek/peek_view.h b/chrome/browser/ui/views/peek/peek_view.h
+--- a/chrome/browser/ui/views/peek/peek_view.h
++++ b/chrome/browser/ui/views/peek/peek_view.h
+@@ -111,6 +111,7 @@
+   // content::WebContentsObserver:
+   void TitleWasSet(content::NavigationEntry* entry) override;
+   void DidStopLoading() override;
++  void OnBackgroundColorChanged() override;
+   void DidFinishNavigation(
+       content::NavigationHandle* navigation_handle) override;
+ 
+diff --git a/chrome/browser/ui/views/peek/peek_view.cc b/chrome/browser/ui/views/peek/peek_view.cc
+--- a/chrome/browser/ui/views/peek/peek_view.cc
++++ b/chrome/browser/ui/views/peek/peek_view.cc
+@@ -528,7 +528,15 @@
+   UpdateTitle();
+ }
+ 
++void PeekView::OnBackgroundColorChanged() {
++  if (card_ && contents_) {
++    card_->SetBackground(views::CreateSolidBackground(
++        contents_->GetBackgroundColor().value_or(SK_ColorWHITE)));
++  }
++}
++
+ void PeekView::DidStopLoading() {
++  OnBackgroundColorChanged();
+   if (contents_ && !contents_->GetFaviconURLs().empty()) {
+     DidUpdateFaviconURL(contents_->GetPrimaryMainFrame(),
+                         contents_->GetFaviconURLs(),

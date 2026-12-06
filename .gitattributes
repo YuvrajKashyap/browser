@@ -1,0 +1,5 @@
+# git apply matches Chromium's LF context on every build host.
+patches/*.patch text eol=lf
+patches/series text eol=lf
+patches/macos-series text eol=lf
+tools/*.sh text eol=lf

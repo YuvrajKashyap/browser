@@ -1,0 +1,80 @@
+diff --git a/chrome/browser/ui/browser_commands.cc b/chrome/browser/ui/browser_commands.cc
+--- a/chrome/browser/ui/browser_commands.cc
++++ b/chrome/browser/ui/browser_commands.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/browser_commands.h"
+ #include "chrome/browser/ui/browsr_directional_split.h"
++#include "chrome/browser/ui/spaces/empty_space_url.h"
+ 
+ #include <algorithm>
+ #include <memory>
+@@ -1041,7 +1042,7 @@
+ bool ShouldEnableBackButton(const BrowserWindowInterface* browser) {
+   content::WebContents* web_contents =
+       browser->GetTabStripModel()->GetActiveWebContents();
+-  if (!web_contents) {
++  if (!web_contents || web_contents->GetVisibleURL() == spaces::kBrowsrEmptySpaceURL) {
+     return false;
+   }
+ 
+@@ -1142,10 +1143,9 @@
+ }
+ 
+ bool ShouldEnableForwardButton(const BrowserWindowInterface* browser) {
+-  return browser->GetTabStripModel()
+-      ->GetActiveWebContents()
+-      ->GetController()
+-      .ShouldEnableForwardButton();
++  auto* contents = browser->GetTabStripModel()->GetActiveWebContents();
++  return contents && contents->GetVisibleURL() != spaces::kBrowsrEmptySpaceURL &&
++         contents->GetController().ShouldEnableForwardButton();
+ }
+ 
+ void GoForward(BrowserWindowInterface* browser,
+@@ -1192,7 +1192,8 @@
+ }
+ 
+ bool CanReload(const BrowserWindowInterface* browser) {
+-  return browser &&
++  auto* contents = browser && browser->GetTabStripModel() ? browser->GetTabStripModel()->GetActiveWebContents() : nullptr;
++  return browser && (!contents || contents->GetVisibleURL() != spaces::kBrowsrEmptySpaceURL) &&
+          browser->GetType() != BrowserWindowInterface::TYPE_DEVTOOLS &&
+          !DesktopBrowserWindowCapabilities::IsDocumentPictureInPicture(browser);
+ }
+@@ -2976,6 +2977,9 @@
+ 
+ void CopyURL(BrowserWindowInterface* browser,
+              content::WebContents* web_contents) {
++  if (!web_contents || web_contents->GetVisibleURL() == spaces::kBrowsrEmptySpaceURL) {
++    return;
++  }
+   ui::ScopedClipboardWriter scw(ui::ClipboardBuffer::kCopyPaste);
+   scw.WriteText(base::UTF8ToUTF16(web_contents->GetVisibleURL().spec()));
+ 
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -1578,7 +1578,7 @@
+         GetLayoutConstant(LayoutConstant::kLocationBarElementPadding);
+     const SkColor frame = color_provider->GetColor(kColorToolbar);
+     background_color_ = gfx::Tween::ColorValueBetween(
+-        empty_space ? 1.f : opacity, frame, color_utils::AlphaBlend(
++        empty_space ? 0.f : opacity, frame, color_utils::AlphaBlend(
+                             color_utils::GetColorWithMaxContrast(frame),
+                             frame, 0.09f));
+   }
+@@ -1618,7 +1618,12 @@
+ 
+   // Keep the views::Textfield in sync. It needs an opaque background to
+   // correctly enable subpixel AA.
+-  omnibox_view_->SetBackgroundColor(background_color_);
++  const bool empty_capsule = empty_space && compact_width > 0;
++  omnibox_view_->SetCornerRadius(empty_capsule ? std::optional<float>(5.f) : std::nullopt);
++  omnibox_view_->SetBackgroundColor(empty_capsule
++      ? color_utils::AlphaBlend(color_utils::GetColorWithMaxContrast(background_color_),
++                                background_color_, 0.09f)
++      : background_color_);
+ 
+   // The divider between indicators and request chips should have the same color
+   // as the omnibox.

@@ -1,0 +1,17 @@
+diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -582,4 +582,13 @@
+ #endif
+   }
+ 
++  // Location-bar focus is a browser-owned shortcut in Arc-style normal
++  // windows. Keep it reserved before the renderer can consume Ctrl+L/Alt+D.
++  if (command_id == IDC_FOCUS_LOCATION &&
++      browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
++      base::FeatureList::IsEnabled(stedding::kArcStyleWindow) &&
++      IsCommandEnabled(IDC_FOCUS_LOCATION)) {
++    return true;
++  }
++
+ #if BUILDFLAG(IS_LINUX)

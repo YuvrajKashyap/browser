@@ -1,0 +1,187 @@
+diff --git a/chrome/browser/ui/spaces/browsr_export_space.h b/chrome/browser/ui/spaces/browsr_export_space.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/spaces/browsr_export_space.h
+@@ -0,0 +1,17 @@
++// Copyright 2026 The Browsr Authors
++// SPDX-License-Identifier: GPL-3.0-only
++
++#ifndef CHROME_BROWSER_UI_SPACES_BROWSR_EXPORT_SPACE_H_
++#define CHROME_BROWSER_UI_SPACES_BROWSR_EXPORT_SPACE_H_
++
++class BrowserWindowInterface;
++
++namespace spaces {
++class SpaceId;
++
++bool ExportSpaceToFolder(BrowserWindowInterface* browser,
++                         const SpaceId& source,
++                         const SpaceId& destination);
++}  // namespace spaces
++
++#endif  // CHROME_BROWSER_UI_SPACES_BROWSR_EXPORT_SPACE_H_
+diff --git a/chrome/browser/ui/spaces/browsr_export_space.cc b/chrome/browser/ui/spaces/browsr_export_space.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/spaces/browsr_export_space.cc
+@@ -0,0 +1,142 @@
++// Copyright 2026 The Browsr Authors
++// SPDX-License-Identifier: GPL-3.0-only
++
++#include "chrome/browser/ui/spaces/browsr_export_space.h"
++
++#include <limits>
++#include <map>
++#include <set>
++#include <string>
++#include <vector>
++
++#include "base/strings/utf_string_conversions.h"
++#include "base/token.h"
++#include "base/values.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/spaces/space_model.h"
++#include "chrome/browser/ui/tabs/tab_strip_prefs.h"
++#include "components/prefs/pref_service.h"
++#include "components/prefs/scoped_user_pref_update.h"
++
++namespace spaces {
++namespace {
++
++std::string NewId() {
++  return base::Token::CreateRandom().ToString();
++}
++
++base::DictValue MakeRow(std::string id, int depth) {
++  base::DictValue row;
++  row.Set("id", std::move(id));
++  row.Set("depth", depth);
++  row.Set("pin", true);
++  return row;
++}
++
++}  // namespace
++
++bool ExportSpaceToFolder(BrowserWindowInterface* browser,
++                         const SpaceId& source,
++                         const SpaceId& destination) {
++  auto* model = SpaceModel::From(browser);
++  if (!model || source == destination || !model->GetSpace(source) ||
++      !model->GetSpace(destination) || browser->GetProfile()->IsOffTheRecord()) {
++    return false;
++  }
++
++  auto* prefs = browser->GetProfile()->GetPrefs();
++  const std::string from = source.ToString();
++  const std::string to = destination.ToString();
++  const auto& catalog = prefs->GetDict(tabs::kBrowsrSharedPins);
++  const auto* records = catalog.FindDict("records");
++  const auto* order = catalog.FindList("order");
++  const auto& folders = prefs->GetDict(tabs::kBrowsrFolderRows);
++  const auto& expanded = prefs->GetDict(tabs::kBrowsrFolderExpanded);
++
++  // The row order describes nested sidebar items. Pins created outside a
++  // folder may exist only in the catalog; they follow in tab-strip order.
++  std::vector<std::string> pins;
++  std::map<std::string, std::string> pin_by_row;
++  if (records && order) {
++    for (const auto& id : *order) {
++      const auto* record = id.is_string() ? records->FindDict(id.GetString()) : nullptr;
++      const auto* space = record ? record->FindString("space") : nullptr;
++      if (!space || *space != from || record->FindBool("favorite").value_or(false)) {
++        continue;
++      }
++      pins.push_back(id.GetString());
++      if (const auto* item = record->FindString("folder_item")) {
++        pin_by_row.emplace(*item, id.GetString());
++      }
++    }
++  }
++
++  base::ListValue new_rows;
++  base::ListValue new_order;
++  base::DictValue new_records;
++  base::DictValue new_expanded;
++  auto root = MakeRow("folder:" + NewId(), 0);
++  root.Set("folder", base::UTF16ToUTF8(model->DisplayName(source)));
++  new_rows.Append(std::move(root));
++  std::set<std::string> copied;
++  auto copy_pin = [&](const std::string& id, int depth) {
++    if (!copied.insert(id).second) {
++      return;
++    }
++    const std::string new_id = NewId();
++    const std::string item = "tab:" + NewId();
++    auto pin = records->FindDict(id)->Clone();
++    pin.Set("space", to);
++    pin.Set("folder_item", item);
++    new_records.Set(new_id, std::move(pin));
++    new_order.Append(new_id);
++    new_rows.Append(MakeRow(item, depth));
++  };
++  if (const auto* rows = folders.FindList(from)) {
++    for (const auto& value : *rows) {
++      const auto* row = value.GetIfDict();
++      const auto* id = row ? row->FindString("id") : nullptr;
++      if (!id || !row->FindBool("pin").value_or(false)) {
++        continue;
++      }
++      const int depth = row->FindInt("depth").value_or(0);
++      if (depth < 0 || depth == std::numeric_limits<int>::max()) {
++        return false;
++      }
++      if (row->FindString("folder")) {
++        auto folder = row->Clone();
++        const std::string new_id = "folder:" + NewId();
++        folder.Set("id", new_id);
++        folder.Set("depth", depth + 1);
++        if (auto state = expanded.FindBool(*id)) {
++          new_expanded.Set(new_id, *state);
++        }
++        new_rows.Append(std::move(folder));
++      } else if (auto it = pin_by_row.find(*id); it != pin_by_row.end()) {
++        copy_pin(it->second, depth + 1);
++      }
++    }
++  }
++  for (const auto& id : pins) {
++    copy_pin(id, 1);
++  }
++
++  // Populate all three prefs before their observers refresh other windows.
++  ScopedDictPrefUpdate catalog_update(prefs, tabs::kBrowsrSharedPins);
++  ScopedDictPrefUpdate folder_update(prefs, tabs::kBrowsrFolderRows);
++  ScopedDictPrefUpdate expanded_update(prefs, tabs::kBrowsrFolderExpanded);
++  catalog_update->EnsureDict("records")->Merge(std::move(new_records));
++  auto* target_order = catalog_update->EnsureList("order");
++  for (auto& id : new_order) {
++    target_order->Append(std::move(id));
++  }
++  auto* target_rows = folder_update->EnsureList(to);
++  for (auto& row : new_rows) {
++    target_rows->Append(std::move(row));
++  }
++  expanded_update->Merge(std::move(new_expanded));
++  return true;
++}
++
++}  // namespace spaces
+diff --git a/chrome/browser/ui/spaces/BUILD.gn b/chrome/browser/ui/spaces/BUILD.gn
+--- a/chrome/browser/ui/spaces/BUILD.gn
++++ b/chrome/browser/ui/spaces/BUILD.gn
+@@ -4,12 +4,14 @@
+ 
+ source_set("spaces") {
+   public = [
++    "browsr_export_space.h",
+     "space.h",
+     "space_id.h",
+     "space_model.h",
+     "tab_space_restore_data.h",
+   ]
+   sources = [
++    "browsr_export_space.cc",
+     "space.cc",
+     "space_model.cc",
+     "tab_space_restore_data.cc",

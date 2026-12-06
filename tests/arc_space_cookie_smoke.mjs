@@ -14,7 +14,10 @@ const source = path.join(root, 'Arc');
 const destination = path.join(root, 'Staged');
 await mkdir(source);
 const server = createServer((req, res) => {
-  res.writeHead(200, {'Content-Type': req.url === '/observe' ? 'text/plain' : 'text/html', 'Cache-Control': 'no-store'});
+  const responseHeaders = {'Content-Type': req.url === '/observe' ? 'text/plain' : 'text/html', 'Cache-Control': 'no-store'};
+  const set = /^\/set\/(shared|isolated)$/.exec(req.url);
+  if (set) responseHeaders['Set-Cookie'] = 'browsr_secret=' + set[1] + '; HttpOnly; Path=/; SameSite=Strict; Max-Age=600';
+  res.writeHead(200, responseHeaders);
   res.end(req.url === '/observe' ? req.headers.cookie || '' : '<title>Cookie fixture</title>');
 });
 server.listen(0, '127.0.0.1');
@@ -43,6 +46,7 @@ async function check(userData, firstRun, shared) {
     const session = await openHomeFixture(userData, child);
     browser = session.browser;
     async function page(route) {
+      let activated = false;
       for (let i = 0; i < 150; i++) {
         const targets = await (await fetch(session.base + '/json/list')).json();
         const target = targets.find(t => t.type === 'page' && t.url === origin + route && t.title === 'Cookie fixture');
@@ -51,8 +55,17 @@ async function check(userData, firstRun, shared) {
           sockets.push(tab);
           return tab;
         }
+        if (!activated) {
+          const pending = targets.find(t => t.type === 'page' && t.url === origin + route);
+          if (pending) {
+            await browser.send('Target.activateTarget', {targetId: pending.id});
+            activated = true;
+          }
+        }
         await delay(100);
       }
+      console.error('Synthetic fixture targets:', JSON.stringify((await (await fetch(session.base + '/json/list')).json())
+          .filter(t => t.type === 'page').map(t => ({url:t.url,title:t.title}))));
       throw Error('Missing synthetic tab for ' + route);
     }
     async function evaluate(tab, expression) {
@@ -60,16 +73,33 @@ async function check(userData, firstRun, shared) {
       assert.ok(!result.exceptionDetails);
       return result.result.value;
     }
-    const observe = tab => evaluate(tab, "fetch('/observe').then(r=>r.text())");
-    const set = (tab, value) => evaluate(tab, 'document.cookie=' + JSON.stringify(cookieName + value + '; Path=/; Max-Age=600; SameSite=Strict'));
+    const observe = async tab => (await evaluate(tab, "fetch('/observe').then(r=>r.text())")).split('; ').filter(Boolean).sort();
+    const storage = tab => evaluate(tab, `(async () => {
+      const hit = await caches.match('/cached-identity');
+      return [localStorage.getItem('browsr-identity'), hit ? await hit.text() : null];
+    })()`);
+    async function set(tab, value) {
+      await evaluate(tab, `(async () => {
+        document.cookie = ${JSON.stringify(cookieName + value + '; Path=/; Max-Age=600; SameSite=Strict')};
+        await fetch(${JSON.stringify('/set/' + value)});
+        localStorage.setItem('browsr-identity', ${JSON.stringify(value)});
+        const cache = await caches.open('browsr-test');
+        await cache.put('/cached-identity', new Response(${JSON.stringify(value)}));
+      })()`);
+    }
     const one = await page('/site');
     const value = shared ? 'shared' : 'isolated';
-    assert.equal(await observe(one), firstRun ? '' : cookieName + value);
+    const cookies = [cookieName + value, 'browsr_secret=' + value].sort();
+    assert.deepEqual(await observe(one), firstRun ? [] : cookies);
+    assert.deepEqual(await storage(one), firstRun ? [null, null] : [value, value]);
     if (firstRun) await set(one, value);
-    assert.equal(await observe(one), cookieName + value);
+    assert.deepEqual(await observe(one), cookies);
+    assert.deepEqual(await storage(one), [value, value]);
+    assert.equal(await evaluate(one, 'document.cookie'), cookieName + value);
     if (shared) {
       const two = await page('/second');
-      assert.equal(await observe(two), cookieName + value);
+      assert.deepEqual(await observe(two), cookies);
+      assert.deepEqual(await storage(two), [value, value]);
     }
     await delay(500);
   } finally {
@@ -86,7 +116,7 @@ try {
     await check(path.join(destination, 'Profile 1'), firstRun, true);
     await check(path.join(destination, 'Profile 2'), firstRun, false);
   }
-  console.log('PASS same-profile Spaces share a cookie, the second profile isolates the same URL, and both persist after restart.');
+  console.log('PASS same-profile Spaces share HTTP-only and ordinary cookies, local storage and Cache Storage; both imported profiles stay isolated after restart.');
 } finally {
   server.close();
 }

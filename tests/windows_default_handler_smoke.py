@@ -43,8 +43,8 @@ def command_for_profile(exe, profile, root=winreg.HKEY_CURRENT_USER):
     template = registry_string(root, URL_CLASS + r"\shell\open\command", "")
     # The final substitution is one raw operand. Only installer-authored flags
     # may precede it, with the optional import flags kept together.
-    pattern = (r'"([^"]+)" --user-data-dir="([^"]+)" --no-default-browser-check'
-               r'(?: --no-first-run --browsr-import-workspace --browsr-import-launcher)?'
+    pattern = (r'"([^"]+)" --user-data-dir="([^"]+)" --no-default-browser-check --no-first-run'
+               r'(?: --browsr-import-workspace --browsr-import-launcher)?'
                r' --single-argument %1')
     match = re.fullmatch(pattern, template)
     assert match and template.count("%1") == 1, "Unrecognized registered launch arguments"
@@ -81,7 +81,20 @@ def check(exe, scratch, installed):
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.end_headers()
             if self.path == route:
-                self.wfile.write(b"<title>External URL fixture</title><script>fetch('/rendered')</script>")
+                self.wfile.write(b"""<!doctype html><html lang="fr">
+                  <title>External URL fixture</title>
+                  <input type="date" value="2026-12-02"><input type="time" value="09:30">
+                  <input type="number" value="-3.5">
+                  <script>
+                    {
+                      const [date, time, number] = document.querySelectorAll('input');
+                      if (date.getBoundingClientRect().width > 0 &&
+                          date.valueAsDate?.toISOString().startsWith('2026-12-02') &&
+                          time.valueAsNumber === 34200000 && number.valueAsNumber === -3.5) {
+                        fetch('/rendered');
+                      }
+                    }
+                  </script></html>""")
                 seen.set()
             elif self.path == "/rendered":
                 rendered.set()
@@ -113,13 +126,16 @@ def check(exe, scratch, installed):
                 if forwarded.returncode not in (0, 21):  # NORMAL_EXIT_PROCESS_NOTIFIED
                     forwarded.check_returncode()
                 assert seen.wait(12), "The expected local HTTP path and query never arrived"
-                assert rendered.wait(12), "The forwarded page did not execute its load script"
+                assert rendered.wait(12), "The forwarded page did not render its form controls"
                 targets = wait_for(lambda: snapshot if url in (snapshot := pages()) else None)
                 assert targets.count(url) == 1
                 assert set(targets) <= set(baseline) | {url}, "An additional operand opened a tab"
                 assert "FATAL:" not in log.read_text(errors="replace"), f"Renderer failed during link handling: {log}"
-                print(time.strftime("Closing verified fixture at %H:%M:%S") + f".{time.time_ns() // 1_000_000 % 1000:03d}")
-            assert not list((profile / "Crashpad" / "reports").glob("*.dmp")), f"Fixture crashed, see {log}"
+                print(time.strftime("Closing verified fixture at %H:%M:%S") + f".{time.time_ns() // 1_000_000 % 1000:03d}", flush=True)
+            # A sandboxed renderer can outlive the final navigation assertion.
+            # Crashpad may still be processing its report when the browser exits.
+            assert "FATAL:" not in log.read_text(errors="replace"), f"Fatal logged by the end of browser shutdown: {log}"
+            assert not any((profile / "Crashpad").rglob("*.dmp")), f"Fixture crashed, see {log}"
         finally:
             site.shutdown()
             thread.join(timeout=4)

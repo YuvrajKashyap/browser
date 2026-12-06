@@ -1,0 +1,10 @@
+--- a/chrome/browser/ui/tab_contents/peek_content_restrictions.cc
++++ b/chrome/browser/ui/tab_contents/peek_content_restrictions.cc
+@@ -3,6 +3,7 @@
+ #include "chrome/browser/ui/tab_contents/peek_content_restrictions.h"
+ 
+ #include <memory>
++#include <utility>
+ 
+ #include "base/supports_user_data.h"
+ #include "chrome/browser/browser_process.h"

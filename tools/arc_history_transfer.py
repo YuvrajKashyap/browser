@@ -10,6 +10,8 @@ from tools.arc_profiles import count_bookmarks
 
 
 def _stamp(path):
+    if path.is_symlink():
+        raise ValueError(f"Arc profile file is a symbolic link: {path.name}")
     try:
         info = path.stat()
     except FileNotFoundError:

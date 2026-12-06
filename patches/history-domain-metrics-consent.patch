@@ -1,0 +1,163 @@
+--- a/chrome/browser/history/BUILD.gn
++++ b/chrome/browser/history/BUILD.gn
+@@ -44,6 +44,7 @@
+   deps = [
+     "//base",
+     "//chrome/browser:after_startup_task_utils",
++    "//chrome/browser:browser_process",
+     "//chrome/browser/actor",
+     "//chrome/browser/bookmarks",
+     "//chrome/browser/complex_tasks",
+@@ -66,6 +67,7 @@
+     "//components/history/core/common",
+     "//components/history/metrics",
+     "//components/keyed_service/core",
++    "//components/metrics_services_manager",
+     "//components/no_state_prefetch/browser",
+     "//components/policy/core/common:common_constants",
+     "//components/pref_registry",
+--- a/chrome/browser/history/domain_diversity_reporter_factory.cc
++++ b/chrome/browser/history/domain_diversity_reporter_factory.cc
+@@ -5,11 +5,14 @@
+ #include "chrome/browser/history/domain_diversity_reporter_factory.h"
+ 
+ 
++#include "base/functional/bind.h"
+ #include "base/no_destructor.h"
+ #include "base/time/default_clock.h"
++#include "chrome/browser/browser_process.h"
+ #include "chrome/browser/history/history_service_factory.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "components/history/metrics/domain_diversity_reporter.h"
++#include "components/metrics_services_manager/metrics_services_manager.h"
+ #include "components/pref_registry/pref_registry_syncable.h"
+ #include "components/prefs/pref_service.h"
+ 
+@@ -39,7 +42,11 @@
+     return nullptr;
+ 
+   return std::make_unique<DomainDiversityReporter>(
+-      history_service, profile->GetPrefs(), base::DefaultClock::GetInstance());
++      history_service, profile->GetPrefs(), base::DefaultClock::GetInstance(),
++      base::BindRepeating([] {
++        auto* manager = g_browser_process->GetMetricsServicesManager();
++        return manager && manager->IsMetricsConsentGiven();
++      }));
+ }
+ 
+ DomainDiversityReporterFactory::DomainDiversityReporterFactory()
+--- a/components/history/metrics/domain_diversity_reporter.h
++++ b/components/history/metrics/domain_diversity_reporter.h
+@@ -5,6 +5,7 @@
+ #ifndef COMPONENTS_HISTORY_METRICS_DOMAIN_DIVERSITY_REPORTER_H_
+ #define COMPONENTS_HISTORY_METRICS_DOMAIN_DIVERSITY_REPORTER_H_
+ 
++#include "base/functional/callback.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/scoped_observation.h"
+ #include "base/sequence_checker.h"
+@@ -26,7 +27,8 @@
+  public:
+   DomainDiversityReporter(history::HistoryService* history_service,
+                           PrefService* prefs,
+-                          base::Clock* clock);
++                          base::Clock* clock,
++                          base::RepeatingCallback<bool()> has_consent = {});
+ 
+   DomainDiversityReporter(const DomainDiversityReporter&) = delete;
+   DomainDiversityReporter& operator=(const DomainDiversityReporter&) = delete;
+@@ -69,6 +71,7 @@
+   raw_ptr<history::HistoryService> history_service_;
+   raw_ptr<PrefService> prefs_;
+   raw_ptr<base::Clock> clock_;
++  const base::RepeatingCallback<bool()> has_consent_;
+   base::WallClockTimer wall_timer_;
+ 
+   base::ScopedObservation<history::HistoryService,
+--- a/components/history/metrics/domain_diversity_reporter.cc
++++ b/components/history/metrics/domain_diversity_reporter.cc
+@@ -3,6 +3,8 @@
+ // found in the LICENSE file.
+ 
+ #include "components/history/metrics/domain_diversity_reporter.h"
++
++#include <utility>
+ 
+ #include "base/metrics/histogram_functions.h"
+ #include "base/task/sequenced_task_runner.h"
+@@ -29,10 +31,12 @@
+ DomainDiversityReporter::DomainDiversityReporter(
+     history::HistoryService* history_service,
+     PrefService* prefs,
+-    base::Clock* clock)
++    base::Clock* clock,
++    base::RepeatingCallback<bool()> has_consent)
+     : history_service_(history_service),
+       prefs_(prefs),
+       clock_(clock),
++      has_consent_(std::move(has_consent)),
+       wall_timer_(clock, nullptr),
+       history_service_observer_(this) {
+   DCHECK_NE(prefs_, nullptr);
+@@ -79,7 +83,10 @@
+                                  : kDomainDiversityReportingTimestamp);
+   base::Time time_current_report_triggered = clock_->Now();
+ 
+-  if (time_last_report_triggered < time_current_report_triggered) {
++  // These scans run on the same sequence as interactive history queries.
++  // Check at each scheduled interval so consent changes take effect in-session.
++  if ((!has_consent_ || has_consent_.Run()) &&
++      time_last_report_triggered < time_current_report_triggered) {
+     // The lower boundary of all times is set at Unix epoch, since
+     // LocalMidnight() may fail on times represented by a very small value
+     // (e.g. Windows epoch).
+@@ -161,7 +168,7 @@
+ 
+   // An empty DomainDiversityResults indicates that `db_` is null in
+   // HistoryBackend.
+-  if (result.empty()) {
++  if (result.empty() || (has_consent_ && !has_consent_.Run())) {
+     return;
+   }
+ 
+@@ -186,7 +193,7 @@
+ 
+   // An empty DomainDiversityResults indicates that `db_` is null in
+   // HistoryBackend.
+-  if (result.empty()) {
++  if (result.empty() || (has_consent_ && !has_consent_.Run())) {
+     return;
+   }
+ 
+--- a/components/history/metrics/domain_diversity_reporter_unittest.cc
++++ b/components/history/metrics/domain_diversity_reporter_unittest.cc
+@@ -141,6 +141,29 @@
+   base::test::ScopedPowerMonitorTestSource fake_power_monitor_source_;
+ };
+ 
++TEST_F(DomainDiversityReporterTest, HonorsCurrentConsent) {
++  bool consent = false;
++  LoadHistory();
++  DomainDiversityReporter controlled(history_service(), prefs(), &test_clock(),
++      base::BindLambdaForTesting([&] { return consent; }));
++  Wait();
++  histograms().ExpectTotalCount("History.DomainCount1Day_V3", 0);
++  histograms().ExpectTotalCount("History.DomainCount1Day_V4", 0);
++  consent = true;
++  controlled.ComputeDomainMetrics(false);
++  controlled.ComputeDomainMetrics(true);
++  Wait();
++  histograms().ExpectTotalCount("History.DomainCount1Day_V3", 7);
++  histograms().ExpectTotalCount("History.DomainCount1Day_V4", 7);
++  consent = false;
++  test_clock().SetTime(test_clock().Now() + base::Days(1));
++  controlled.ComputeDomainMetrics(false);
++  controlled.ComputeDomainMetrics(true);
++  Wait();
++  histograms().ExpectTotalCount("History.DomainCount1Day_V3", 7);
++  histograms().ExpectTotalCount("History.DomainCount1Day_V4", 7);
++}
++
+ TEST_F(DomainDiversityReporterTest, HistoryNotLoaded) {
+   EXPECT_FALSE(history_service()->backend_loaded());
+ 

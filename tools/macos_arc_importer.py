@@ -1,4 +1,4 @@
-"""Entry point inside Browsr Arc Importer.app. Only portable exports are accepted."""
+"""Entry point inside Browsr Arc Importer.app."""
 import argparse
 import ctypes
 import json
@@ -14,10 +14,12 @@ from tools.arc_migrate import open_staged, preview, stage
 
 
 def preview_portable(source, scratch):
-    if not source.is_file() or source.suffix.lower() not in {".md", ".zip"}:
-        raise ValueError("Choose an Arc Markdown export or a verified Windows Arc workspace ZIP.")
+    native_sidebar = source / "StorableSidebar.json"
+    native = source.is_dir() and native_sidebar.is_file() and not native_sidebar.is_symlink()
+    if not native and not (source.is_file() and source.suffix.lower() in {".md", ".zip"}):
+        raise ValueError("Choose an Arc folder containing StorableSidebar.json, a Markdown export or a verified workspace ZIP.")
     result = preview(source, scratch)
-    if source.suffix.lower() == ".md":
+    if not native and source.suffix.lower() == ".md":
         result.notes = [
             "The Markdown headings supply the tab roles. Favorites grouped by Space are preserved "
             "as pins in that Space. An export cannot establish global Favorite ownership, original "
@@ -41,10 +43,12 @@ def publish_new(source, destination):
         raise RuntimeError("This importer is for macOS.")
 
 
-def stage_portable(frozen, destination, numbers):
+def stage_portable(frozen, destination, numbers, include_chromium=False):
+    if destination.resolve().is_relative_to(frozen.source):
+        raise ValueError("Choose a destination outside the Arc source.")
     with TemporaryDirectory(dir=destination.parent) as scratch:
         pending = Path(scratch) / "workspace"
-        paths = stage(frozen, pending, numbers)
+        paths = stage(frozen, pending, numbers, include_chromium=include_chromium)
         publish_new(pending, destination)
     return [destination / p.name for p in paths]
 
@@ -76,7 +80,7 @@ def reopen(browser, profile):
     if (profile / "Browsr import.json").is_file():
         open_staged(browser, profile)
     elif (profile / "Default" / "Preferences").is_file() and (profile / "Browsr import result.txt").is_file():
-        subprocess.Popen([str(browser), "--user-data-dir=" + str(profile)])
+        subprocess.Popen([str(browser), "--user-data-dir=" + str(profile), "--no-first-run"])
     else:
         raise ValueError("This workspace has no pending or previously opened import.")
 
@@ -88,10 +92,13 @@ def main():
         cmd = commands.add_parser(name)
         cmd.add_argument("--source", required=True, type=Path)
         cmd.add_argument("--destination", required=True, type=Path)
+        if name == "stage":
+            cmd.add_argument("--include-chromium", action="store_true",
+                             help="Also transfer bookmarks, history and download records from each selected profile")
     args = parser.parse_args()
     if not args.action:
         from tools.arc_migrate_window import run
-        run(enclosing_browser(), portable_only=True)
+        run(enclosing_browser(), macos=True)
         return
     with TemporaryDirectory() as directory:
         scratch = Path(directory)
@@ -99,7 +106,7 @@ def main():
             save_collection(preview_easels(args.source, scratch), args.destination)
         else:
             frozen = preview_portable(args.source, scratch)
-            stage_portable(frozen, args.destination, [c["number"] for c in frozen.cards])
+            stage_portable(frozen, args.destination, [c["number"] for c in frozen.cards], args.include_chromium)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,64 @@
+--- a/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc
++++ b/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc
+@@ -22,6 +22,12 @@
+ #include "base/strings/utf_string_conversions.h"
+ #include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h"
+ #include "components/tabs/public/tab_interface.h"
++#include "ui/compositor/layer.h"
++#include "ui/compositor/layer_animator.h"
++#include "ui/compositor/scoped_layer_animation_settings.h"
++#include "ui/gfx/animation/animation.h"
++#include "ui/gfx/animation/tween.h"
++#include "ui/gfx/geometry/transform.h"
+ #include "ui/views/view.h"
+ #include "ui/views/view_utils.h"
+ #include "ui/views/widget/widget.h"
+@@ -151,6 +157,37 @@
+                                                         const SpaceId& to) {
+   UpdateTabVisibility();
+   UpdateWindowTint();
++
++  auto* strip = views::AsViewClass<TabStripView>(&tab_strip_root_.get());
++  auto* container = strip ? strip->GetUnpinnedTabsContainer() : nullptr;
++  if (!container) return;
++  if (container->layer()) {
++    container->layer()->GetAnimator()->StopAnimating();
++    container->layer()->SetTransform(gfx::Transform());
++  }
++  if (!gfx::Animation::ShouldRenderRichAnimation() || gfx::Animation::PrefersReducedMotion()) return;
++
++  const auto& spaces = model_->spaces();
++  const auto from_it = std::find_if(spaces.begin(), spaces.end(),
++      [&from](const auto& space) { return space->id() == from; });
++  const auto to_it = std::find_if(spaces.begin(), spaces.end(),
++      [&to](const auto& space) { return space->id() == to; });
++  if (from_it == spaces.end() || to_it == spaces.end() || from_it == to_it)
++    return;
++
++  // The incoming Space enters from its position in the Space strip. Keep the
++  // distance short: tabs and page selection remain immediately interactive.
++  if (!container->layer()) {
++    container->SetPaintToLayer();
++    container->layer()->SetFillsBoundsOpaquely(false);
++  }
++  gfx::Transform start;
++  start.Translate(to_it > from_it ? 16.f : -16.f, 0.f);
++  container->layer()->SetTransform(start);
++  ui::ScopedLayerAnimationSettings settings(container->layer()->GetAnimator());
++  settings.SetTransitionDuration(base::Milliseconds(160));
++  settings.SetTweenType(gfx::Tween::FAST_OUT_SLOW_IN);
++  container->layer()->SetTransform(gfx::Transform());
+ }
+ 
+ void SpaceTabVisibilityController::OnSpaceMetadataChanged(const SpaceId& id) {
+--- a/chrome/browser/ui/views/spaces/BUILD.gn
++++ b/chrome/browser/ui/views/spaces/BUILD.gn
+@@ -27,6 +27,8 @@
+     "//chrome/browser/ui/tabs:tab_strip",
+     "//components/tabs:public",
+     "//components/prefs",
++    "//ui/compositor",
++    "//ui/gfx/animation",
+     "//ui/menus",
+   ]
+ }

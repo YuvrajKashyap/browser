@@ -1,10 +1,50 @@
-param([int]$BrowserProcessId,[string]$Direction,[string]$EvidenceDirectory,[switch]$ViaPalette)
+param([int]$BrowserProcessId,[string]$Direction,[string]$EvidenceDirectory,[switch]$ViaPalette,[switch]$PrivateMenu)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms
 $root=[System.Windows.Automation.AutomationElement]::RootElement
 $scope=[System.Windows.Automation.TreeScope]::Descendants
 $prop=[System.Windows.Automation.AutomationElement]::ProcessIdProperty
 $condition=[System.Windows.Automation.PropertyCondition]::new($prop,$BrowserProcessId)
+if ($PrivateMenu) {
+    if ($ViaPalette) { throw 'Private menu mode exercises only the native menu' }
+    . (Join-Path $PSScriptRoot 'private_window_input.ps1')
+    [void][BrowsrSmokeWindow]::SetThreadDpiAwarenessContext([IntPtr](-4))
+    function Find-OwnedControl([string]$label) {
+        $named=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$label)
+        foreach ($hwnd in [BrowsrSmokeWindow]::OwnedWindows($BrowserProcessId)) {
+            $surface=[Windows.Automation.AutomationElement]::FromHandle($hwnd)
+            $control=$surface.FindFirst($scope,$named)
+            if ($control) { return @{item=$control;hwnd=$hwnd} }
+        }
+    }
+    function Await-OwnedControl([string]$label) {
+        $limit=(Get-Date).AddSeconds(8)
+        do {
+            $item=Find-OwnedControl $label
+            if ($item) { return $item }
+            Start-Sleep -Milliseconds 100
+        } while ((Get-Date) -lt $limit)
+        throw "Missing fixture control $label"
+    }
+    function Click-OwnedControl($result) {
+        $rect=$result.item.Current.BoundingRectangle
+        [BrowsrSmokeWindow]::Click($result.hwnd,$BrowserProcessId,
+            [int]($rect.Left+$rect.Width/2),[int]($rect.Top+$rect.Height/2))
+    }
+    Click-OwnedControl (Await-OwnedControl 'Open tab in split view')
+    foreach ($side in 'Right','Left','Top','Bottom') {
+        $item=Await-OwnedControl "Add $side Split"
+        if ($side -eq $Direction) { $choice=$item }
+    }
+    $invoke=$null
+    if ($choice.item.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern,[ref]$invoke)) {
+        $invoke.Invoke()
+    } else {
+        Click-OwnedControl $choice
+    }
+    Write-Output "Selected $Direction from the private fixture menu"
+    return
+}
 $handle=(Get-Process -Id $BrowserProcessId).MainWindowHandle
 if ($handle -eq [IntPtr]::Zero) { throw 'Fixture window not found' }
 $window=[System.Windows.Automation.AutomationElement]::FromHandle($handle)

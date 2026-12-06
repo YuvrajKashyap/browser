@@ -1,0 +1,225 @@
+--- /dev/null
++++ b/chrome/browser/ui/spaces/legacy_arc_theme.cc
+@@ -0,0 +1,171 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#include "chrome/browser/ui/spaces/legacy_arc_theme.h"
++
++#include <array>
++#include <cmath>
++#include <optional>
++#include <string>
++
++#include "base/files/file.h"
++#include "base/files/file_util.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/functional/bind.h"
++#include "base/json/json_reader.h"
++#include "base/task/thread_pool.h"
++#include "base/token.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/spaces/space_model.h"
++#include "chrome/browser/ui/spaces/space_theme_pref.h"
++#include "components/prefs/pref_service.h"
++#include "crypto/hash.h"
++#include "components/prefs/scoped_user_pref_update.h"
++#include "third_party/zlib/google/zip_reader.h"
++
++namespace spaces {
++namespace {
++constexpr size_t kMaxBytes = 32 * 1024 * 1024;
++constexpr char kVersionKey[] = "arc_modifier_version";
++
++base::File OpenRetainedBackup(const base::FilePath& root) {
++  constexpr uint32_t flags = base::File::FLAG_OPEN | base::File::FLAG_READ;
++  base::File local(root.AppendASCII("Arc workspace.zip"), flags);
++  if (local.IsValid())
++    return local;
++
++  // The packaged multi-profile importer keeps one shared ZIP immediately
++  // above Profile N. Require its own receipt, matching profile number, and
++  // matching checksum before reading the sibling backup.
++  const auto parent = root.DirName();
++  std::string json;
++  if (!base::ReadFileToStringWithMaxSize(parent.AppendASCII("Import summary.json"),
++                                         &json, 1024 * 1024))
++    return {};
++  auto receipt = base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
++  const auto* profiles = receipt ? receipt->FindList("profiles") : nullptr;
++  const auto* digest = receipt ? receipt->FindString("backup_sha256") : nullptr;
++  if (!profiles || !digest || digest->size() != 64)
++    return {};
++  bool match = false;
++  for (const auto& entry : *profiles) {
++    if (!entry.is_dict())
++      continue;
++    const int number = entry.GetDict().FindInt("number").value_or(0);
++    if (number > 0 && root.BaseName().MaybeAsASCII() ==
++                          "Profile " + base::NumberToString(number)) {
++      match = true;
++      break;
++    }
++  }
++  if (!match)
++    return {};
++  base::File shared(parent.AppendASCII("Arc workspace.zip"), flags);
++  std::array<uint8_t, crypto::hash::kSha256Size> hash{};
++  if (!shared.IsValid() ||
++      !crypto::hash::HashFile(crypto::hash::kSha256, &shared, hash) ||
++      base::HexEncodeLower(hash) != *digest ||
++      shared.Seek(base::File::FROM_BEGIN, 0) != 0)
++    return {};
++  return shared;
++}
++
++std::optional<base::DictValue> LegacyFrameChoices(const base::FilePath& root) {
++  std::string claimed;
++  if (!base::PathExists(root.AppendASCII("Browsr import result.txt")) ||
++      !base::ReadFileToStringWithMaxSize(root.AppendASCII("Browsr import claimed.json"),
++                                         &claimed, kMaxBytes))
++    return std::nullopt;
++  auto transfer = base::JSONReader::ReadDict(claimed, base::JSON_PARSE_RFC);
++  const auto* imported = transfer ? transfer->FindList("spaces") : nullptr;
++  if (!imported || imported->size() > 1000)
++    return std::nullopt;
++  auto backup = OpenRetainedBackup(root);
++  zip::ZipReader reader;
++  if (!backup.IsValid() || !reader.OpenFromPlatformFile(backup.GetPlatformFile()))
++    return std::nullopt;
++  // Only read the sidebar member into memory. Never extract files or touch Arc.
++  std::optional<base::DictValue> sidebar;
++  while (const auto* entry = reader.Next()) {
++    if (entry->path != base::FilePath(FILE_PATH_LITERAL("StorableSidebar.json")))
++      continue;
++    std::string bytes;
++    if (!reader.ExtractCurrentEntryToString(kMaxBytes, &bytes))
++      return std::nullopt;
++    sidebar = base::JSONReader::ReadDict(bytes, base::JSON_PARSE_RFC);
++    break;
++  }
++  const auto* containers = sidebar ? sidebar->FindListByDottedPath("sidebar.containers") : nullptr;
++  if (!containers)
++    return std::nullopt;
++  base::DictValue original;
++  for (const auto& value : *containers) {
++    const auto* entries = value.is_dict() ? value.GetDict().FindList("spaces") : nullptr;
++    if (!entries || entries->size() % 2 || entries->size() > 2000)
++      continue;
++    for (size_t i = 0; i < entries->size(); i += 2) {
++      const auto* key = (*entries)[i].GetIfString();
++      const auto* space = (*entries)[i + 1].GetIfDict();
++      if (!key || !space) continue;
++      const auto* fill = space->FindDictByDottedPath(
++          "customInfo.windowTheme.background.single._0.style.color._0.blendedSingleColor._0");
++      const auto* style = fill ? fill->FindString("translucencyStyle") : nullptr;
++      if (!style || *style != "light") continue;
++      const auto modifier = fill->FindDoubleByDottedPath("modifiers.intensityFactor");
++      const auto alpha = fill->FindDoubleByDottedPath("color.alpha").value_or(1);
++      if (!modifier || *modifier < 0 || *modifier > 1 || alpha < 0 || alpha > 1) continue;
++      auto* choice = original.EnsureDict(*key);
++      choice->Set("intensity", static_cast<int>(std::lround(100 * *modifier)));
++      choice->Set("opacity", static_cast<int>(std::lround(100 * alpha)));
++    }
++  }
++  base::DictValue result;
++  for (const auto& value : *imported) {
++    const auto* space = value.GetIfDict();
++    if (!space) continue;
++    const auto* source = space->FindString("source");
++    const auto* id = space->FindString("id");
++    const auto pigment = space->FindInt("color");
++    const auto* original_choice = source ? original.FindDict(*source) : nullptr;
++    if (!original_choice || !id || !base::Token::FromString(*id) || !pigment) continue;
++    auto choice = original_choice->Clone();
++    choice.Set("source", *pigment);
++    result.Set(*id, std::move(choice));
++  }
++  return result;
++}
++}  // namespace
++
++void MaybeUpgradeLegacyArcThemes(BrowserWindowInterface* browser, const base::FilePath& root) {
++  auto* prefs = browser->GetProfile()->GetPrefs();
++  if (prefs->GetDict(kThemeChoicesPref).FindInt(kVersionKey).value_or(0) >= 1)
++    return;
++  static bool scheduled = false;
++  if (scheduled)
++    return;
++  scheduled = true;
++  base::ThreadPool::PostTaskAndReplyWithResult(
++      FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
++      base::BindOnce(&LegacyFrameChoices, root),
++      base::BindOnce([](base::WeakPtr<BrowserWindowInterface> window,
++                        std::optional<base::DictValue> choices) {
++        if (!window || window->IsDeleteScheduled() || !choices) return;
++        auto* model = SpaceModel::From(window.get());
++        if (!model) return;
++        auto* prefs = window->GetProfile()->GetPrefs();
++        ScopedDictPrefUpdate saved(prefs, kThemeChoicesPref);
++        for (auto [id, value] : *choices) {
++          auto space_id = SpaceId::FromRawToken(*base::Token::FromString(id));
++          auto* space = model->GetSpace(space_id);
++          const auto& choice = value.GetDict();
++          const auto source = static_cast<SkColor>(*choice.FindInt("source"));
++          // A later user edit always wins, even if the source pigment happens
++          // to match again. Older editors stored only their effective color.
++          if (!space || saved->contains(id) || space->color() != source) continue;
++          model->SetSpaceColor(space_id, ThemeFrameColor(source, *choice.FindInt("opacity"),
++                                                        choice.FindInt("intensity")));
++          saved->Set(id, choice.Clone());
++        }
++        saved->Set(kVersionKey, 1);
++      }, browser->GetWeakPtr()));
++}
++}  // namespace spaces
+--- /dev/null
++++ b/chrome/browser/ui/spaces/legacy_arc_theme.h
+@@ -0,0 +1,9 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#ifndef CHROME_BROWSER_UI_SPACES_LEGACY_ARC_THEME_H_
++#define CHROME_BROWSER_UI_SPACES_LEGACY_ARC_THEME_H_
++namespace base { class FilePath; }
++class BrowserWindowInterface;
++namespace spaces {
++void MaybeUpgradeLegacyArcThemes(BrowserWindowInterface* browser, const base::FilePath& root);
++}
++#endif
+--- a/chrome/browser/ui/BUILD.gn
++++ b/chrome/browser/ui/BUILD.gn
+@@ -675,6 +675,8 @@
+   source_set("browser_command_controller_impl") {
+     sources = [
+       "browser_command_controller.cc",
++      "spaces/legacy_arc_theme.cc",
++      "spaces/legacy_arc_theme.h",
+       "spaces/browsr_import.cc",
+       "spaces/browsr_import.h",
+       "spaces/browsr_library.cc",
+@@ -682,6 +684,8 @@
+     ]
+     public_deps = [ ":browser_command_controller" ]
+     deps = [
++      "//third_party/zlib/google:zip",
++      "//crypto",
+       "//chrome/browser/ui/spaces:browsr_archive",
+       "//chrome/browser/ui/views/switcher",
+       "//chrome/browser/ui/views/commandbar",
+--- a/chrome/browser/ui/spaces/browsr_import.cc
++++ b/chrome/browser/ui/spaces/browsr_import.cc
+@@ -3,6 +3,7 @@
+ #include "chrome/browser/ui/spaces/browsr_library.h"
+ #include "chrome/browser/ui/spaces/empty_space_url.h"
+ #include "chrome/browser/ui/spaces/space_theme_pref.h"
++#include "chrome/browser/ui/spaces/legacy_arc_theme.h"
+ 
+ #include <algorithm>
+ 
+@@ -589,6 +590,8 @@
+   if (profile->IsOffTheRecord() || !root.IsAbsolute() ||
+       root.NormalizePathSeparators().AppendASCII("Default") != profile->GetPath().NormalizePathSeparators())
+     return;
++  if (!args->HasSwitch("browsr-import-workspace"))
++    spaces::MaybeUpgradeLegacyArcThemes(browser, root);
+   // Upgrade an already-used workspace from its own retained transfer. This
+   // reads artwork only. It never launches a page or re-applies workspace data.
+   static bool checked_existing_icons = false;

@@ -1,0 +1,34 @@
+--- a/chrome/browser/sessions/session_restore.cc
++++ b/chrome/browser/sessions/session_restore.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/sessions/session_restore.h"
+ #include "chrome/browser/ui/spaces/space_model.h"
++#include "chrome/browser/ui/spaces/tab_space_restore_data.h"
+ 
+ #include <stddef.h>
+ 
+@@ -610,7 +611,22 @@
+       // Sort the tabs in the order they should be restored, and start loading
+       // them.
+       std::stable_sort(restored_tabs.begin(), restored_tabs.end());
+-      SessionRestoreDelegate::RestoreTabs(restored_tabs, restore_started_);
++      // Browsr keeps its saved pins in the strip even when the user has
++      // never opened them. Keep those navigation entries available on demand
++      // instead of competing with the selected page for network and renderers.
++      // Keep both panes of a restored split and each window's selected tab.
++      std::vector<RestoredTab> tabs_to_load;
++      tabs_to_load.reserve(restored_tabs.size());
++      for (const auto& tab : restored_tabs) {
++        const auto* space =
++            spaces::TabSpaceRestoreData::FromWebContents(tab.contents());
++        if (space && !tab.is_active() && !tab.split() &&
++            (tab.is_pinned() || space->space_pinned())) {
++          continue;
++        }
++        tabs_to_load.push_back(tab);
++      }
++      SessionRestoreDelegate::RestoreTabs(tabs_to_load, restore_started_);
+     }
+ 
+     if (!synchronous_) {

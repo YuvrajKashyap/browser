@@ -1,0 +1,168 @@
+diff --git a/chrome/browser/ui/tabs/tab_menu_model.cc b/chrome/browser/ui/tabs/tab_menu_model.cc
+--- a/chrome/browser/ui/tabs/tab_menu_model.cc
++++ b/chrome/browser/ui/tabs/tab_menu_model.cc
+@@ -44,6 +44,7 @@
+ #include "chrome/browser/ui/tabs/existing_window_sub_menu_model.h"
+ #include "chrome/browser/ui/tabs/features.h"
+ #include "chrome/browser/ui/tabs/glic_tab_sub_menu_model.h"
++#include "chrome/browser/ui/tabs/alert/tab_alert_controller.h"
+ #include "chrome/browser/ui/tabs/split_tab_menu_model.h"
+ #include "chrome/browser/ui/tabs/split_tab_mute_menu_model.h"
+ #include "chrome/browser/ui/tabs/split_tab_swap_menu_model.h"
+@@ -52,6 +53,7 @@
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
+ #include "chrome/browser/ui/tabs/tab_enums.h"
++#include "components/tabs/public/tab_alert.h"
+ #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
+ #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/browser/ui/web_applications/app_browser_controller.h"
+@@ -98,6 +100,18 @@
+ constexpr int kBrowsrRemovePin = 67;
+ constexpr int kBrowsrMoveSpaceBase = 500000;
+ constexpr int kBrowsrNewSpace = 510000;
++constexpr int kBrowsrMoveSpaceSubmenu = 510001;
++
++bool CanToggleBrowsrTabMuted(tabs::TabInterface* tab) {
++  content::WebContents* contents = tab ? tab->GetContents() : nullptr;
++  if (!contents) return false;
++  if (contents->IsAudioMuted()) return true;
++  const tabs::TabAlertController* alerts =
++      tabs::TabAlertController::From(tab);
++  return alerts &&
++         (alerts->IsAlertActive(tabs::TabAlert::kAudioPlaying) ||
++          alerts->IsAlertActive(tabs::TabAlert::kAudioMuting));
++}
+ 
+ void ShowPinnedPageEditor(tabs::TabInterface* tab) {
+   if (!spaces::CanEditPinnedPage(tab))
+@@ -148,6 +162,14 @@
+     if (!tab_.Get() || !model_) return false;
+     for (const auto& [id, space] : commands_) {
+       if (id == command_id) return model_->SpaceForTab(tab_.Get()) == space;
++    }
++    return false;
++  }
++  bool IsCommandIdEnabled(int command_id) const override {
++    if (!tab_.Get() || !model_) return false;
++    if (command_id == kBrowsrNewSpace) return true;
++    for (const auto& [id, space] : commands_) {
++      if (id == command_id) return true;
+     }
+     return false;
+   }
+@@ -463,15 +485,12 @@
+       tabs.size() == 1 &&
+       !spaces::SpaceModel::IsEmptySpaceSurface(context_tab_ptr) &&
+       base::FeatureList::IsEnabled(stedding::kArcStyleWindow)) {
++    is_browsr_context_menu_ = true;
+     const bool is_pin = space_model->IsSpacePinned(context_tab_ptr);
+-    AddItem(63, u"Tab Context Menu");
+-    SetEnabledAt(GetItemCount() - 1, false);
++    AddTitle(u"Tab Context Menu");
+     AddItem(TabStripModel::CommandCopyURL, u"Copy Link");
+     AddItem(kBrowsrRenameTab, u"Rename…");
+     AddItem(TabStripModel::CommandToggleSiteMuted, u"Mute");
+-    SetEnabledAt(GetItemCount() - 1,
+-                 tab_strip_->IsContextMenuCommandEnabled(
+-                     context_tab, TabStripModel::CommandToggleSiteMuted));
+     if (is_pin && spaces::CanEditPinnedPage(context_tab_ptr))
+       AddItem(kEditPinnedPage, u"Edit Pinned Page…");
+     AddItem(TabStripModel::CommandAddToSplit,
+@@ -479,7 +498,8 @@
+     AddItem(TabStripModel::CommandDuplicate, u"Duplicate");
+     browsr_space_move_submenu_ =
+         std::make_unique<spaces::BrowsrSpaceMoveMenu>(space_model, context_tab);
+-    AddSubMenu(510001, u"Move to Space", browsr_space_move_submenu_.get());
++    AddSubMenu(kBrowsrMoveSpaceSubmenu, u"Move to Space",
++               browsr_space_move_submenu_.get());
+     AddSeparator(ui::NORMAL_SEPARATOR);
+     if (is_pin) {
+       AddItem(kBrowsrRemovePin, u"Remove Pin");
+@@ -920,8 +940,43 @@
+ // Overridden to check if the enabled status of the item
+ // should be evaluated by the extension matcher instead of the simple model.
+ bool TabMenuModel::IsEnabledAt(size_t index) const {
+-  if (GetCommandIdAt(index) == kEditPinnedPage)
++  const int command = GetCommandIdAt(index);
++  if (is_browsr_context_menu_ &&
++      command == TabStripModel::CommandToggleSiteMuted) {
++    return CanToggleBrowsrTabMuted(tab_interface_.get());
++  }
++  if (command == kEditPinnedPage)
+     return spaces::CanEditPinnedPage(tab_interface_.get());
++  if (is_browsr_context_menu_ &&
++      command == TabStripModel::CommandCopyURL) return true;
++  if (command == kBrowsrMoveSpaceSubmenu) return true;
++  if (command == kBrowsrRenameTab)
++    return tab_interface_ && tab_interface_->GetContents();
++  if (command == kBrowsrRemovePin) {
++    auto* tab = tab_interface_.get();
++    auto* model = tab ? spaces::SpaceModel::From(tab->GetBrowserWindowInterface())
++                      : nullptr;
++    return model && model->IsSpacePinned(tab);
++  }
++  if (command == kBrowsrArchiveOtherTabs || command == kBrowsrArchiveTabsBelow) {
++    auto* tab = tab_interface_.get();
++    auto* model = tab ? spaces::SpaceModel::From(tab->GetBrowserWindowInterface())
++                      : nullptr;
++    if (!tab || !model || !tab_strip_) return false;
++    const int context_index = tab_strip_->GetIndexOfTab(tab);
++    if (context_index < 0) return false;
++    const spaces::SpaceId target_space = model->SpaceForTab(tab);
++    for (int i = 0; i < tab_strip_->count(); ++i) {
++      if (command == kBrowsrArchiveTabsBelow && i <= context_index) continue;
++      if (command == kBrowsrArchiveOtherTabs && i == context_index) continue;
++      tabs::TabInterface* candidate = tab_strip_->GetTabAtIndex(i);
++      if (candidate && !candidate->IsPinned() && !candidate->IsSplit() &&
++          !model->IsSpacePinned(candidate) &&
++          model->SpaceForTab(candidate) == target_space)
++        return true;
++    }
++    return false;
++  }
+ #if BUILDFLAG(ENABLE_EXTENSIONS)
+   if (auto* matcher = GetMatcherIfExtension(index)) {
+     return matcher->IsCommandIdEnabled(GetCommandIdAt(index));
+@@ -929,6 +984,7 @@
+ #endif
+   return ui::SimpleMenuModel::IsEnabledAt(index);
+ }
++
+ // Overridden to check if the visible status of the item
+ // should be evaluated by the extension matcher instead of the simple model.
+ bool TabMenuModel::IsVisibleAt(size_t index) const {
+@@ -1034,3 +1090,4 @@
+ #endif
+   ui::SimpleMenuModel::ActivatedAt(index, event_flags);
+ }
++
+diff --git a/chrome/browser/ui/tabs/tab_menu_model.h b/chrome/browser/ui/tabs/tab_menu_model.h
+--- a/chrome/browser/ui/tabs/tab_menu_model.h
++++ b/chrome/browser/ui/tabs/tab_menu_model.h
+@@ -122,6 +122,7 @@
+   // recommended RegisterWillDetach approach failed to prevent dangling pointers
+   // during teardown.
+   base::WeakPtr<tabs::TabInterface> tab_interface_;
++  bool is_browsr_context_menu_ = false;
+ };
+ 
+ #endif  // CHROME_BROWSER_UI_TABS_TAB_MENU_MODEL_H_
+diff --git a/chrome/browser/ui/views/toolbar/split_tabs_button.cc b/chrome/browser/ui/views/toolbar/split_tabs_button.cc
+--- a/chrome/browser/ui/views/toolbar/split_tabs_button.cc
++++ b/chrome/browser/ui/views/toolbar/split_tabs_button.cc
+@@ -199,8 +199,7 @@
+     menu_runner_.reset();
+     menu_model_adapter_.reset();
+     add_split_menu_ = std::make_unique<ui::SimpleMenuModel>(this);
+-    add_split_menu_->AddItem(4, u"Split View Controls Menu");
+-    add_split_menu_->SetEnabledAt(0, false);
++    add_split_menu_->AddTitle(u"Split View Controls Menu");
+     add_split_menu_->AddItemWithIcon(0, u"Add Right Split", ui::ImageModel::FromVectorIcon(kBrowsrSplitAddRightIcon, ui::kColorMenuIcon, 16));
+     add_split_menu_->AddItemWithIcon(1, u"Add Left Split", ui::ImageModel::FromVectorIcon(kBrowsrSplitAddLeftIcon, ui::kColorMenuIcon, 16));
+     add_split_menu_->AddItemWithIcon(2, u"Add Top Split", ui::ImageModel::FromVectorIcon(kBrowsrSplitAddTopIcon, ui::kColorMenuIcon, 16));
+@@ -363,3 +362,4 @@
+ 
+ BEGIN_METADATA(SplitTabsToolbarButton)
+ END_METADATA
++

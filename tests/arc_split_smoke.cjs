@@ -7,6 +7,9 @@ const { spawn, execFileSync } = require('node:child_process');
 
 const [executable, evidence] = process.argv.slice(2);
 const viaPalette = process.argv.includes('--palette');
+const profileMove = process.argv.includes('--profile-move');
+const rowMenu = process.argv.includes('--row-menu');
+const privateMenu = process.argv.includes('--private-menu');
 if (!executable || !evidence) throw Error('Usage: node tests/arc_split_smoke.cjs BROWSER EVIDENCE_DIR');
 fs.mkdirSync(evidence, { recursive: true });
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -49,9 +52,54 @@ function archivedItems(value, url) {
   return here.concat(...Object.values(value).map(child => archivedItems(child, url)));
 }
 
+async function seedDestination(profile, base) {
+  const child = spawn(executable, ['--user-data-dir=' + profile, '--profile-directory=Profile 1',
+    '--no-first-run','--no-default-browser-check','--disable-background-mode','--disable-background-networking',
+    '--disable-component-update','--remote-debugging-port=0','--headless',base + '/seed'],
+    {stdio:'ignore'});
+  let browser, page;
+  try {
+    const portFile = path.join(profile, 'DevToolsActivePort');
+    let port;
+    for (let i=0; i<100 && !port; i++) {
+      try { port = fs.readFileSync(portFile,'utf8').split('\n')[0]; } catch { await delay(100); }
+    }
+    if (!port) throw Error('Destination profile did not launch');
+    const endpoint='http://127.0.0.1:' + port;
+    browser=await connect((await (await fetch(endpoint+'/json/version')).json()).webSocketDebuggerUrl);
+    let target;
+    for (let i=0; i<60 && !target; i++) {
+      target=(await (await fetch(endpoint+'/json/list')).json()).find(t=>t.url===base+'/seed');
+      if (!target) await delay(150);
+    }
+    if (!target) throw Error('Missing destination seed page');
+    page=await connect(target.webSocketDebuggerUrl);
+    const state=await page.send('Network.setCookie',{name:'browsr_fixture',value:'destination',url:base,
+      expires:Math.floor(Date.now()/1000)+3600});
+    if (!state.success) throw Error('Could not seed the destination cookie');
+    page.ws.close();page=null;
+    await browser.send('Browser.close');
+    for (let i=0; i<650 && child.exitCode===null; i++) await delay(100);
+    if (child.exitCode!==0) throw Error('Destination seed exit code: ' + child.exitCode);
+    fs.rmSync(portFile,{force:true});
+    const statePath = path.join(profile, 'Local State');
+    const saved = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+    const destination = saved.profile.info_cache['Profile 1'];
+    destination.name = 'Split destination fixture';
+    destination.is_using_default_name = false;
+    fs.writeFileSync(statePath, JSON.stringify(saved));
+    return destination.name;
+  } finally {
+    page?.ws.close();browser?.ws.close();if (child.exitCode===null) child.kill();
+  }
+}
+
 async function checkDirection(base, direction) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'browsr-direction-'));
+  const destination = profileMove ? await seedDestination(profile,base) : null;
   const process = spawn(executable, ['--user-data-dir=' + profile, '--no-first-run',
+    ...(profileMove ? ['--profile-directory=Default'] : []),
+    ...(privateMenu ? ['--enable-features=NetworkServiceInProcess2'] : []),
     '--no-default-browser-check', '--remote-debugging-port=0', '--start-maximized',
     '--force-renderer-accessibility', base + '/left'], { stdio: 'ignore' });
   let browser, newPage, original;
@@ -68,7 +116,7 @@ async function checkDirection(base, direction) {
     await delay(3000);
     execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
       'tests/arc_split_choose.ps1', '-BrowserProcessId', String(process.pid), '-Direction', direction,
-      '-EvidenceDirectory', evidence, ...(viaPalette ? ['-ViaPalette'] : [])],
+      '-EvidenceDirectory', evidence, ...(viaPalette ? ['-ViaPalette'] : []), ...(privateMenu ? ['-PrivateMenu'] : [])],
       { stdio: 'inherit', timeout: 30000 });
     let targets;
     for (let i = 0; i < 80; i++) {
@@ -81,9 +129,71 @@ async function checkDirection(base, direction) {
     newPage = await connect(second.webSocketDebuggerUrl);
     await newPage.send('Page.navigate', { url: base + '/first-fallback' });
     await delay(1300);
+    if (profileMove) {
+      const left=targets.find(t=>t.url===base+'/left');
+      original=await connect(left.webSocketDebuggerUrl);
+      const result=await original.send('Network.setCookie',{name:'browsr_fixture',value:'source',url:base});
+      if (!result.success) throw Error('Could not set the source profile cookie');
+      const menu = action => execFileSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',
+        'tests/arc_split_row_menu.ps1','-BrowserProcessId',String(process.pid),'-Action',action,
+        '-ProfileName',destination,...(privateMenu ? ['-PrivateMenu'] : [])],{stdio:'inherit',timeout:30000});
+      menu('Cancel transfer');
+      let state=await (await fetch(api+'/json/list')).json();
+      if (![left.id,second.id].every(id=>state.some(t=>t.id===id))) throw Error('Cancel closed a pane');
+      menu('Confirm transfer');
+      let copies=[];
+      for(let i=0; i<90; i++) {
+        state=await (await fetch(api+'/json/list')).json();
+        copies=state.filter(t=>[base+'/left',base+'/first-fallback'].includes(t.url));
+        if(copies.length===2 && copies.every(t=>![left.id,second.id].includes(t.id))) break;
+        await delay(200);
+      }
+      if(copies.length!==2 || copies.some(t=>[left.id,second.id].includes(t.id)) ||
+         new Set(copies.map(t=>t.url)).size!==2) throw Error('Move did not replace exactly the two source tabs');
+      for(const copy of copies) {
+        const page=await connect(copy.webSocketDebuggerUrl);
+        try {
+          const cookie=await page.send('Runtime.evaluate',{expression:'document.cookie',returnByValue:true});
+          if(cookie.result.value!=='browsr_fixture=destination') throw Error('Destination cookie context was lost');
+        } finally {page.ws.close();}
+      }
+      console.log(capture(process.pid,direction,'moved-'+direction+'.png'));
+      console.log('PASS cancel and confirm a cross-profile split, both addresses, destination cookies and split layout');
+      return;
+    }
+    if (rowMenu) {
+      const left = targets.find(target => target.url === base + '/left');
+      original = await connect(left.webSocketDebuggerUrl);
+      const before = await Promise.all([original, newPage].map(page => page.send('Page.getNavigationHistory')));
+      const chooseRowAction = action => execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+        'tests/arc_split_row_menu.ps1', '-BrowserProcessId', String(process.pid), '-Action', action,
+        ...(privateMenu ? ['-PrivateMenu'] : []),
+        ...(action === 'Duplicate' ? ['-CapturePath', path.resolve(evidence, 'split-row-menu-' + direction + '.png')] : [])],
+        {stdio: 'inherit', timeout: 25000});
+      chooseRowAction('Duplicate');
+      let copies;
+      for (let i=0; i<40; i++) {
+        copies = (await (await fetch(api + '/json/list')).json()).filter(t => t.type === 'page');
+        if (copies.length === 4 && [base + '/left',base + '/first-fallback'].every(url => copies.filter(p => p.url===url).length === 2)) break;
+        await delay(150);
+      }
+      if (copies.length !== 4 || ![base + '/left',base + '/first-fallback'].every(url => copies.filter(p => p.url===url).length === 2))
+        throw Error('Duplicate did not create one additional copy of each pane');
+      await browser.send('Target.activateTarget',{targetId:left.id});
+      await delay(350);
+      chooseRowAction('Separate tabs');
+      const after = await (await fetch(api + '/json/list')).json();
+      for (const [id, url] of [[left.id, base + '/left'], [second.id, base + '/first-fallback']]) {
+        if (!after.some(page => page.id === id && page.url === url)) throw Error('Separate tabs lost a pane');
+      }
+      const history = await Promise.all([original, newPage].map(page => page.send('Page.getNavigationHistory')));
+      require('node:assert/strict').deepEqual(history, before);
+      console.log('PASS', direction, 'split row menu, separation, both tab IDs and navigation histories');
+      return;
+    }
     console.log(capture(process.pid, direction, direction + '.png'));
     console.log('PASS direction', direction);
-    if (direction !== 'Right') return;
+    if (direction !== 'Right' || privateMenu) return;
 
     original = await connect(targets.find(target => target.url === base + '/left').webSocketDebuggerUrl);
     for (const [side, page] of [['left', original], ['right', newPage]]) {
@@ -133,11 +243,12 @@ const server = http.createServer((request, response) => {
 server.listen(0, '127.0.0.1', async () => {
   const base = 'http://127.0.0.1:' + server.address().port;
   try {
-    for (const direction of ['Right', 'Left', 'Top', 'Bottom']) await checkDirection(base, direction);
+    for (const direction of profileMove ? ['Right'] : rowMenu ? ['Right', 'Bottom'] : ['Right', 'Left', 'Top', 'Bottom']) await checkDirection(base, direction);
   } catch (error) {
     console.error(error);
     process.exitCode = 1;
   } finally {
+    server.closeAllConnections();
     server.close();
   }
 });

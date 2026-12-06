@@ -1,0 +1,17 @@
+--- a/chrome/browser/extensions/api/tabs/tabs_api.cc
++++ b/chrome/browser/extensions/api/tabs/tabs_api.cc
+@@ -481,7 +481,13 @@
+   if (!tabs_util::GetTabById(tab_id, browser_context(),
+                              include_incognito_information(), &window,
+                              &contents, &tab_index, &error)) {
+-    return RespondNow(Error(std::move(error)));
++    // Detached Peek contents have an extension identity but no mutable tab
++    // strip index. Resolve this read-only API without mapping to the source tab.
++    if (!ExtensionsBrowserClient::Get()->IsValidTabId(
++            browser_context(), tab_id, include_incognito_information(),
++            &contents) || !contents) {
++      return RespondNow(Error(std::move(error)));
++    }
+   }
+ 
+   return RespondNow(

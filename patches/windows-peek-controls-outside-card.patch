@@ -1,0 +1,51 @@
+diff --git a/chrome/browser/ui/views/peek/peek_view.cc b/chrome/browser/ui/views/peek/peek_view.cc
+--- a/chrome/browser/ui/views/peek/peek_view.cc
++++ b/chrome/browser/ui/views/peek/peek_view.cc
+@@ -57,7 +57,6 @@
+ constexpr int kControlSize = 44;
+ constexpr int kControlGap = 12;
+ constexpr int kControlTopInset = 14;
+-constexpr int kControlOverlap = 18;
+ constexpr base::TimeDelta kPeekTransitionDuration = base::Milliseconds(180);
+ constexpr SkColor kScrim = SkColorSetA(SK_ColorBLACK, 0x73);
+ 
+@@ -319,15 +318,32 @@
+   if (bounds.IsEmpty() || !card_ || !controls_) {
+     return;
+   }
+-  const int side_inset = std::min(kCardMinimumSideInset, bounds.width() / 2);
+-  const int width = std::min(bounds.width() * kCardWidthPercent / 100,
+-                             bounds.width() - side_inset * 2);
++  const int control_size = std::min(kControlSize, bounds.width());
++  const int control_gap =
++      std::min(kControlGap, bounds.width() - control_size);
++  const int preferred_width = bounds.width() * kCardWidthPercent / 100;
++  int side_inset = std::min(kCardMinimumSideInset, bounds.width() / 2);
++  int width = std::min(preferred_width, bounds.width() - side_inset * 2);
++  int x = (bounds.width() - width) / 2;
++  if (x + width + control_gap + control_size > bounds.width()) {
++    const int card_area_width =
++        std::max(0, bounds.width() - control_size - control_gap);
++    side_inset = std::min(kCardMinimumSideInset, card_area_width / 4);
++    width = std::min(preferred_width,
++                     std::max(0, card_area_width - side_inset * 2));
++    x = (card_area_width - width) / 2;
++  }
+   const int height = std::max(0, bounds.height() - kCardVerticalInset * 2);
+-  const int x = (bounds.width() - width) / 2;
+   card_->SetBounds(x, kCardVerticalInset, width, height);
+-  controls_->SetBounds(x + width - kControlOverlap,
+-                       kCardVerticalInset + kControlTopInset, kControlSize,
+-                       3 * kControlSize + 2 * kControlGap);
++  for (views::View* button : controls_->children()) {
++    const gfx::Size control_bounds(control_size, control_size);
++    if (button->GetPreferredSize() != control_bounds) {
++      button->SetPreferredSize(control_bounds);
++    }
++  }
++  controls_->SetBounds(x + width + control_gap,
++                       kCardVerticalInset + kControlTopInset, control_size,
++                       3 * control_size + 2 * kControlGap);
+ }
+ 
+ bool PeekView::AcceleratorPressed(const ui::Accelerator& accelerator) {

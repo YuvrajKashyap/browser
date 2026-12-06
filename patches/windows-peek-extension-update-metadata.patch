@@ -1,0 +1,26 @@
+--- a/chrome/browser/extensions/api/tabs/tabs_api.cc
++++ b/chrome/browser/extensions/api/tabs/tabs_api.cc
+@@ -1924,8 +1924,21 @@
+     return NoArguments();
+   }
+ 
+-  return ArgumentList(tabs::Get::Results::Create(CreateTabObjectHelper(
+-      web_contents, extension(), source_context_type(), nullptr, -1)));
++  auto result = CreateTabObjectHelper(
++      web_contents, extension(), source_context_type(), nullptr, -1);
++#if !BUILDFLAG(IS_ANDROID)
++  for (auto* browser : GetAllBrowserWindowInterfaces()) {
++    if (BrowserLocationBarModelDelegate::GetPeekContents(
++            browser->GetTabStripModel()) == web_contents) {
++      result.window_id = ExtensionTabUtil::GetWindowId(browser);
++      result.active = true;
++      result.highlighted = true;
++      result.selected = true;
++      break;
++    }
++  }
++#endif
++  return ArgumentList(tabs::Get::Results::Create(result));
+ }
+ 
+ ExtensionFunction::ResponseAction TabsMoveFunction::Run() {

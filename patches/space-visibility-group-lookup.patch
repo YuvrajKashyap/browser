@@ -1,0 +1,17 @@
+--- a/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc
++++ b/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc
+@@ -126,10 +126,10 @@
+       // Belongs to the active Space, but a collapsed group may still be hiding
+       // it. Asking the model rather than assuming keeps the two reasons a tab
+       // can be hidden from fighting each other.
+-      const int index = tab_strip_model_->GetIndexOfTab(tab);
+-      const bool collapsed = index != TabStripModel::kNoTab &&
+-                             tab_strip_model_->IsTabCollapsed(index);
+-      tab_view->SetVisible(!collapsed);
++      const auto group = tab->GetGroup();
++      // Ungrouped rows cannot be collapsed. The row already owns its tab,
++      // so a recursive index lookup for each visible row is unnecessary.
++      tab_view->SetVisible(!group || !tab_strip_model_->IsGroupCollapsed(*group));
+       continue;
+     }
+     if (auto* split = views::AsViewClass<SplitTabView>(child);

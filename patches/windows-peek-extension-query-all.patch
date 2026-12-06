@@ -1,0 +1,125 @@
+--- a/chrome/browser/extensions/api/tabs/tabs_api.h
++++ b/chrome/browser/extensions/api/tabs/tabs_api.h
+@@ -100,7 +100,9 @@
+                      int target_window_id);
+ 
+   bool MatchesTab(tabs::TabInterface* candidate_tab,
+-                  const URLPatternSet& target_url_patterns);
++                  const URLPatternSet& target_url_patterns,
++                  content::WebContents* peek_contents,
++                  bool source_under_peek);
+ 
+   // The query parameters passed by the extension.
+   api::tabs::Query::Params::QueryInfo query_info_;
+--- a/chrome/browser/extensions/api/tabs/tabs_api.cc
++++ b/chrome/browser/extensions/api/tabs/tabs_api.cc
+@@ -665,38 +665,39 @@
+       continue;
+     }
+     for (int i = 0; i < tab_list->GetTabCount(); ++i) {
+-      if (tab_index > -1 && i != tab_index) {
++      ::tabs::TabInterface* tab = tab_list->GetTab(i);
++      if (!tab)
+         continue;
++
++      content::WebContents* peek = nullptr;
++      if (tab->IsActivated()) {
++        peek = BrowserLocationBarModelDelegate::GetPeekContents(
++            browser->GetTabStripModel());
+       }
+-
+-      ::tabs::TabInterface* tab = tab_list->GetTab(i);
+-      if (!tab) {
+-        continue;
++      if ((tab_index < 0 || i == tab_index) &&
++          MatchesTab(tab, url_patterns, nullptr, peek != nullptr)) {
++        auto source_tab = CreateTabObjectHelper(tab->GetContents(), extension(),
++                                                source_context_type(), browser, i);
++        if (peek) {
++          source_tab.active = false;
++          source_tab.highlighted = false;
++          source_tab.selected = false;
++        }
++        result.Append(source_tab.ToValue());
+       }
+-
+-      if (!MatchesTab(tab, url_patterns)) {
+-        continue;
++      // Peek has a distinct identity but no physical tab-strip index.
++      if (peek && tab_index < 0 && MatchesTab(tab, url_patterns, peek, false)) {
++        auto peek_tab = CreateTabObjectHelper(
++            peek, extension(), source_context_type(), nullptr, -1);
++        peek_tab.window_id = ExtensionTabUtil::GetWindowId(browser);
++        peek_tab.active = true;
++        peek_tab.highlighted = true;
++        peek_tab.selected = true;
++        result.Append(peek_tab.ToValue());
+       }
+-
+-      // A Peek page is the active page presented to the user, although its
+-      // contents are not in the tab strip. Expose it only as the active result;
+-      // never alias its id to the source tab's mutable strip index.
+-      if (query_info_.active.value_or(false) && tab->IsActivated()) {
+-        auto* peek = BrowserLocationBarModelDelegate::GetPeekContents(
+-            browser->GetTabStripModel());
+-        if (peek) {
+-          auto result_tab = CreateTabObjectHelper(
+-              peek, extension(), source_context_type(), nullptr, -1);
+-          result_tab.window_id = ExtensionTabUtil::GetWindowId(browser);
+-          result.Append(result_tab.ToValue());
+-          continue;
+-        }
+-      }
+-      result.Append(CreateTabObjectHelper(tab->GetContents(), extension(),
+-                                          source_context_type(), browser, i)
+-                        .ToValue());
+-    }
+-  }
++    }
++  }
++
+   return result;
+ }
+ 
+@@ -763,28 +764,24 @@
+ }
+ 
+ bool TabsQueryFunction::MatchesTab(::tabs::TabInterface* candidate_tab,
+-                                   const URLPatternSet& target_url_patterns) {
+-  content::WebContents* web_contents = candidate_tab->GetContents();
+-  bool is_peek = false;
+-  if (query_info_.active.value_or(false) && candidate_tab->IsActivated()) {
+-    if (auto* browser = candidate_tab->GetBrowserWindowInterface()) {
+-      if (auto* peek = BrowserLocationBarModelDelegate::GetPeekContents(
+-              browser->GetTabStripModel())) {
+-        web_contents = peek;
+-        is_peek = true;
+-      }
+-    }
+-  }
++                                   const URLPatternSet& target_url_patterns,
++                                   content::WebContents* peek_contents,
++                                   bool source_under_peek) {
++  const bool is_peek = peek_contents != nullptr;
++  content::WebContents* web_contents =
++      is_peek ? peek_contents : candidate_tab->GetContents();
+ 
+   if (!web_contents) {
+     return false;
+   }
+ 
+-  if (!MatchesBool(query_info_.highlighted, !is_peek && candidate_tab->IsSelected())) {
+-    return false;
+-  }
+-
+-  if (!MatchesBool(query_info_.active, candidate_tab->IsActivated())) {
++  if (!MatchesBool(query_info_.highlighted,
++                   is_peek || (!source_under_peek && candidate_tab->IsSelected()))) {
++    return false;
++  }
++
++  if (!MatchesBool(query_info_.active,
++                   is_peek || (!source_under_peek && candidate_tab->IsActivated()))) {
+     return false;
+   }
+ 

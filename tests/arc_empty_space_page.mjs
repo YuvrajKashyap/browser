@@ -25,6 +25,8 @@ try {
       const expected = getComputedStyle(probe).backgroundColor;
       probe.remove();
       return {path: location.pathname, color, expected,
+        backdrop: getComputedStyle(root).backgroundImage,
+        animation: getComputedStyle(root).animationName,
         blank: document.body.innerText.trim() === '' &&
           !document.querySelector('ntp-app,iframe,input,button,video,canvas'),
         theme: getComputedStyle(root).getPropertyValue('--color-toolbar').trim() !== '',
@@ -40,7 +42,14 @@ try {
   assert.equal(page.blank, true);
   assert.equal(page.theme, true);
   assert.notEqual(page.color, 'rgba(0, 0, 0, 0)');
-  if (!page.forced) assert.equal(page.color, page.expected);
+  assert.equal(page.animation, 'none');
+  if (page.forced) {
+    assert.equal(page.backdrop, 'none');
+  } else {
+    assert.equal(page.color, page.expected);
+    assert.match(page.backdrop, /radial-gradient/);
+    assert.match(page.backdrop, /linear-gradient/);
+  }
 } finally {
   clearTimeout(deadline);
   socket.close();

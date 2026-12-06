@@ -1,0 +1,32 @@
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -11,6 +11,9 @@
+ #include "chrome/browser/ui/browser_commands.h"
+ #include "chrome/browser/ui/views/spaces/space_drag_target.h"
+ #include "chrome/browser/ui/views/spaces/space_switcher_view.h"
++#include "ui/compositor/layer_animator.h"
++#include "ui/compositor/scoped_layer_animation_settings.h"
++#include "ui/gfx/animation/animation.h"
+ #include "ui/views/background.h"
+ #include "ui/views/controls/label.h"
+ #include "chrome/browser/ui/views/spaces/space_tab_visibility_controller.h"
+@@ -1429,7 +1432,18 @@
+   x = std::clamp(x, 4, std::max(4, this->width() - width - 4));
+   const int y = chip_bounds.y() - height - 4;
+   space_hover_pill_->SetBoundsRect(gfx::Rect(x, y, width, height));
+-  space_hover_pill_->SetVisible(true);
++  if (!space_hover_pill_->GetVisible()) {
++    auto* layer = space_hover_pill_->layer();
++    layer->GetAnimator()->StopAnimating();
++    const bool animate = gfx::Animation::ShouldRenderRichAnimation();
++    layer->SetOpacity(animate ? 0.f : 1.f);
++    space_hover_pill_->SetVisible(true);
++    if (animate) {
++      ui::ScopedLayerAnimationSettings settings(layer->GetAnimator());
++      settings.SetTransitionDuration(base::Milliseconds(100));
++      layer->SetOpacity(1.f);
++    }
++  }
+ }
+ 
+ void VerticalTabStripRegionView::ClearCurrentSpaceTabs() {

@@ -1,0 +1,130 @@
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -15,7 +15,9 @@
+ #include "ui/compositor/scoped_layer_animation_settings.h"
+ #include "ui/gfx/animation/animation.h"
+ #include "ui/views/background.h"
++#include "ui/views/border.h"
+ #include "ui/views/controls/label.h"
++#include "ui/views/view_decoration.h"
+ #include "chrome/browser/ui/views/spaces/space_tab_visibility_controller.h"
+ 
+ #include <algorithm>
+@@ -100,6 +102,58 @@
+ #include "ui/views/view_utils.h"
+ 
+ namespace {
++
++// Floating Space-name tooltip with a fine outline and subtle elevation. Keep
++// this helper local so styling changes do not add dependencies to the sidebar
++// header and its many dependents.
++class SpaceHoverPill : public views::Label {
++  METADATA_HEADER(SpaceHoverPill, views::Label)
++
++ public:
++  SpaceHoverPill() : decoration_(this) { UpdateStyle(); }
++
++  void OnThemeChanged() override {
++    views::Label::OnThemeChanged();
++    UpdateStyle();
++  }
++
++  ui::Layer* decoration_layer() {
++    return decoration_.decoration()->layer();
++  }
++
++ private:
++  void UpdateStyle() {
++    const bool forced_colors =
++        GetWidget() && GetNativeTheme()->forced_colors() !=
++        ui::ColorProviderKey::ForcedColors::kNone;
++    const ui::ColorVariant background =
++        forced_colors ? ui::ColorVariant(ui::kColorMenuBackground)
++                      : ui::ColorVariant(SkColorSetRGB(46, 46, 46));
++    const ui::ColorVariant border =
++        forced_colors ? ui::ColorVariant(ui::kColorMenuBorder)
++                      : ui::ColorVariant(SkColorSetA(SK_ColorBLACK, 0x70));
++    SetBackground(views::CreateRoundedRectBackground(background, 5, 1));
++    SetBorder(views::CreateRoundedRectBorder(1, 5, border));
++    SetEnabledColor(
++        forced_colors ? ui::ColorVariant(ui::kColorMenuItemForeground)
++                      : ui::ColorVariant(SkColorSetA(SK_ColorWHITE, 0xE0)));
++
++    decoration_.SetRoundedCornerRadius(5);
++    if (forced_colors) {
++      decoration_.ClearShadow();
++      decoration_layer()->SetVisible(false);
++    } else {
++      decoration_.SetShadow(2);
++      decoration_layer()->SetVisible(GetVisible());
++    }
++  }
++
++  views::ViewDecoration decoration_;
++};
++
++BEGIN_METADATA(SpaceHoverPill)
++END_METADATA
++
+ constexpr int kResizeAreaWidth = 5;
+ constexpr int kCollapsedResizeAreaWidth = 2;
+ constexpr int kKeyboardResizeWidth = 50;
+@@ -270,10 +324,7 @@
+     // moving the row under the pointer is the bug the first attempt had. It
+     // is this view's child, placed in this view's coordinates, on a layer of
+     // its own so that it paints above the content area's layer.
+-    auto name_pill = std::make_unique<views::Label>();
+-    name_pill->SetBackground(views::CreateRoundedRectBackground(
+-        SkColorSetRGB(46, 46, 46), 5));
+-    name_pill->SetEnabledColor(SkColorSetA(SK_ColorWHITE, 0xE0));
++    auto name_pill = std::make_unique<SpaceHoverPill>();
+     name_pill->SetSubpixelRenderingEnabled(false);
+     name_pill->SetCanProcessEventsWithinSubtree(false);
+     name_pill->SetVisible(false);
+@@ -1420,12 +1471,16 @@
+   }
+   if (name.empty()) {
+     space_hover_pill_->SetVisible(false);
++    static_cast<SpaceHoverPill*>(space_hover_pill_)
++        ->decoration_layer()->SetVisible(false);
+     return;
+   }
+   space_hover_pill_->SetText(name);
+   const gfx::Size text = space_hover_pill_->GetPreferredSize();
+-  const int width = text.width() + 16;
+-  const int height = std::max(30, text.height() + 6);
++  // The two-pixel outline is now included in GetPreferredSize(); reduce the
++  // old padding by the same amount so the pill keeps its established bounds.
++  const int width = text.width() + 14;
++  const int height = std::max(30, text.height() + 4);
+   // Centred over the chip, floating just above the row, clamped to the
+   // sidebar.
+   gfx::RectF anchor(chip_bounds);
+@@ -1438,13 +1493,26 @@
+   if (!space_hover_pill_->GetVisible()) {
+     auto* layer = space_hover_pill_->layer();
+     layer->GetAnimator()->StopAnimating();
++    ui::Layer* decoration_layer =
++        static_cast<SpaceHoverPill*>(space_hover_pill_)->decoration_layer();
++    decoration_layer->GetAnimator()->StopAnimating();
++    decoration_layer->SetVisible(
++        GetNativeTheme()->forced_colors() ==
++        ui::ColorProviderKey::ForcedColors::kNone);
+     const bool animate = gfx::Animation::ShouldRenderRichAnimation();
+     layer->SetOpacity(animate ? 0.f : 1.f);
++    decoration_layer->SetOpacity(animate ? 0.f : 1.f);
+     space_hover_pill_->SetVisible(true);
+     if (animate) {
+       ui::ScopedLayerAnimationSettings settings(layer->GetAnimator());
+       settings.SetTransitionDuration(base::Milliseconds(100));
+       layer->SetOpacity(1.f);
++      if (decoration_layer->visible()) {
++        ui::ScopedLayerAnimationSettings decoration_settings(
++            decoration_layer->GetAnimator());
++        decoration_settings.SetTransitionDuration(base::Milliseconds(100));
++        decoration_layer->SetOpacity(1.f);
++      }
+     }
+   }
+ }

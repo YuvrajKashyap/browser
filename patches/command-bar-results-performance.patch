@@ -1,0 +1,322 @@
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.cc
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+@@ -151,6 +151,7 @@
+     auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
+         views::BoxLayout::Orientation::kHorizontal, gfx::Insets::VH(0, 14), 10));
+     auto* icon = AddChildView(std::make_unique<views::ImageView>(image));
++    icon_ = icon;
+     icon->SetImageSize(gfx::Size(18, 18));
+     icon->SetCornerRadius(3);
+     auto* label = AddChildView(std::make_unique<views::Label>(title));
+@@ -164,12 +165,22 @@
+     action->SetSubpixelRenderingEnabled(false);
+   }
+ 
++  void Update(PressedCallback callback, const std::u16string& title,
++              const std::u16string& hint, const ui::ImageModel& icon) {
++    SetCallback(std::move(callback));
++    GetViewAccessibility().SetName(title + u" — " + hint);
++    title_->SetText(title);
++    action_->SetText(hint + u"  \u2192");
++    icon_->SetImage(icon);
++  }
++
+   void SetInk(SkColor title, SkColor hint) {
+     title_->SetEnabledColor(title);
+     action_->SetEnabledColor(hint);
+   }
+ 
+  private:
++  raw_ptr<views::ImageView> icon_;
+   raw_ptr<views::Label> title_;
+   raw_ptr<views::Label> action_;
+ };
+@@ -269,7 +280,10 @@
+   auto list = std::make_unique<views::ScrollView>();
+   list->SetBackgroundColor(std::nullopt);
+   list->SetDrawOverflowIndicator(false);
+-  list->SetContents(std::make_unique<views::View>());
++  auto rows = std::make_unique<views::View>();
++  rows->SetLayoutManager(std::make_unique<views::BoxLayout>(
++      views::BoxLayout::Orientation::kVertical));
++  list->SetContents(std::move(rows));
+   list->ClipHeightTo(0, kListHeight);
+   list_ = AddChildView(std::move(list));
+ 
+@@ -302,6 +316,7 @@
+     return;
+   }
+   closing_ = true;
++  history_delay_.Stop();
+   history_queries_.TryCancelAll();
+   watching_focus_ = false;
+   parent_observation_.Reset();
+@@ -366,43 +381,47 @@
+   spaces::SpaceModel* const spaces = spaces::SpaceModel::From(browser_);
+ 
+   const std::u16string folded_query = base::i18n::FoldCase(query);
+-  std::vector<tabs::TabInterface*> ordered;
++  const size_t limit = query.empty() ? kBlankRegularLimit : kMaxResults;
++  auto consider = [&](tabs::TabInterface* tab) {
++    const GURL& url = tab->GetContents()->GetVisibleURL();
++    shown_urls_.insert(url);
++    if (results_.size() >= limit || spaces::SpaceModel::IsEmptySpaceSurface(tab))
++      return;
++    const std::u16string title(tab->GetTitle());
++    if (!Matches(title, folded_query)) {
++      auto [entry, inserted] = folded_addresses_.try_emplace(url);
++      if (inserted) {
++        entry->second = base::i18n::FoldCase(url_formatter::FormatUrl(
++            url, url_formatter::kFormatUrlOmitUsernamePassword,
++            base::UnescapeRule::NORMAL, nullptr, nullptr, nullptr));
++      }
++      if (entry->second.find(folded_query) == std::u16string::npos)
++        return;
++    }
++    std::u16string space_name;
++    if (spaces && !spaces->IsTabInActiveSpace(tab))
++      space_name = spaces->DisplayName(spaces->SpaceForTab(tab));
++    results_.push_back({tab->GetHandle(), title, space_name});
++  };
++  std::vector<tabs::TabInterface*> recent;
+   if (query.empty() && spaces) {
+-    ordered = spaces->RecentTabs(spaces->active_id(), kMaxResults);
++    recent = spaces->RecentTabs(spaces->active_id(), kMaxResults);
+     if (auto* active = tabs->GetActiveTab()) {
+-      std::erase(ordered, active);
+-      ordered.insert(ordered.begin(), active);
+-    }
+-  }
+-  const auto recent = ordered;
++      std::erase(recent, active);
++      recent.insert(recent.begin(), active);
++    }
++    for (auto* tab : recent) {
++      consider(tab);
++      if (results_.size() >= limit) return;
++    }
++  }
+   for (int i = 0; i < tabs->count(); ++i) {
+     auto* tab = tabs->GetTabAtIndex(i);
+-    if (!std::ranges::contains(recent, tab)) ordered.push_back(tab);
+-  }
+-  for (auto* tab : ordered) {
+-    shown_urls_.insert(tab->GetContents()->GetVisibleURL());
+-    if (results_.size() >= kMaxResults || spaces::SpaceModel::IsEmptySpaceSurface(tab)) {
+-      continue;
+-    }
+-    const std::u16string title(tab->GetTitle());
+-    if (!Matches(title, folded_query)) {
+-      const auto address = url_formatter::FormatUrl(
+-          tab->GetContents()->GetVisibleURL(),
+-          url_formatter::kFormatUrlOmitUsernamePassword,
+-          base::UnescapeRule::NORMAL, nullptr, nullptr, nullptr);
+-      if (!Matches(address, folded_query)) {
+-        continue;
+-      }
+-    }
+-    // Name the Space only when it is not the one the user is looking at, so
+-    // the common case stays uncluttered.
+-    std::u16string space_name;
+-    if (spaces && !spaces->IsTabInActiveSpace(tab)) {
+-      space_name = spaces->DisplayName(spaces->SpaceForTab(tab));
+-    }
+-    results_.push_back({tab->GetHandle(), title, space_name});
+-  }
+-
++    if (!std::ranges::contains(recent, tab)) consider(tab);
++    // Later sources do not contribute any rows to a full blank palette.
++    // Typed queries still record all open URLs to deduplicate other sources.
++    if (query.empty() && results_.size() >= limit) return;
++  }
+ }
+ 
+ void CommandBarView::FindArchived(const std::u16string& query) {
+@@ -467,6 +486,20 @@
+       if (++added == 4) break;
+     }
+   }
++  if (query.empty()) {
++    QueryHistory(query);
++    return;
++  }
++  // Once a disk query has started, cancelling its reply cannot stop the scan.
++  // Keep synchronous rows interactive while a burst of edits settles.
++  history_delay_.Start(FROM_HERE, base::Milliseconds(75),
++      base::BindOnce(&CommandBarView::QueryHistory, weak_factory_.GetWeakPtr(), query));
++}
++
++void CommandBarView::QueryHistory(const std::u16string& query) {
++  auto* profile = browser_->GetProfile();
++  if (closing_ || field_->GetText() != query || !profile ||
++      profile->IsOffTheRecord() || profile->IsGuestSession()) return;
+   auto* history = HistoryServiceFactory::GetForProfile(profile, ServiceAccessType::IMPLICIT_ACCESS);
+   if (!history) return;
+   history::QueryOptions options;
+@@ -551,6 +584,7 @@
+ 
+ void CommandBarView::UpdateResults(const std::u16string& query) {
+   selected_row_ = 0;
++  history_delay_.Stop();
+   history_queries_.TryCancelAll();
+   shown_urls_.clear();
+   results_.clear();
+@@ -598,8 +632,10 @@
+   } else {
+     if (home_query) add_home();
+     FindTabs(query);
+-    FindArchived(query);
+-    FindProfilePages(query);
++    if (!query.empty() || results_.size() < kBlankRegularLimit)
++      FindArchived(query);
++    if (!query.empty() || results_.size() < kBlankRegularLimit)
++      FindProfilePages(query);
+     if (query.empty()) {
+       if (results_.size() > kBlankRegularLimit) {
+         results_.resize(kBlankRegularLimit);
+@@ -608,9 +644,7 @@
+     }
+   }
+   views::View* const contents = list_->contents();
+-  contents->RemoveAllChildViews();
+-  contents->SetLayoutManager(std::make_unique<views::BoxLayout>(
+-      views::BoxLayout::Orientation::kVertical));
++  size_t row_index = 0;
+ 
+   // What Enter does with the typed text is always shown as a row, so the bar
+   // never looks empty while the user types a URL or a search.
+@@ -631,27 +665,26 @@
+     }
+   }
+   if (typed_destination_.is_valid()) {
+-    auto open_row = std::make_unique<ResultRow>(
+-        base::BindRepeating(&CommandBarView::OpenTypedText,
++    if (home_query || select_split) selected_row_ = 1;
++    SetRow(row_index++, base::BindRepeating(&CommandBarView::OpenTypedText,
+                             base::Unretained(this)),
+         query, search ? u"Search" : edit_location_ ? u"Go" : u"Open",
+         ui::ImageModel::FromVectorIcon(search ? vector_icons::kSearchIcon
+                                              : vector_icons::kGlobeIcon,
+-                                       ui::kColorLabelForeground, 18));
+-    if (home_query || select_split) selected_row_ = 1;
+-    StyleRow(open_row.get(), selected_row_ == 0);
+-    contents->AddChildView(std::move(open_row));
++                                       ui::kColorLabelForeground, 18), selected_row_ == 0);
+   }
+ 
+   for (const Result& result : results_) {
+     AddResultRow(result, (!typed_destination_.is_valid() || home_query || select_split) &&
+-                 &result == &results_.front());
+-  }
++                 &result == &results_.front(), row_index++);
++  }
++  while (contents->children().size() > row_index)
++    contents->RemoveChildViewT(contents->children().back());
+   contents->InvalidateLayout();
+   UpdateBounds();
+ }
+ 
+-void CommandBarView::AddResultRow(const Result& result, bool chosen) {
++void CommandBarView::AddResultRow(const Result& result, bool chosen, std::optional<size_t> index) {
+     const std::u16string trailing =
+         result.space.empty() ? u"Switch to Tab" : result.space;
+     ui::ImageModel icon = ui::ImageModel::FromVectorIcon(
+@@ -670,12 +703,23 @@
+         }
+       }
+     }
+-    auto row = std::make_unique<ResultRow>(
+-        base::BindRepeating(&CommandBarView::GoTo, base::Unretained(this),
+-                            result),
+-        result.title, trailing, icon);
+-    StyleRow(row.get(), chosen);
+-    list_->contents()->AddChildView(std::move(row));
++    SetRow(index, base::BindRepeating(&CommandBarView::GoTo, base::Unretained(this), result),
++           result.title, trailing, icon, chosen);
++}
++
++void CommandBarView::SetRow(std::optional<size_t> index, base::RepeatingClosure activate,
++                            const std::u16string& title, const std::u16string& hint,
++                            const ui::ImageModel& icon, bool chosen) {
++  auto* rows = list_->contents();
++  ResultRow* row;
++  if (index && *index < rows->children().size()) {
++    row = static_cast<ResultRow*>(rows->children()[*index]);
++    row->Update(std::move(activate), title, hint, icon);
++    if (!chosen && row->background()) row->SetBackground(nullptr);
++  } else {
++    row = rows->AddChildView(std::make_unique<ResultRow>(std::move(activate), title, hint, icon));
++  }
++  StyleRow(row, chosen);
+ }
+ 
+ void CommandBarView::StyleRow(ResultRow* row, bool chosen) {
+@@ -702,13 +746,15 @@
+ 
+ void CommandBarView::OnThemeChanged() {
+   views::View::OnThemeChanged();
+-  if (field_) {
++  if (field_ && list_ && list_->contents()) {
+     const bool system = UseSystemColors(*this);
+     const auto panel = system && GetColorProvider() ? GetColorProvider()->GetColor(ui::kColorDialogBackground) : kPanelColor;
+     SetBackground(views::CreateRoundedRectBackground(panel, kPanelRadius));
+     field_->SetTextColorId(system ? ui::kColorTextfieldForeground : ui::kColorRefNeutral100);
+     field_->SetPlaceholderTextColorId(system ? ui::kColorTextfieldForegroundPlaceholder : ui::kColorRefNeutral80);
+-    UpdateResults(std::u16string(field_->GetText()));
++    const auto& rows = list_->contents()->children();
++    for (size_t i = 0; i < rows.size(); ++i)
++      StyleRow(static_cast<ResultRow*>(rows[i]), i == selected_row_);
+   }
+ }
+ 
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.h
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.h
+@@ -5,11 +5,13 @@
+ #ifndef CHROME_BROWSER_UI_VIEWS_COMMANDBAR_COMMAND_BAR_VIEW_H_
+ #define CHROME_BROWSER_UI_VIEWS_COMMANDBAR_COMMAND_BAR_VIEW_H_
+ 
++#include <map>
+ #include <optional>
+ #include <set>
+ #include <vector>
+ 
+ #include "base/task/cancelable_task_tracker.h"
++#include "base/timer/timer.h"
+ 
+ #include "url/gurl.h"
+ 
+@@ -23,6 +25,8 @@
+ #include "ui/views/focus/focus_manager.h"
+ #include "ui/views/view.h"
+ #include "ui/views/view_observer.h"
++
++namespace ui { class ImageModel; }
+ 
+ class BrowserWindowInterface;
+ class BrowserView;
+@@ -122,9 +126,13 @@
+   void FindTabs(const std::u16string& query);
+   void FindArchived(const std::u16string& query);
+   void OpenArchived(int64_t id);
++  void QueryHistory(const std::u16string& query);
+   void FindProfilePages(const std::u16string& query);
+   void OnHistoryResults(const std::u16string& query, history::QueryResults matches);
+-  void AddResultRow(const Result& result, bool chosen);
++  void AddResultRow(const Result& result, bool chosen, std::optional<size_t> index = std::nullopt);
++  void SetRow(std::optional<size_t> index, base::RepeatingClosure activate,
++              const std::u16string& title, const std::u16string& hint,
++              const ui::ImageModel& icon, bool chosen);
+   void FindCommands(const std::u16string& query);
+   void SetActionQuery(bool show);
+ 
+@@ -145,6 +153,10 @@
+   raw_ptr<views::ScrollView> list_ = nullptr;
+   std::vector<Result> results_;
+   std::set<GURL> shown_urls_;
++  // The actual URL is the key, so navigation invalidates a match immediately.
++  // Entries live only as long as this open command bar.
++  std::map<GURL, std::u16string> folded_addresses_;
++  base::OneShotTimer history_delay_;
+   base::CancelableTaskTracker history_queries_;
+   GURL typed_destination_;
+   bool closing_ = false;

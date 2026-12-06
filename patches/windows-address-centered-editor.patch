@@ -1,0 +1,18 @@
+diff --git a/chrome/browser/ui/views/omnibox/omnibox_view_views.cc b/chrome/browser/ui/views/omnibox/omnibox_view_views.cc
+--- a/chrome/browser/ui/views/omnibox/omnibox_view_views.cc
++++ b/chrome/browser/ui/views/omnibox/omnibox_view_views.cc
+@@ -1439,11 +1439,9 @@
+ 
+ bool OmniboxViewViews::OnMousePressed(const ui::MouseEvent& event) {
+   if (event.IsOnlyLeftMouseButton() && location_bar_view_) {
+-    auto* contents = location_bar_view_->GetWebContents();
+-    if (contents && contents->GetVisibleURL() == spaces::kBrowsrEmptySpaceURL) {
+-      location_bar_view_->command_updater()->ExecuteCommand(IDC_FOCUS_LOCATION);
+-      return false;
+-    }
++    // Use the same centered location editor for a page and an empty Space.
++    location_bar_view_->command_updater()->ExecuteCommand(IDC_FOCUS_LOCATION);
++    return false;
+   }
+   PermitExternalProtocolHandler();
+ 

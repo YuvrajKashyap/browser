@@ -1,0 +1,23 @@
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -48,6 +48,7 @@
+ #include "chrome/browser/ui/browser_commands.h"
+ #include "chrome/browser/ui/browser_content_setting_bubble_model_delegate.h"
+ #include "chrome/browser/ui/browser_element_identifiers.h"
++#include "chrome/browser/ui/spaces/empty_space_url.h"
+ #include "chrome/browser/ui/browser_tabstrip.h"
+ #include "chrome/browser/ui/browser_window.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+@@ -1270,6 +1271,11 @@
+ }
+ 
+ void ToolbarView::Update(WebContents* tab) {
++  if (split_tabs_) {
++    auto* contents = GetWebContents();
++    split_tabs_->SetEnabled(contents &&
++                            contents->GetVisibleURL() != spaces::kBrowsrEmptySpaceURL);
++  }
+   if (location_bar_) {
+     location_bar_->Update(tab);
+   }

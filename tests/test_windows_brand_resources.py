@@ -57,4 +57,11 @@ class WindowsBrandResourceTest(unittest.TestCase):
         credits = [m for m in root.iter('message') if m.get('name') == 'IDS_ABOUT_VERSION_COMPANY_NAME']
         self.assertTrue(any('The Chromium Authors' in ''.join(m.itertext()) for m in credits))
 
+    def test_profile_shortcut_icons_are_migrated_for_new_artwork(self):
+        source = Path(os.environ.get('BROWSR_CHROMIUM_SRC', 'E:/chromium/src'))
+        if not source.is_dir():
+            self.skipTest('Chromium source checkout is unavailable')
+        manager = (source / 'chrome/browser/profiles/profile_shortcut_manager_win.cc').read_text()
+        self.assertRegex(manager, r'kCurrentProfileIconVersion\s*=\s*11\s*;')
+
 if __name__ == '__main__': unittest.main()

@@ -1,0 +1,115 @@
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -187,6 +187,30 @@
+ DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kBrowsrCopyPageAddress);
+ DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kBrowsrSiteControls);
+ 
++class AddressActionButton : public views::ImageButton {
++  METADATA_HEADER(AddressActionButton, views::ImageButton)
++ public:
++  explicit AddressActionButton(PressedCallback callback) : ImageButton(std::move(callback)) {
++    SetImageHorizontalAlignment(ALIGN_CENTER);
++    SetImageVerticalAlignment(ALIGN_MIDDLE);
++  }
++
++  void StateChanged(ButtonState previous) override {
++    ImageButton::StateChanged(previous);
++    const bool hot = GetState() == STATE_HOVERED || GetState() == STATE_PRESSED;
++    if (hot && GetColorProvider()) {
++      SetBackground(views::CreateRoundedRectBackground(
++          SkColorSetA(GetColorProvider()->GetColor(kColorToolbarText),
++                      GetState() == STATE_PRESSED ? 28 : 12), 6));
++    } else {
++      SetBackground(nullptr);
++    }
++  }
++};
++
++BEGIN_METADATA(AddressActionButton)
++END_METADATA
++
+ int IncrementalMinimumWidth(const views::View* view) {
+   return (view && view->GetVisible()) ? view->GetMinimumSize().width() : 0;
+ }
+@@ -545,31 +569,35 @@
+   }
+ 
+   if (browser_) {
+-    auto copy = views::CreateVectorImageButton(base::BindRepeating(
++    auto copy = std::make_unique<AddressActionButton>(base::BindRepeating(
+         [](LocationBarView* bar) { bar->command_updater()->ExecuteCommand(IDC_COPY_URL); },
+         base::Unretained(this)));
+     copy->SetProperty(views::kElementIdentifierKey, kBrowsrCopyPageAddress);
++    #if BUILDFLAG(IS_WIN)
++    copy->SetTooltipText(u"Copy Link (Ctrl+Shift+C)");
++#else
+     copy->SetTooltipText(l10n_util::GetStringUTF16(IDS_COPY_URL));
++#endif
+     copy->GetViewAccessibility().SetName(l10n_util::GetStringUTF16(IDS_COPY_URL));
+     copy->SetImageModel(views::Button::STATE_NORMAL, ui::ImageModel::FromVectorIcon(
+         vector_icons::kLinkIcon, kColorToolbarText, 14));
+     copy->SetImageModel(views::Button::STATE_DISABLED, ui::ImageModel::FromVectorIcon(
+         vector_icons::kLinkIcon, kColorToolbarButtonIconDisabled, 14));
+-    copy->SetPreferredSize(gfx::Size(24, 24));
++    copy->SetPreferredSize(gfx::Size(28, 28));
+     copy->SetVisible(false);
+     AddChildView(std::move(copy));
+ 
+-    auto controls = views::CreateVectorImageButton(views::Button::PressedCallback());
++    auto controls = std::make_unique<AddressActionButton>(views::Button::PressedCallback());
+     controls->SetCallback(base::BindRepeating(&browsr::ShowSiteControls,
+         weak_factory_.GetWeakPtr(), base::Unretained(controls.get())));
+     controls->SetProperty(views::kElementIdentifierKey, kBrowsrSiteControls);
+-    controls->SetTooltipText(u"Site controls");
++    controls->SetTooltipText(u"Site Control Center");
+     controls->GetViewAccessibility().SetName(u"Site controls");
+     controls->SetImageModel(views::Button::STATE_NORMAL,
+         ui::ImageModel::FromVectorIcon(browsr::SiteControlsIcon(), kColorToolbarText, 14));
+     controls->SetImageModel(views::Button::STATE_DISABLED, ui::ImageModel::FromVectorIcon(
+         browsr::SiteControlsIcon(), kColorToolbarButtonIconDisabled, 14));
+-    controls->SetPreferredSize(gfx::Size(24, 24));
++    controls->SetPreferredSize(gfx::Size(28, 28));
+     controls->SetVisible(false);
+     AddChildView(std::move(controls));
+   }
+@@ -1609,10 +1637,7 @@
+       }
+     }
+ #endif
+-    background_color_ = gfx::Tween::ColorValueBetween(
+-        empty_space ? 0.f : opacity, frame, color_utils::AlphaBlend(
+-                            color_utils::GetColorWithMaxContrast(frame),
+-                            frame, 0.09f));
++    background_color_ = frame;
+   }
+   if (page_action_container_) {
+     if (auto* bookmark =
+@@ -1651,12 +1676,15 @@
+   // Keep the views::Textfield in sync. It needs an opaque background to
+   // correctly enable subpixel AA.
+   const bool empty_capsule = empty_space && compact_width > 0;
+-  omnibox_view_->SetCornerRadius(empty_capsule ? std::optional<float>(5.f) : std::nullopt);
++  omnibox_view_->SetCornerRadius(compact_width ? std::optional<float>(6.f) : std::nullopt);
+   omnibox_view_->SetBackgroundColor(empty_capsule
+       ? color_utils::AlphaBlend(light_empty_titlebar ? SK_ColorWHITE
+                                 : color_utils::GetColorWithMaxContrast(background_color_),
+                                 background_color_, light_empty_titlebar ? .05f : .09f)
+-      : background_color_);
++      : compact_width && omnibox_view_->IsMouseHovered()
++          ? color_utils::AlphaBlend(color_utils::GetColorWithMaxContrast(background_color_),
++                                    background_color_, static_cast<float>(opacity) * .06f)
++          : background_color_);
+ 
+   // The divider between indicators and request chips should have the same color
+   // as the omnibox.
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.cc
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+@@ -208,7 +208,7 @@
+           ? GetColorProvider()->GetColor(ui::kColorLabelForeground)
+           : SK_ColorWHITE;
+       SetBackground(views::CreateRoundedRectBackground(
+-          SkColorSetA(ink, GetState() == STATE_PRESSED ? 0x38 : 0x24), kRowRadius));
++          SkColorSetA(ink, GetState() == STATE_PRESSED ? 0x22 : 0x10), kRowRadius));
+     } else {
+       SetBackground(nullptr);
+     }

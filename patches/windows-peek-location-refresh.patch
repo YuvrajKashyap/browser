@@ -1,0 +1,12 @@
+diff --git a/chrome/browser/ui/views/peek/peek_view.cc b/chrome/browser/ui/views/peek/peek_view.cc
+--- a/chrome/browser/ui/views/peek/peek_view.cc
++++ b/chrome/browser/ui/views/peek/peek_view.cc
+@@ -566,7 +566,7 @@
+     SetAccessibleName(url_formatter::FormatUrlForSecurityDisplay(
+         contents_->GetVisibleURL()));
+     if (auto* view = BrowserView::GetBrowserViewForBrowser(browser_))
+-      view->UpdateToolbar(contents_.get());
++      view->UpdateToolbar(nullptr);
+   }
+ }
+ 

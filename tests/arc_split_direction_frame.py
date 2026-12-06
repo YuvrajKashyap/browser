@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 
 from PIL import Image, ImageChops
-from tests.arc_visual_smoke import visible_window, windows
+from tests.arc_visual_smoke import print_window, visible_window, windows
 
 pid, direction, output = int(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
 ctypes.windll.user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
@@ -19,10 +19,10 @@ def bounds(image, color):
 
 
 for _ in range(30):
-    for handle, _ in windows(pid):
-        frame = visible_window(handle)
-        if frame is None:
+    for handle, title in windows(pid):
+        if not title.endswith(" - Browsr"):
             continue
+        frame = visible_window(handle) or print_window(handle)
         original, added = bounds(frame, (48, 120, 136)), bounds(frame, (181, 121, 75))
         if not original or not added:
             continue

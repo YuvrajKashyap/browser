@@ -14,7 +14,7 @@ import uuid
 class WindowsUninstall(unittest.TestCase):
     def test_remove_only_owned_files_and_handlers(self):
         import winreg
-        from tools.install_windows import make_shortcut
+        from tools.install_windows import make_shortcut, shell
         from tools.windows_uninstall_registration import UNINSTALL, uninstall_registration
         from tools.windows_browser_registration import browser_registration, URL_CLASS, OWNER
 
@@ -44,6 +44,10 @@ class WindowsUninstall(unittest.TestCase):
                 exe = folded / "chrome.exe"
                 link = root / "Browsr.lnk"
                 make_shortcut(link, exe, profile, app, False)
+                icon_location = shell(
+                    "$link = (New-Object -ComObject WScript.Shell).CreateShortcut($env:BROWSR_LNK); "
+                    "$link.IconLocation", BROWSR_LNK=link)
+                self.assertEqual(icon_location, f"{exe},0")
                 (folded / "edited.txt").write_bytes(b"owner edited")
                 (folded / "unknown.txt").write_text("original")
                 with browser_registration(exe, profile, root=hive), uninstall_registration(exe, link, "1.0.0.0", len(raw), root=hive):

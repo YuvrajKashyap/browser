@@ -62,12 +62,13 @@ def verify(receipt, scratch):
                     }
                     $link = (New-Object -ComObject WScript.Shell).CreateShortcut($env:BROWSR_SHORTCUT)
                     if ($link.TargetPath -ne $env:BROWSR_EXE -or
-                        $link.Arguments -ne ('--user-data-dir="' + $env:BROWSR_PROFILE + '" --no-default-browser-check' + $env:BROWSR_IMPORT_ARGS)) {
-                        throw 'The shortcut does not select the deployed program and intended profile'
+                        $link.IconLocation -ne ($env:BROWSR_EXE + ',0') -or
+                        $link.Arguments -ne ('--user-data-dir="' + $env:BROWSR_PROFILE + '" --no-default-browser-check --no-first-run' + $env:BROWSR_IMPORT_ARGS)) {
+                        throw 'The shortcut does not select the deployed program icon and intended profile'
                     }
                 """, BROWSR_PID=browser.pid, BROWSR_DLL=chrome_dll, BROWSR_EXE=exe,
                       BROWSR_SHORTCUT=shortcut, BROWSR_PROFILE=receipt["profile"],
-                      BROWSR_IMPORT_ARGS=" --no-first-run --browsr-import-workspace --browsr-import-launcher" if receipt.get("import_pending") else "")
+                      BROWSR_IMPORT_ARGS=" --browsr-import-workspace --browsr-import-launcher" if receipt.get("import_pending") else "")
                 shell("[void][Diagnostics.Process]::GetProcessById([int]$env:BROWSR_PID).CloseMainWindow()",
                       BROWSR_PID=browser.pid)
                 browser.wait(timeout=20)

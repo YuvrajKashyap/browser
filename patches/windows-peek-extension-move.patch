@@ -1,0 +1,119 @@
+--- a/chrome/browser/ui/browser_location_bar_model_delegate.h
++++ b/chrome/browser/ui/browser_location_bar_model_delegate.h
+@@ -5,6 +5,7 @@
+ #ifndef CHROME_BROWSER_UI_BROWSER_LOCATION_BAR_MODEL_DELEGATE_H_
+ #define CHROME_BROWSER_UI_BROWSER_LOCATION_BAR_MODEL_DELEGATE_H_
+ 
++#include "base/functional/callback.h"
+ #include "base/memory/raw_ref.h"
+ #include "chrome/browser/ui/toolbar/chrome_location_bar_model_delegate.h"
+ 
+@@ -26,6 +27,10 @@
+   // Overrides location information while a transient Peek is active.
+   static void SetPeekContents(TabStripModel* model, content::WebContents* contents);
+   static content::WebContents* GetPeekContents(TabStripModel* model);
++  // Transfers the active Peek to a normal tab when an operation needs a strip slot.
++  static void SetPeekPromotionCallback(TabStripModel* model,
++                                       base::RepeatingClosure callback);
++  static bool PromotePeek(TabStripModel* model, content::WebContents* contents);
+ 
+   // ChromeLocationBarModelDelegate:
+   content::WebContents* GetActiveWebContents() const override;
+--- a/chrome/browser/ui/browser_location_bar_model_delegate.cc
++++ b/chrome/browser/ui/browser_location_bar_model_delegate.cc
+@@ -16,18 +16,43 @@
+   static base::NoDestructor<PeekContentsMap> contents;
+   return *contents;
+ }
++using PeekPromotionMap = std::map<TabStripModel*, base::RepeatingClosure>;
++PeekPromotionMap& PeekPromotions() {
++  static base::NoDestructor<PeekPromotionMap> callbacks;
++  return *callbacks;
++}
+ }  // namespace
+ 
+ void BrowserLocationBarModelDelegate::SetPeekContents(
+     TabStripModel* model, content::WebContents* contents) {
+   if (contents) PeekContents()[model] = contents;
+-  else PeekContents().erase(model);
++  else {
++    PeekContents().erase(model);
++    PeekPromotions().erase(model);
++  }
+ }
+ 
+ content::WebContents* BrowserLocationBarModelDelegate::GetPeekContents(
+     TabStripModel* model) {
+   auto it = PeekContents().find(model);
+   return it == PeekContents().end() ? nullptr : it->second;
++}
++
++void BrowserLocationBarModelDelegate::SetPeekPromotionCallback(
++    TabStripModel* model, base::RepeatingClosure callback) {
++  PeekPromotions().insert_or_assign(model, std::move(callback));
++}
++
++bool BrowserLocationBarModelDelegate::PromotePeek(
++    TabStripModel* model, content::WebContents* contents) {
++  if (GetPeekContents(model) != contents)
++    return false;
++  auto it = PeekPromotions().find(model);
++  if (it == PeekPromotions().end())
++    return false;
++  auto callback = it->second;
++  callback.Run();
++  return model->GetIndexOfWebContents(contents) != TabStripModel::kNoTab;
+ }
+ 
+ BrowserLocationBarModelDelegate::BrowserLocationBarModelDelegate(
+--- a/chrome/browser/ui/views/peek/peek_view.cc
++++ b/chrome/browser/ui/views/peek/peek_view.cc
+@@ -172,6 +172,9 @@
+ void PeekView::BindSource(tabs::TabInterface* source) {
+   source_tab_ = source->GetWeakPtr();
+   BrowserLocationBarModelDelegate::SetPeekContents(browser_->GetTabStripModel(), contents_.get());
++  BrowserLocationBarModelDelegate::SetPeekPromotionCallback(
++      browser_->GetTabStripModel(),
++      base::BindRepeating(&PeekView::PromoteToTab, weak_factory_.GetWeakPtr()));
+   source_changed_ = source->RegisterWillDeactivate(base::BindRepeating(
+       [](PeekView* peek, tabs::TabInterface*) { peek->Close(false); }, base::Unretained(this)));
+ }
+--- a/chrome/browser/extensions/api/tabs/tabs_api.cc
++++ b/chrome/browser/extensions/api/tabs/tabs_api.cc
+@@ -1972,7 +1972,35 @@
+   if (!tabs_util::GetTabById(tab_id, browser_context(),
+                              include_incognito_information(), &source_window,
+                              &contents, &tab_index, error)) {
+-    return false;
++#if !BUILDFLAG(IS_ANDROID)
++    // A move needs a tab-strip slot. Transfer the Peek page through its owner,
++    // then perform Chromium's normal move on the resulting real tab.
++    if (!ExtensionsBrowserClient::Get()->IsValidTabId(
++            browser_context(), tab_id, include_incognito_information(),
++            &contents) || !contents) {
++      return false;
++    }
++    bool promoted = false;
++    for (auto* browser : GetAllBrowserWindowInterfaces()) {
++      if (BrowserLocationBarModelDelegate::GetPeekContents(
++              browser->GetTabStripModel()) == contents) {
++        if (!ExtensionTabUtil::IsTabStripEditable(*browser->GetProfile())) {
++          *error = ExtensionTabUtil::kTabStripNotEditableError;
++          return false;
++        }
++        promoted = BrowserLocationBarModelDelegate::PromotePeek(
++            browser->GetTabStripModel(), contents);
++        break;
++      }
++    }
++    if (!promoted || !tabs_util::GetTabById(
++                         tab_id, browser_context(), include_incognito_information(),
++                         &source_window, &contents, &tab_index, error)) {
++      return false;
++    }
++#else
++    return false;
++#endif
+   }
+ 
+   if (!source_window) {

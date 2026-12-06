@@ -70,19 +70,27 @@ function Find-HomeAction {
     }
     return $false
 }
-function Get-PaletteRows {
-    $window = $uia::FromHandle($handle)
+function Get-FixturePalette {
     $name = New-Object System.Windows.Automation.PropertyCondition($uia::NameProperty,'Command bar')
-    $panel = $window.FindFirst($scope::Descendants,$name)
+    $main = $uia::FromHandle($handle)
+    $panel = $main.FindFirst($scope::Descendants,$name)
+    if ($panel -and !$panel.Current.IsOffscreen) { return $panel }
+    $owned = New-Object System.Windows.Automation.PropertyCondition($uia::ProcessIdProperty,$process.Id)
+    foreach ($window in $uia::RootElement.FindAll($scope::Children,$owned)) {
+        $panel = $window.FindFirst($scope::Subtree,$name)
+        if ($panel -and !$panel.Current.IsOffscreen) { return $panel }
+    }
+}
+function Get-PaletteRows {
+    $panel = Get-FixturePalette
     if (!$panel) { return }
     $buttons = New-Object System.Windows.Automation.PropertyCondition($uia::ControlTypeProperty,
         [Windows.Automation.ControlType]::Button)
     $panel.FindAll($scope::Descendants,$buttons) | Sort-Object { $_.Current.BoundingRectangle.Top }
 }
 function Assert-HomeFooter([int]$ExpectedRows) {
-    $window = $uia::FromHandle($handle)
-    $name = New-Object System.Windows.Automation.PropertyCondition($uia::NameProperty,'Command bar')
-    $panel = $window.FindFirst($scope::Descendants,$name)
+    Wait-For { Get-FixturePalette } 'visible command bar for homepage suggestion' | Out-Null
+    $panel = Get-FixturePalette
     if (!$panel) { throw 'Command bar closed before checking its Home footer.' }
     $panelId = $panel.GetRuntimeId() -join ':'
     $timer = [Diagnostics.Stopwatch]::StartNew()
@@ -91,7 +99,7 @@ function Assert-HomeFooter([int]$ExpectedRows) {
     do {
         if ($process.HasExited) { throw 'Fixture exited while checking the Home footer.' }
         try {
-            $currentPanel = $window.FindFirst($scope::Descendants,$name)
+            $currentPanel = Get-FixturePalette
             if (!$currentPanel -or ($currentPanel.GetRuntimeId() -join ':') -ne $panelId) {
                 throw 'Command bar closed or changed while checking its Home footer.'
             }
@@ -150,6 +158,7 @@ try {
     [void][BrowsrFixtureFocus]::Select($handle, $process.Id)
     Wait-Home
     Send-FixtureKeys '^l'
+    Wait-For { Get-FixturePalette } 'Ctrl+L opening the command bar'
     Send-FixtureKeys '^a{BACKSPACE}'
     $footer = Assert-HomeFooter 2
     Send-FixtureKeys '{ESC}'
@@ -216,12 +225,35 @@ try {
     Click-HomeFooter $footer
     Wait-For { @(Get-Pages).Count -eq $prior + 2 -and @(Get-TabRows).Count -eq 5 -and
         @(Get-Pages | Where-Object { $_.url -match '^chrome://(newtab|new-tab-page|new-tab-page-third-party)/([?#].*)?$' }).Count -eq 5 } 'one new home tab from the clicked footer'
+    # Home uses the same centered editor when its compact address is clicked.
+    $window = $uia::FromHandle($handle)
+    $edits = New-Object System.Windows.Automation.PropertyCondition($uia::ControlTypeProperty,
+        [Windows.Automation.ControlType]::Edit)
+    $windowBounds = $window.Current.BoundingRectangle
+    $address = $window.FindAll($scope::Descendants, $edits) | Where-Object {
+        !$_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Top -lt ($windowBounds.Top + 60) -and
+            $_.Current.BoundingRectangle.Width -gt 40
+    } | Select-Object -First 1
+    if (!$address) { throw 'Home compact address field was not found.' }
+    $bounds = $address.Current.BoundingRectangle
+    if (![BrowsrFixtureFocus]::Select($handle, $process.Id)) { throw 'Could not focus Home fixture.' }
+    [void][EmptySpaceWindow]::SetCursorPos([int](($bounds.Left + $bounds.Right) / 2),
+                                          [int](($bounds.Top + $bounds.Bottom) / 2))
+    [EmptySpaceWindow]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+    [EmptySpaceWindow]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+    Wait-For { Get-FixturePalette } 'centered editor after clicking Home address'
+    Send-FixtureKeys '{ESC}'
+    Write-Output 'PASS Home address click opens centered editor'
     Write-Output 'PASS home footer in a fresh cleared Ctrl+L and populated Ctrl+T by keyboard and mouse'
     Write-Output 'PASS empty Space and Ctrl+T dismissal, Meadow search, Home command, and Tabs menu fresh Home tabs'
 } finally {
     if ($process -and !$process.HasExited) {
         [void]$process.CloseMainWindow()
-        if (!$process.WaitForExit(12000)) { $process.Kill(); $process.WaitForExit() }
+        if (!$process.WaitForExit(12000)) {
+            try { $process.Kill() }
+            catch { if (!$process.HasExited) { Write-Warning "Fixture cleanup failed: $_" } }
+            [void]$process.WaitForExit(3000)
+        }
     }
     if ($previousDpi -ne [IntPtr]::Zero) { [void][EmptySpaceWindow]::SetThreadDpiAwarenessContext($previousDpi) }
     if ($previous -ne [IntPtr]::Zero) { [void][EmptySpaceWindow]::SetForegroundWindow($previous) }

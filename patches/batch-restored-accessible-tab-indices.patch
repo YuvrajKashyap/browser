@@ -1,0 +1,130 @@
+--- /dev/null
++++ b/chrome/browser/sessions/restore_tab_indices.h
+@@ -0,0 +1,19 @@
++// Copyright 2026 The Browsr Authors
++// SPDX-License-Identifier: GPL-3.0-only
++
++#ifndef CHROME_BROWSER_SESSIONS_RESTORE_TAB_INDICES_H_
++#define CHROME_BROWSER_SESSIONS_RESTORE_TAB_INDICES_H_
++
++class TabStripModel;
++namespace base {
++class ScopedClosureRunner;
++}
++
++namespace browsr {
++// The single UI observer for this strip can publish the final accessible
++// tab positions at the end of synchronous restore, before control returns
++// to the event loop. Outside that exact window's restore this returns null.
++base::ScopedClosureRunner* PendingRestoredTabIndices(TabStripModel* strip);
++}  // namespace browsr
++
++#endif  // CHROME_BROWSER_SESSIONS_RESTORE_TAB_INDICES_H_
+--- a/chrome/browser/sessions/session_restore.cc
++++ b/chrome/browser/sessions/session_restore.cc
+@@ -3,6 +3,9 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/sessions/session_restore.h"
++
++#include "base/auto_reset.h"
++#include "chrome/browser/sessions/restore_tab_indices.h"
+ #include "chrome/browser/ui/spaces/space_model.h"
+ #include "chrome/browser/ui/spaces/tab_space_restore_data.h"
+ 
+@@ -153,6 +156,15 @@
+ 
+ namespace {
+ 
++struct RestoreTabIndices {
++  raw_ptr<TabStripModel> strip;
++  base::ScopedClosureRunner on_complete;
++};
++
++// All restores and Views notifications are on the UI sequence. The scoped
++// pointer also preserves the outer restore across nested window creation.
++thread_local RestoreTabIndices* current_tab_index_batch = nullptr;
++
+ bool HasSingleNewTabPage(BrowserWindowInterface* browser) {
+   if (!browser || !browser->GetTabStripModel() ||
+       browser->GetTabStripModel()->count() != 1) {
+@@ -324,6 +336,14 @@
+ #endif
+ 
+ }  // namespace
++
++namespace browsr {
++base::ScopedClosureRunner* PendingRestoredTabIndices(TabStripModel* strip) {
++  return current_tab_index_batch && current_tab_index_batch->strip == strip
++             ? &current_tab_index_batch->on_complete
++             : nullptr;
++}
++}  // namespace browsr
+ 
+ // SessionRestoreImpl ---------------------------------------------------------
+ 
+@@ -1120,6 +1140,12 @@
+     aura::WindowOcclusionTracker::ScopedPause pause_occlusion_tracking;
+ #endif
+ 
++    // Coalesce full accessibility-tree ordinal updates across the insertions.
++    // Restore the previous scope before on_complete recomputes the final tree.
++    RestoreTabIndices indices{browser->GetTabStripModel(), {}};
++    base::AutoReset<RestoreTabIndices*> index_scope(&current_tab_index_batch,
++                                                    &indices);
++
+     // Capture all the splits and all tabs to split.
+     std::map<split_tabs::SplitTabId, std::vector<tabs::TabInterface*>>
+         tabs_by_split_id;
+--- a/chrome/browser/ui/views/tabs/common/root_tab_collection_node.cc
++++ b/chrome/browser/ui/views/tabs/common/root_tab_collection_node.cc
+@@ -4,7 +4,10 @@
+ 
+ #include "chrome/browser/ui/views/tabs/common/root_tab_collection_node.h"
+ 
++#include "base/functional/callback_helpers.h"
+ #include "base/stl_util.h"
++#include "base/trace_event/trace_event.h"
++#include "chrome/browser/sessions/restore_tab_indices.h"
+ #include "chrome/browser/ui/tabs/tab_group_model.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/ui_features.h"
+@@ -314,7 +317,18 @@
+     return;
+   }
+ 
++  if (auto* pending = browsr::PendingRestoredTabIndices(tab_strip_model_)) {
++    // RootTabCollectionNode is the model's single tabstrip UI observer. If the
++    // strip changes orientation during restore, its replacement supplies the
++    // last callback. A destroyed root invalidates its weak pointer.
++    pending->ReplaceClosure(base::BindOnce(
++        &RootTabCollectionNode::UpdateAccessibleTabIndices,
++        weak_ptr_factory_.GetWeakPtr()));
++    return;
++  }
+   const int num_tabs = tab_strip_model_->count();
++  TRACE_EVENT("startup", "RootTabCollectionNode::UpdateAccessibleTabIndices",
++              "tabs", num_tabs);
+   int pos_in_set = 0;
+   auto update_indices = [&](this const auto& self,
+                             TabCollectionNode& node) -> void {
+--- a/chrome/browser/sessions/BUILD.gn
++++ b/chrome/browser/sessions/BUILD.gn
+@@ -11,6 +11,7 @@
+   public = [
+     "chrome_serialized_navigation_driver.h",
+     "chrome_tab_restore_service_client.h",
++    "restore_tab_indices.h",
+     "session_common_utils.h",
+     "session_restore.h",
+     "session_restore_observer.h",
+--- a/chrome/browser/ui/views/tabs/common/BUILD.gn
++++ b/chrome/browser/ui/views/tabs/common/BUILD.gn
+@@ -118,6 +118,7 @@
+     "//chrome/browser/ui:browser_commands",
+     "//chrome/browser/ui:browser_element_identifiers",
+     "//chrome/browser/ui:layout_constants",
++    "//chrome/browser/sessions",
+     "//chrome/browser/ui:ui_features",
+     "//chrome/browser/ui/actions:actions_headers",
+     "//chrome/browser/ui/animation",

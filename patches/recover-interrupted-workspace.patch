@@ -1,0 +1,143 @@
+--- /dev/null
++++ b/chrome/browser/sessions/browsr_recovery_pref.h
+@@ -0,0 +1,8 @@
++#ifndef CHROME_BROWSER_SESSIONS_BROWSR_RECOVERY_PREF_H_
++#define CHROME_BROWSER_SESSIONS_BROWSR_RECOVERY_PREF_H_
++
++namespace browsr {
++inline constexpr char kRecoveryAttempted[] = "browsr.session.recovery_attempted";
++}
++
++#endif  // CHROME_BROWSER_SESSIONS_BROWSR_RECOVERY_PREF_H_
+--- a/chrome/browser/profiles/profile.cc
++++ b/chrome/browser/profiles/profile.cc
+@@ -2,6 +2,7 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++#include "chrome/browser/sessions/browsr_recovery_pref.h"
+ #include "chrome/browser/profiles/profile.h"
+ 
+ #include <sstream>
+@@ -344,6 +345,7 @@
+       user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
+   registry->RegisterIntegerPref(prefs::kContextualSearchPromoCardShownCount, 0);
+ #endif  // BUILDFLAG(IS_ANDROID)
++  registry->RegisterBooleanPref(browsr::kRecoveryAttempted, false);
+   registry->RegisterStringPref(prefs::kSessionExitType, std::string());
+   registry->RegisterBooleanPref(prefs::kDisableExtensions, false);
+ #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+--- a/chrome/browser/sessions/exit_type_service.cc
++++ b/chrome/browser/sessions/exit_type_service.cc
+@@ -2,6 +2,7 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++#include "chrome/browser/sessions/browsr_recovery_pref.h"
+ #include "chrome/browser/sessions/exit_type_service.h"
+ 
+ #include "base/containers/flat_set.h"
+@@ -167,6 +168,9 @@
+   if (exit_type == ExitType::kCrashed ||
+       current_session_exit_type_ == ExitType::kCrashed) {
+     current_session_exit_type_ = exit_type;
++    if (exit_type == ExitType::kClean) {
++      profile_->GetPrefs()->ClearPref(browsr::kRecoveryAttempted);
++    }
+     profile_->GetPrefs()->SetString(prefs::kSessionExitType,
+                                     ExitTypeToSessionTypePrefValue(exit_type));
+   }
+--- a/chrome/browser/ui/startup/startup_browser_creator_impl.cc
++++ b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
+@@ -2,6 +2,7 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++#include "chrome/browser/sessions/browsr_recovery_pref.h"
+ #include "chrome/browser/ui/startup/startup_browser_creator_impl.h"
+ 
+ #include <algorithm>
+@@ -32,6 +33,7 @@
+ #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/profiles/profile_io_data.h"
++#include "chrome/browser/sessions/exit_type_service.h"
+ #include "chrome/browser/sessions/session_restore.h"
+ #include "chrome/browser/sessions/session_service.h"
+ #include "chrome/browser/sessions/session_service_factory.h"
+@@ -501,6 +503,29 @@
+   const bool is_incognito_or_guest = profile_->IsOffTheRecord();
+   bool is_post_crash_launch = HasPendingUncleanExit(profile_);
+ 
++  // Recover directly into the saved windows. A second interrupted recovery
++  // leaves the native recovery choice available on the following launch.
++  if (is_post_crash_launch && !is_incognito_or_guest && restore_tabbed_browser &&
++      process_startup == chrome::startup::IsProcessStartup::kYes &&
++      !SessionStartupPref::TypeIsManaged(profile_->GetPrefs()) &&
++      !profile_->GetPrefs()->GetBoolean(browsr::kRecoveryAttempted)) {
++    profile_->GetPrefs()->SetBoolean(browsr::kRecoveryAttempted, true);
++    profile_->GetPrefs()->CommitPendingWrite();
++    auto lock = ExitTypeService::GetInstanceForProfile(profile_)->CreateCrashedLock();
++    auto urls = StartupTabProviderImpl().GetCommandLineTabs(
++        *command_line_, cur_dir_, profile_);
++    if (auto* recovered = SessionRestore::RestoreSession(
++            profile_, nullptr, SessionRestore::SYNCHRONOUS |
++                                   SessionRestore::RESTORE_BROWSER |
++                                   SessionRestore::RESTORE_APPS, urls)) {
++      AddInfoBarsIfNecessary(recovered, profile_, *command_line_, is_first_run_,
++                             /*is_web_app=*/false, is_post_crash_launch,
++                             StartupBrowserCreator::WasRestarted(),
++                             /*session_recovered=*/true);
++      return;
++    }
++  }
++
+   // Defer adding info bars until the browser window is ready. The observer
+   // will delete itself once the infobars are added.
+   // It is safe to store Profile* in the callback as callback will be destroyed
+--- a/chrome/browser/ui/startup/infobar_utils.h
++++ b/chrome/browser/ui/startup/infobar_utils.h
+@@ -21,6 +21,7 @@
+                             chrome::startup::IsFirstRun is_first_run,
+                             bool is_web_app,
+                             bool is_post_crash_launch,
+-                            bool was_restarted);
++                            bool was_restarted,
++                            bool session_recovered = false);
+ 
+ #endif  // CHROME_BROWSER_UI_STARTUP_INFOBAR_UTILS_H_
+--- a/chrome/browser/ui/startup/infobar_utils.cc
++++ b/chrome/browser/ui/startup/infobar_utils.cc
+@@ -162,7 +162,8 @@
+                             chrome::startup::IsFirstRun is_first_run,
+                             bool is_web_app,
+                             bool is_post_crash_launch,
+-                            bool was_restarted) {
++                            bool was_restarted,
++                            bool session_recovered) {
+   if (!browser || !profile) {
+     return;
+   }
+@@ -215,7 +216,8 @@
+ 
+   // Web apps should not display the session restore bubble (crbug.com/40800614)
+   const bool should_display_bubble =
+-      !is_web_app && HasPendingUncleanExit(browser->GetProfile());
++      !session_recovered && !is_web_app &&
++      HasPendingUncleanExit(browser->GetProfile());
+   base::UmaHistogramBoolean("Startup.CrashBubbleShown", should_display_bubble);
+   if (should_display_bubble) {
+     ShowSessionCrashedBubbleIfNotOffTheRecordProfile(
+--- a/chrome/browser/sessions/session_service.cc
++++ b/chrome/browser/sessions/session_service.cc
+@@ -619,7 +619,9 @@
+       return true;
+     }
+ #if BUILDFLAG(IS_CHROMEOS)
+-  } else if (HasPendingUncleanExit(profile())) {
++  } else if (HasPendingUncleanExit(profile()) &&
++             !SessionRestore::IsRestoring(profile())) {
++    // A window created by an ongoing recovery already belongs to that session.
+     if (!browser) {
+       // If 'browser' is null, call StartupBrowserCreator to create a new
+       // browser instance.

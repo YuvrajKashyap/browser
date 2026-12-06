@@ -9,7 +9,7 @@ import tempfile
 from urllib.parse import urlsplit
 import uuid
 
-from tools.arc_appearance import frame_color
+from tools.arc_appearance import frame_color, frame_intensity, frame_opacity
 from tools.arc_import import inspect_workspace
 from tools.arc_icons import add_sidebar_icons
 from tools.arc_snapshot import snapshot
@@ -283,6 +283,13 @@ def build_transfer(workspace, selected_space=None):
         icon, color = appearance(entry)
         spaces.append({"source": entry["id"], "id": token, "name": entry.get("title") or "",
                        "icon": icon, "color": color})
+        info = entry.get("appearance")
+        opacity = frame_opacity(info.get("windowTheme")) if isinstance(info, dict) else None
+        if opacity is not None:
+            spaces[-1]["theme_opacity"] = opacity
+        intensity = frame_intensity(info.get("windowTheme")) if isinstance(info, dict) else None
+        if intensity is not None:
+            spaces[-1]["theme_intensity"] = intensity
     focus = next((w["space"] for w in workspace["windows"]
                   if any(s["source"] == w["space"] for s in spaces)), selected_space)
     active = next(s["id"] for s in spaces if s["source"] == focus)
@@ -354,7 +361,7 @@ def prepare_profile(source, destination, selected_space, icon_cache=None):
     with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
         profile = Path(temp) / "profile"
         profile.mkdir()
-        snapshot(source, profile / "Arc workspace.zip")
+        snapshot(source, profile / "Arc workspace.zip", icon_cache=icon_cache)
         write_transfer(profile / "Browsr import.json", result)
         # On Windows rename refuses a destination created concurrently.
         profile.rename(destination)

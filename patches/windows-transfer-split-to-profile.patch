@@ -1,0 +1,205 @@
+diff --git a/chrome/browser/ui/views/tabs/common/browsr_split_row_menu.cc b/chrome/browser/ui/views/tabs/common/browsr_split_row_menu.cc
+--- a/chrome/browser/ui/views/tabs/common/browsr_split_row_menu.cc
++++ b/chrome/browser/ui/views/tabs/common/browsr_split_row_menu.cc
+@@ -6,6 +6,18 @@
+ #include <vector>
+ 
+ #include "base/functional/bind.h"
++#include "base/functional/callback_helpers.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/profiles/profile_window.h"
++#include "chrome/browser/ui/browser_tabstrip.h"
++#include "chrome/browser/ui/dialogs/browser_dialogs.h"
++#include "chrome/browser/ui/tabs/split_tab_metrics.h"
++#include "content/public/browser/navigation_entry.h"
++#include "ui/base/models/dialog_model.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "chrome/browser/ui/spaces/space_model.h"
+@@ -19,10 +31,121 @@
+ 
+ namespace {
+ 
++// Each profile owns its own cookies and WebContents. Only reopen ordinary web
++// addresses, and keep both source tabs until the destination pair exists.
++bool EligibleDestination(const Profile* source, const ProfileAttributesEntry* entry) {
++  return source && source->IsRegularProfile() && entry && !entry->IsOmitted() &&
++         !entry->IsSigninRequired() && !entry->IsEphemeral() &&
++         entry->GetPath() != source->GetPath() &&
++         entry->GetPath() != ProfileManager::GetGuestProfilePath() &&
++         entry->GetPath() != ProfileManager::GetSystemProfilePath();
++}
++
++GURL TransferURL(tabs::TabInterface* tab) {
++  if (!tab) return {};
++  auto* page = tab->GetContents();
++  const auto url = page->GetLastCommittedURL();
++  auto* entry = page->GetController().GetLastCommittedEntry();
++  if (!url.SchemeIsHTTPOrHTTPS() || url != page->GetVisibleURL() ||
++      !entry || entry->GetHasPostData() || page->GetController().GetPendingEntry() ||
++      url.has_username() || url.has_password())
++    return {};
++  return url;
++}
++
++struct SplitTransfer {
++  base::WeakPtr<BrowserWindowInterface> owner;
++  split_tabs::SplitTabId split;
++  std::vector<tabs::TabHandle> panes;
++  std::vector<GURL> urls;
++  base::FilePath target;
++  split_tabs::SplitTabVisualData layout;
++  size_t selected;
++
++  bool IsCurrent() const {
++    auto* manager = g_browser_process->profile_manager();
++    if (!owner || !manager || panes.size() != 2 || urls.size() != 2 ||
++        !EligibleDestination(owner->GetProfile(),
++            manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(target)))
++      return false;
++    for (size_t i = 0; i < panes.size(); ++i) {
++      auto* tab = panes[i].Get();
++      if (!tab || tab->GetBrowserWindowInterface() != owner.get() ||
++          tab->GetSplit() != split || !urls[i].is_valid() ||
++          TransferURL(tab) != urls[i])
++        return false;
++    }
++    return true;
++  }
++};
++
++void FinishTransfer(SplitTransfer transfer, BrowserWindowInterface* dest) {
++  if (!dest || !dest->GetProfile()->IsRegularProfile() ||
++      dest->GetProfile()->GetPath() != transfer.target || !transfer.IsCurrent())
++    return;
++  auto* strip = dest->GetTabStripModel();
++  std::vector<tabs::TabHandle> added;
++  for (const auto& url : transfer.urls) {
++    auto* page = chrome::AddAndReturnTabAt(dest, url, -1, false);
++    auto* tab = page ? tabs::TabInterface::GetFromContents(page) : nullptr;
++    if (!tab || tab->GetBrowserWindowInterface() != dest) break;
++    added.push_back(tab->GetHandle());
++  }
++  std::vector<int> indices;
++  for (size_t i = 0; i < added.size(); ++i) {
++    auto* tab = added[i].Get();
++    if (!tab || tab->GetBrowserWindowInterface() != dest || tab->GetSplit() ||
++        tab->GetContents()->GetVisibleURL() != transfer.urls[i]) break;
++    int index = strip->GetIndexOfTab(tab);
++    if (!strip->ContainsIndex(index)) break;
++    indices.push_back(index);
++  }
++  if (indices.size() != 2 || !transfer.IsCurrent()) {
++    // No source changes. Undo only untouched tabs created by this attempt.
++    for (size_t i = 0; i < added.size(); ++i) {
++      auto* tab = added[i].Get();
++      if (tab && tab->GetBrowserWindowInterface() == dest && !tab->GetSplit() &&
++          tab->GetContents()->GetVisibleURL() == transfer.urls[i]) {
++        strip->CloseWebContentsAt(strip->GetIndexOfTab(tab), TabCloseTypes::CLOSE_NONE);
++      }
++    }
++    return;
++  }
++  const auto split = strip->AddToNewSplit(indices, transfer.layout,
++                                          split_tabs::SplitTabCreatedSource::kTabContextMenu);
++  const auto members = strip->GetSplitData(split)->ListTabs();
++  if (members.size() != 2 || members[0] != added[0].Get() ||
++      members[1] != added[1].Get() || !transfer.IsCurrent()) return;
++  strip->ActivateTabAt(strip->GetIndexOfTab(members[transfer.selected]));
++  transfer.owner->GetTabStripModel()->ExecuteCloseTabsCommand(base::BindRepeating(
++      [](SplitTransfer snapshot) {
++        return snapshot.IsCurrent() ? snapshot.panes : std::vector<tabs::TabHandle>();
++      }, std::move(transfer)), false);
++}
++
++void ConfirmTransfer(SplitTransfer transfer, const std::u16string& profile_name) {
++  if (!transfer.IsCurrent()) return;
++  auto* owner = transfer.owner.get();
++  ui::DialogModel::Builder dialog;
++  dialog.SetTitle(u"Move split to " + profile_name + u"?")
++      .AddParagraph(ui::DialogModelLabel(
++          u"Save any form entries first. Both addresses will reopen with fresh navigation "
++          u"history using the destination profile’s cookies and sign-in. The original tabs "
++          u"will close after both new tabs are in a split."))
++      .AddCancelButton(base::DoNothing())
++      .AddOkButton(base::BindOnce([](SplitTransfer snapshot) {
++        if (!snapshot.IsCurrent()) return;
++        auto target = snapshot.target;
++        profiles::SwitchToProfile(target, false,
++            base::BindOnce(&FinishTransfer, std::move(snapshot)));
++      }, std::move(transfer)), ui::DialogModel::Button::Params().SetLabel(u"Move split"));
++  chrome::ShowBrowserModal(owner, dialog.Build());
++}
++
+ enum Command {
+   kPin = 10000, kSeparate, kDuplicate, kGroup, kProfile, kWindow,
+   kClose, kCloseOthers, kCloseBelow, kNoProfile,
+-  kFirstPane
++  kFirstProfile, kFirstPane = 11000
+ };
+ enum PaneAction { kPaneMenu, kFocus, kReload, kDuplicatePane, kClosePane, kStride };
+ 
+@@ -40,7 +163,17 @@
+     AddSeparator(ui::NORMAL_SEPARATOR);
+     AddItem(kGroup, u"New group with tab");
+     auto profiles = std::make_unique<ui::SimpleMenuModel>(this);
+-    profiles->AddItem(kNoProfile, u"Moving splits between profiles is unavailable");
++    auto* owner = strip_->delegate()->GetBrowserWindowInterface();
++    auto* manager = g_browser_process->profile_manager();
++    if (manager && owner->GetProfile()->IsRegularProfile()) {
++      for (auto* entry : manager->GetProfileAttributesStorage().GetAllProfilesAttributesSortedForDisplay()) {
++        if (!EligibleDestination(owner->GetProfile(), entry)) continue;
++        if (profiles_.size() == kFirstPane - kFirstProfile) break;
++        profiles->AddItem(kFirstProfile + static_cast<int>(profiles_.size()), entry->GetName());
++        profiles_.emplace_back(entry->GetPath(), entry->GetName());
++      }
++    }
++    if (profiles_.empty()) profiles->AddItem(kNoProfile, u"No other available profile");
+     AddSubMenu(kProfile, u"Move to profile", profiles.get());
+     children_.push_back(std::move(profiles));
+     auto windows = ExistingWindowSubMenuModel::Create(native_delegate, tab_menu_delegate, strip, tab);
+@@ -71,6 +204,17 @@
+ 
+   bool IsCommandIdEnabled(int id) const override {
+     if (!Intact() || id == kPin || id == kNoProfile) return false;
++    if (id == kProfile || (id >= kFirstProfile && id < kFirstPane)) {
++      if (panes_.size() != 2 || profiles_.empty() ||
++          !std::ranges::all_of(panes_, [](auto h) { return TransferURL(h.Get()).is_valid(); })) return false;
++      if (id != kProfile) {
++        const size_t i = id - kFirstProfile;
++        auto* manager = g_browser_process->profile_manager();
++        return i < profiles_.size() && manager && EligibleDestination(
++            strip_->delegate()->GetBrowserWindowInterface()->GetProfile(),
++            manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(profiles_[i].first));
++      }
++    }
+     if (id == kGroup) return strip_->SupportsTabGroups();
+     if (id == kWindow) return strip_->GetTabsForCommand(context_).size() == panes_.size();
+     if (id == kCloseOthers || id == kCloseBelow) return !CloseTargets(id).empty();
+@@ -106,6 +250,14 @@
+             });
+             return snapshot;
+           }, strip_->delegate()->GetBrowserWindowInterface()->GetWeakPtr(), std::move(handles)), true);
++    } else if (id >= kFirstProfile && id < kFirstPane) {
++      const auto& [path, name] = profiles_[id - kFirstProfile];
++      auto* owner = strip_->delegate()->GetBrowserWindowInterface();
++      std::vector<GURL> urls;
++      for (auto handle : panes_) urls.push_back(TransferURL(handle.Get()));
++      ConfirmTransfer({owner->GetWeakPtr(), split_, panes_, std::move(urls), path,
++                       *strip_->GetSplitData(split_)->visual_data(),
++                       strip_->GetActiveTab() == panes_[1].Get() ? 1u : 0u}, name);
+     } else if (id >= kFirstPane) {
+       auto* tab = panes_[(id - kFirstPane) / kStride].Get();
+       const int index = strip_->GetIndexOfTab(tab);
+@@ -149,6 +301,7 @@
+   raw_ptr<TabStripModel> strip_;
+   const tabs::TabHandle context_;
+   const split_tabs::SplitTabId split_;
++  std::vector<std::pair<base::FilePath, std::u16string>> profiles_;
+   std::vector<tabs::TabHandle> panes_;
+   std::vector<std::unique_ptr<ui::SimpleMenuModel>> children_;
+ };

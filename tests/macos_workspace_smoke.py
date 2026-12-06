@@ -44,6 +44,15 @@ def run(app, scratch):
         subprocess.run([str(helper), "easels", "--source", str(source), "--destination", str(collection)], check=True)
         if (collection / "Arc Easels.zip").read_bytes() != source.read_bytes():
             raise ValueError("The packaged importer changed the Easels export")
+        native = Path(work) / "Library/Application Support/Arc"
+        native.mkdir(parents=True)
+        spaces = ["space-A", {"title": "Native workspace", "profile": {"default": {}}}]
+        (native / "StorableSidebar.json").write_text(json.dumps({"sidebar": {"containers": [{"spaces": spaces}]}}))
+        destination = Path(work) / "Native workspace"
+        subprocess.run([helper, "stage", "--source", native, "--destination", destination], check=True)
+        restored = json.loads((destination / "Profile 1/Browsr import.json").read_bytes())
+        if [s["source"] for s in restored["spaces"]] != ["space-A"]:
+            raise ValueError("The packaged importer lost the native Arc Space")
         subprocess.run(["node", "tests/arc_browser_smoke.mjs", str(exe), work, str(helper)],
                        cwd=Path(__file__).resolve().parents[1], check=True,
                        env={**os.environ, "BROWSR_TEST_PYTHON": sys.executable})

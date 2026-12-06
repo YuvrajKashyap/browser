@@ -1,0 +1,114 @@
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -239,6 +239,12 @@
+     if (!child->GetVisible() || !child->bounds().Contains(point)) {
+       continue;
+     }
++    // The two positioning spacers can overlap the centered address after
++    // layout. Skip them and continue looking for a real control at the point.
++    const auto id = child->GetProperty(views::kElementIdentifierKey);
++    if (id == kBrowsrLeadingAddressSpacer || id == kBrowsrTrailingAddressSpacer) {
++      continue;
++    }
+     // Recurse into known icon container types to check their children.
+     if (views::IsViewClass<VerticalTabStripTopContainer>(child) ||
+         views::IsViewClass<ToolbarIconContainerView>(child) ||
+--- a/chrome/browser/ui/views/spaces/space_switcher_view.cc
++++ b/chrome/browser/ui/views/spaces/space_switcher_view.cc
+@@ -188,6 +188,16 @@
+   }
+   ~SpaceChipButton() override = default;
+ 
++  void SetActiveSpace(bool active) {
++    active_ = active;
++    UpdateAppearance();
++  }
++
++  void StateChanged(ButtonState old_state) override {
++    views::LabelButton::StateChanged(old_state);
++    UpdateAppearance();
++  }
++
+   bool OnMousePressed(const ui::MouseEvent& event) override {
+     if (event.IsOnlyLeftMouseButton()) {
+       press_ = ConvertPointToScreen(this, event.location());
+@@ -243,6 +253,21 @@
+   }
+ 
+  private:
++  void UpdateAppearance() {
++    const bool hot = GetState() == STATE_HOVERED || GetState() == STATE_PRESSED;
++    if (layer()) {
++      layer()->SetOpacity(active_ || hot ? 1.0f : 0.48f);
++    }
++    if (hot && GetColorProvider()) {
++      SetBackground(views::CreateRoundedRectBackground(
++          SkColorSetA(GetColorProvider()->GetColor(ui::kColorLabelForeground),
++                      GetState() == STATE_PRESSED ? 0x38 : 0x24), 6));
++    } else {
++      SetBackground(nullptr);
++    }
++  }
++
++  bool active_ = false;
+   DropCallback drop_;
+   std::optional<gfx::Point> press_;
+   bool dragging_ = false;
+@@ -396,7 +421,7 @@
+     button->SetAccessibleName(name);
+     button->SetPaintToLayer();
+     button->layer()->SetFillsBoundsOpaquely(false);
+-    button->layer()->SetOpacity(active ? 1.0f : 0.48f);
++    button->SetActiveSpace(active);
+     chips_.emplace_back(glyphs->AddChildView(std::move(button)), space.id());
+   }
+   make_action(u"Add", false);
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.cc
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+@@ -194,12 +194,38 @@
+     icon_->SetImage(icon);
+   }
+ 
++  void StateChanged(ButtonState old_state) override {
++    views::Button::StateChanged(old_state);
++    UpdatePointerFeedback();
++  }
++
++  void UpdatePointerFeedback() {
++    if (chosen_) {
++      return;
++    }
++    if (GetState() == STATE_HOVERED || GetState() == STATE_PRESSED) {
++      const SkColor ink = UseSystemColors(*this) && GetColorProvider()
++          ? GetColorProvider()->GetColor(ui::kColorLabelForeground)
++          : SK_ColorWHITE;
++      SetBackground(views::CreateRoundedRectBackground(
++          SkColorSetA(ink, GetState() == STATE_PRESSED ? 0x38 : 0x24), kRowRadius));
++    } else {
++      SetBackground(nullptr);
++    }
++  }
++
++  void SetChosen(bool chosen) {
++    chosen_ = chosen;
++    UpdatePointerFeedback();
++  }
++
+   void SetInk(SkColor title, SkColor hint) {
+     title_->SetEnabledColor(title);
+     action_->SetEnabledColor(hint);
+   }
+ 
+  private:
++  bool chosen_ = false;
+   raw_ptr<views::ImageView> icon_;
+   raw_ptr<views::Label> title_;
+   raw_ptr<views::Label> action_;
+@@ -761,6 +787,7 @@
+ }
+ 
+ void CommandBarView::StyleRow(ResultRow* row, bool chosen) {
++  row->SetChosen(chosen);
+   const auto* provider = GetColorProvider();
+   const bool system = UseSystemColors(*this) && provider;
+   SkColor ink = system ? provider->GetColor(ui::kColorLabelForeground) : SK_ColorWHITE;

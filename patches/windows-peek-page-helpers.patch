@@ -1,0 +1,93 @@
+diff --git a/chrome/browser/ui/views/peek/peek_view.cc b/chrome/browser/ui/views/peek/peek_view.cc
+--- a/chrome/browser/ui/views/peek/peek_view.cc
++++ b/chrome/browser/ui/views/peek/peek_view.cc
+@@ -14,6 +14,15 @@
+ #include "base/time/time.h"
+ #include "chrome/app/vector_icons/vector_icons.h"
+ #include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/content_settings/page_specific_content_settings_delegate.h"
++#include "chrome/browser/ui/webui/webui_embedding_context.h"
++#include "components/content_settings/browser/page_specific_content_settings.h"
++#include "components/permissions/permission_request_manager.h"
++#include "components/permissions/permission_recovery_success_rate_tracker.h"
++#include "extensions/buildflags/buildflags.h"
++#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
++#include "chrome/browser/extensions/tab_helper.h"
++#endif
+ #include "chrome/browser/ui/browser.h"
+ #include "chrome/browser/ui/browser_location_bar_model_delegate.h"
+ #include "chrome/browser/ui/browser_tabstrip.h"
+@@ -78,6 +87,25 @@
+ 
+ namespace {
+ 
++// Attach the helpers normally supplied to tab contents. Peek owns a detached
++// WebContents, but its permissions and page info still need browser context.
++void PreparePeekContents(content::WebContents* contents,
++                         BrowserWindowInterface* browser) {
++  webui::SetBrowserWindowInterface(contents, browser);
++  if (!permissions::PermissionRequestManager::FromWebContents(contents))
++    permissions::PermissionRequestManager::CreateForWebContents(contents);
++  if (!permissions::PermissionRecoverySuccessRateTracker::FromWebContents(contents))
++    permissions::PermissionRecoverySuccessRateTracker::CreateForWebContents(contents);
++  if (!content_settings::PageSpecificContentSettings::GetDelegateForWebContents(contents)) {
++    content_settings::PageSpecificContentSettings::CreateForWebContents(
++        contents, std::make_unique<PageSpecificContentSettingsDelegate>(contents));
++  }
++#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
++  if (!extensions::TabHelper::FromWebContents(contents))
++    extensions::TabHelper::CreateForWebContents(contents);
++#endif
++}
++
+ // The peek over `source`'s window, opened if there is none. Null when the
+ // tab has no browser view (tests, a closing window).
+ PeekView* OpenOrGet(tabs::TabInterface* source) {
+@@ -128,6 +156,7 @@
+   peek->Observe(nullptr);
+   peek->contents_->SetDelegate(nullptr);
+   peek->contents_ = std::move(contents);
++  PreparePeekContents(peek->contents_.get(), peek->browser_);
+   BrowserLocationBarModelDelegate::SetPeekContents(peek->browser_->GetTabStripModel(), peek->contents_.get());
+   peek->contents_->SetDelegate(peek);
+   peek->Observe(peek->contents_.get());
+@@ -166,6 +195,7 @@
+   GetViewAccessibility().SetRole(ax::mojom::Role::kDialog);
+   contents_ = content::WebContents::Create(
+       content::WebContents::CreateParams(browser_->GetProfile()));
++  PreparePeekContents(contents_.get(), browser_);
+   contents_->SetDelegate(this);
+   Observe(contents_.get());
+   BuildContents();
+diff --git a/chrome/browser/ui/views/peek/BUILD.gn b/chrome/browser/ui/views/peek/BUILD.gn
+--- a/chrome/browser/ui/views/peek/BUILD.gn
++++ b/chrome/browser/ui/views/peek/BUILD.gn
+@@ -1,6 +1,8 @@
+ # Copyright 2026 The Stedding Authors
+ # Use of this source code is governed by a BSD-style license that can be
+ # found in the LICENSE file.
++
++import("//extensions/buildflags/buildflags.gni")
+ 
+ source_set("peek") {
+   public = [
+@@ -21,6 +23,11 @@
+ 
+   deps = [
+     "//chrome/browser/profiles:profile",
++    "//chrome/browser/content_settings",
++    "//chrome/browser/ui/webui:webui_util",
++    "//components/content_settings/browser",
++    "//components/permissions",
++    "//extensions/buildflags",
+     "//chrome/browser/ui:browser_location_bar_model_delegate",
+     "//chrome/browser/ui/views/tabs/common:impl",
+     "//chrome/browser/ui/spaces",
+@@ -32,4 +39,7 @@
+     "//chrome/browser/ui/navigator",
+     "//chrome/app/vector_icons",
+   ]
++  if (enable_extensions_core) {
++    deps += [ "//chrome/browser/extensions" ]
++  }
+ }

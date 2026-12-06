@@ -1,0 +1,93 @@
+diff --git a/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_layout_css_helper.h b/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_layout_css_helper.h
+--- a/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_layout_css_helper.h
++++ b/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_layout_css_helper.h
+@@ -27,6 +27,8 @@
+  public:
+   // Generates the CSS content for layout constants and fonts.
+   static std::string GenerateLayoutConstantsCss();
++
++  static int NavigationExtraGap();
+ 
+   static bool ShouldHandleRequest(const std::string& path);
+   static void HandleRequest(const std::string& path,
+diff --git a/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_layout_css_helper.cc b/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_layout_css_helper.cc
+--- a/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_layout_css_helper.cc
++++ b/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_layout_css_helper.cc
+@@ -205,6 +205,17 @@
+ }  // namespace
+ 
+ // static
++int WebUIToolbarLayoutCssHelper::NavigationExtraGap() {
++#if BUILDFLAG(IS_WIN)
++  if (base::FeatureList::IsEnabled(stedding::kArcStyleWindow) &&
++      !ui::TouchUiController::Get()->touch_ui()) {
++    return 8;
++  }
++#endif
++  return 0;
++}
++
++// static
+ std::string WebUIToolbarLayoutCssHelper::GenerateLayoutConstantsCss() {
+   std::string css_string;
+   // At the time of this update, actual usage was about 5.9KiB.
+@@ -307,12 +318,8 @@
+                        IconLabelBubbleView::kIconLabelBubbleFadeOutDurationMs),
+                    "ms;"});
+ 
+-#if BUILDFLAG(IS_WIN)
+-  if (base::FeatureList::IsEnabled(stedding::kArcStyleWindow) &&
+-      !ui::TouchUiController::Get()->touch_ui()) {
+-    css_string += "--browsr-navigation-extra-gap:8px;";
+-  }
+-#endif
++  base::StrAppend(&css_string, {"--browsr-navigation-extra-gap:",
++                                base::NumberToString(NavigationExtraGap()), "px;"});
+   css_string.push_back('}');
+ 
+   return css_string;
+diff --git a/chrome/browser/ui/views/toolbar/webui_toolbar_web_view.cc b/chrome/browser/ui/views/toolbar/webui_toolbar_web_view.cc
+--- a/chrome/browser/ui/views/toolbar/webui_toolbar_web_view.cc
++++ b/chrome/browser/ui/views/toolbar/webui_toolbar_web_view.cc
+@@ -71,6 +71,7 @@
+ #include "chrome/browser/ui/webui/webui_toolbar/utils/toolbar_button_utils.h"
+ #include "chrome/browser/ui/webui/webui_toolbar/webui_toolbar_drag_state.h"
+ #include "chrome/browser/ui/webui/webui_toolbar/webui_toolbar_drop_navigator.h"
++#include "chrome/browser/ui/webui/webui_toolbar/webui_toolbar_layout_css_helper.h"
+ #include "chrome/browser/ui/webui/webui_toolbar/webui_toolbar_extensions_container.h"
+ #include "chrome/browser/ui/webui/webui_toolbar/webui_toolbar_ui.h"
+ #include "chrome/common/chrome_features.h"
+@@ -2091,8 +2092,11 @@
+     width += (button_count - 1) * gap;
+   }
+ 
+-  // TODO(crbug.com/517948314): This isn't sizing the forward button correctly.
++  const int navigation_extra_gap = WebUIToolbarLayoutCssHelper::NavigationExtraGap();
+   if (features::IsWebUIBackForwardButtonEnabled()) {
++    // The Back control reserves a full trailing gap and a negative half-gap
++    // at its leading edge. Include both in the native WebView bounds.
++    width += navigation_extra_gap / 2;
+     const gfx::Insets default_insets =
+         ::GetLayoutInsets(LayoutInset::TOOLBAR_INTERIOR_MARGIN);
+     width += GetMirrored() ? default_insets.right() : default_insets.left();
+@@ -2162,7 +2166,8 @@
+     bool allow_overflow = !ToolbarControllerUtil::PreventOverflow();
+     if (features::IsWebUIBackForwardButtonEnabled() &&
+         forward_control_.IsPinned()) {
+-      int next_button_width = NextButtonWidth(size, gap, button_count);
++      int next_button_width =
++          NextButtonWidth(size, gap, button_count) + navigation_extra_gap;
+       bool is_forward_button_overflowed =
+           !force_navigation_buttons && allow_overflow &&
+           available_width.is_bounded() &&
+diff --git a/chrome/browser/ui/views/toolbar/BUILD.gn b/chrome/browser/ui/views/toolbar/BUILD.gn
+--- a/chrome/browser/ui/views/toolbar/BUILD.gn
++++ b/chrome/browser/ui/views/toolbar/BUILD.gn
+@@ -338,6 +338,7 @@
+     "//chrome/browser/ui/webui/top_chrome",
+     "//chrome/browser/ui/webui/webui_toolbar",
+     "//chrome/browser/ui/webui/webui_toolbar:impl",
++    "//chrome/browser/ui/webui/webui_toolbar:layout_css_helper",
+     "//chrome/browser/ui/webui/webui_toolbar/adapters:impl",
+     "//chrome/browser/ui/window_feature_controller",
+     "//chrome/browser/upgrade_detector",

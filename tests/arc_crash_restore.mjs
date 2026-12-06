@@ -23,6 +23,7 @@ const space = '01234567012345670123456701234567';
 const home = origin + '/pin-home';
 const current = origin + '/current-before-loss';
 const today = origin + '/today';
+const otherWindow = origin + '/separate-window';
 await writeFile(path.join(profile,'Browsr import.json'), JSON.stringify({
   version:1, spaces:[{id:space,name:'Crash test',icon:'',color:-1}],active:space,selected:'today',
   tabs:[{source:'pin',kind:'pin',space,url:home,home,title:'Saved pin'},
@@ -42,6 +43,7 @@ async function start(importing) {
   const flags=['--user-data-dir='+profile,'--no-default-browser-check','--no-first-run','--lang=en-US',
     '--remote-debugging-port=0','--disable-background-networking','--disable-component-update',
     '--host-resolver-rules=MAP * ~NOTFOUND,EXCLUDE 127.0.0.1'];
+  if (process.argv.includes('--private-desktop')) flags.push('--enable-features=NetworkServiceInProcess2');
   if (importing) flags.push('--headless','--browsr-import-workspace','--browsr-import-launcher','about:blank');
   else flags.push('--force-renderer-accessibility');
   const child=spawn(path.resolve(executable),flags,{stdio:'ignore'});
@@ -74,6 +76,8 @@ try {
     await tab.send('Page.navigate',{url:current});
     await until(async()=>(await tab.send('Runtime.evaluate',{expression:'location.href === '+JSON.stringify(current)+' && document.visibilityState === "visible"'})).result.value);
   } finally {tab.close();}
+  await fixture.browser.send('Target.createTarget',{url:otherWindow,newWindow:true});
+  await until(async()=>(await fixture.pages()).some(p=>p.url===otherWindow));
   await until(pinCatalog);
   const sessions=path.join(defaults,'Sessions');
   await until(async()=> (await readdir(sessions)).some(n=>n.startsWith('Session_')));
@@ -90,13 +94,6 @@ try {
 
   // Ordinary shortcut flags. Omit --restore-last-session so this exercises the user's recovery path.
   fixture=await start(false);
-  let mode='automatic';
-  if (!(await fixture.pages()).some(p=>p.url===current)) {
-    mode='native Restore pages prompt';
-    const press=spawnSync('powershell',['-NoProfile','-ExecutionPolicy','Bypass','-File',
-      'tests/arc_crash_restore.ps1',String(fixture.child.pid)],{stdio:'inherit',timeout:20000});
-    assert.equal(press.status,0,'native restore prompt');
-  }
   const restored=await until(async()=>{
     const pages=await fixture.pages();
     const selected=pages.find(p=>p.url===current);
@@ -110,11 +107,10 @@ try {
       windows.get(id).push(page.url);
     }
     assert.deepEqual(windows.get(restoredWindow).sort(),[current,today].sort());
-    // A separate startup window, if retained by Chromium, shares the pin
-    // catalog. Its unopened home mirror must stay out of the restored window.
-    for (const [id,urls] of windows) {
-      if (id!==restoredWindow) assert.deepEqual(urls,[home]);
-    }
+    assert.equal(windows.size,2,'recover only the two original windows');
+    const other=[...windows].filter(([id,urls])=>id!==restoredWindow && urls.includes(otherWindow));
+    assert.equal(other.length,1,'second window restored separately');
+    assert.equal(other[0][1].filter(url=>url===otherWindow).length,1);
     return selected;
   });
   const recoveredTab=await connect(restored.webSocketDebuggerUrl);
@@ -122,10 +118,53 @@ try {
     const history=await recoveredTab.send('Page.getNavigationHistory');
     assert.equal(history.entries[history.currentIndex].url,current);
     assert.ok(history.entries.slice(0,history.currentIndex).some(e=>e.url===home));
-    await until(async()=>(await recoveredTab.send('Runtime.evaluate',{expression:'document.visibilityState === "visible"'})).result.value);
+    let lastVisibility;
+    try {
+      await until(async()=>{
+        const state=await recoveredTab.send('Runtime.evaluate',{
+          expression:'JSON.stringify({visibility:document.visibilityState,hidden:document.hidden,focus:document.hasFocus(),url:location.href})'});
+        lastVisibility=state.result.value;
+        return JSON.parse(lastVisibility).visibility==='visible';
+      });
+      console.log('Recovered selected page state:',lastVisibility);
+    } catch (error) {
+      const target=await fixture.browser.send('Target.getTargetInfo',{targetId:restored.id}).catch(()=>null);
+      const windowId=await fixture.browser.send('Browser.getWindowForTarget',{targetId:restored.id}).catch(()=>null);
+      const bounds=windowId ? await fixture.browser.send('Browser.getWindowBounds',{windowId:windowId.windowId}).catch(()=>null) : null;
+      throw Error(`${error.message}; recovered page state=${lastVisibility}; target=${JSON.stringify(target?.targetInfo)}; window=${JSON.stringify(bounds)}`,{cause:error});
+    }
   } finally {recoveredTab.close();}
   await until(pinCatalog);
-  console.log('PASS',mode,'recovered pin identity, saved home, independent Today tab, active selection and navigation history');
+  const prompt=spawnSync('powershell',['-NoProfile','-ExecutionPolicy','Bypass','-File',
+    'tests/arc_crash_restore.ps1',String(fixture.child.pid),'-ExpectAbsent'],{stdio:'inherit',timeout:20000});
+  assert.equal(prompt.status,0,'no crash bubble after automatic recovery');
+  if (process.argv.includes('--after-stable')) {
+    const retryGuard=async()=>{
+      const saved=JSON.parse(await readFile(path.join(defaults,'Preferences'),'utf8'));
+      return saved.browsr?.session?.recovery_attempted === true;
+    };
+    await until(retryGuard);
+    await until(async()=>!await retryGuard(),95);
+    assert.ok(fixture.child.kill());
+    await fixture.exit; fixture.browser.close(); fixture=null;
+    fixture=await start(false);
+    await until(async()=>(await fixture.pages()).some(p=>p.url===current));
+    const check=spawnSync('powershell',['-NoProfile','-ExecutionPolicy','Bypass','-File',
+      'tests/arc_crash_restore.ps1',String(fixture.child.pid),'-ExpectAbsent'],{stdio:'inherit',timeout:20000});
+    assert.equal(check.status,0,'interruption after a stable recovery restores automatically');
+    console.log('PASS automatic recovery rearmed after stable use');
+  }
+  if (process.argv.includes('--repeat-interruption')) {
+    assert.ok(fixture.child.kill());
+    await fixture.exit; fixture.browser.close(); fixture=null;
+    fixture=await start(false);
+    const fallback=spawnSync('powershell',['-NoProfile','-ExecutionPolicy','Bypass','-File',
+      'tests/arc_crash_restore.ps1',String(fixture.child.pid)],{stdio:'inherit',timeout:20000});
+    assert.equal(fallback.status,0,'repeated interruption offers manual recovery');
+    await until(async()=>(await fixture.pages()).some(p=>p.url===current));
+    console.log('PASS second interruption retains manual recovery');
+  }
+  console.log('PASS automatic','recovered pin identity, saved home, independent Today tab, active selection and navigation history');
 } finally {
   try {if(fixture) await closeHomeFixture(fixture.browser,fixture.child,fixture.exit);}
   finally {site.close();console.log('Synthetic profile:',profile);}

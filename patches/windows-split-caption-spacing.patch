@@ -1,0 +1,23 @@
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+@@ -717,8 +717,17 @@
+ }
+ 
+ int BrowserViewTabbedLayoutImpl::GetMinimumGrabHandlePadding() const {
+-  return kVerticalTabsGrabHandleSize -
+-         GetLayoutInsets(LayoutInset::TOOLBAR_INTERIOR_MARGIN).right();
++  int grab_handle = kVerticalTabsGrabHandleSize;
++#if BUILDFLAG(IS_WIN)
++  if (base::FeatureList::IsEnabled(stedding::kArcStyleWindow)) {
++    // The compact toolbar leaves a six-DIP drag gap before Minimize.
++    // The blank titlebar around the centered address is also draggable.
++    grab_handle = 6;
++  }
++#endif
++  return std::max(0, grab_handle -
++                         GetLayoutInsets(LayoutInset::TOOLBAR_INTERIOR_MARGIN)
++                             .right());
+ }
+ 
+ gfx::Size BrowserViewTabbedLayoutImpl::GetMinimumMainAreaSize(

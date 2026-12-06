@@ -60,8 +60,17 @@ class WindowsBrowserRegistrationTest(unittest.TestCase):
                 with self.assertRaises(FileNotFoundError):
                     winreg.OpenKey(self.root, "Software\\Classes\\" + scheme)
             self.assertEqual(self.read(self.reg.URL_CLASS + r"\shell\open\command"),
-                f'"{exe}" --user-data-dir="{self.profile}" --no-default-browser-check --single-argument %1')
+                f'"{exe}" --user-data-dir="{self.profile}" --no-default-browser-check --no-first-run --single-argument %1')
             self.assertEqual(self.read(self.reg.CAPABILITIES + r"\FileAssociations", ".html"), "Browsr.HTML")
+
+    def test_shortcut_upgrades_retain_the_same_workspace(self):
+        from tools.install_windows import profile_from_shortcut_arguments
+        old = f'--user-data-dir="{self.profile}" --no-default-browser-check'
+        for arguments in (old, self.reg.workspace_launch_arguments(self.profile),
+                          self.reg.workspace_launch_arguments(self.profile, pending=True)):
+            self.assertEqual(profile_from_shortcut_arguments(arguments), self.profile)
+        with self.assertRaises(ValueError):
+            profile_from_shortcut_arguments(old + " --unrecognized-switch")
 
     def test_failed_shortcut_publication_rolls_back_new_keys_and_upgrade(self):
         import winreg

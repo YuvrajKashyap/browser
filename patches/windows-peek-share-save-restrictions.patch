@@ -1,0 +1,193 @@
+--- a/chrome/browser/ui/tab_contents/BUILD.gn
++++ b/chrome/browser/ui/tab_contents/BUILD.gn
+@@ -175,3 +175,18 @@
+     ]
+   }
+ }
++
++source_set("peek_content_restrictions") {
++  sources = [ "peek_content_restrictions.cc", "peek_content_restrictions.h" ]
++  deps = [
++    "//base",
++    "//chrome/browser:browser_process",
++    "//chrome/browser/profiles:profile",
++    "//chrome/browser/ui/browser_window",
++    "//chrome/common",
++    "//components/policy/core/common",
++    "//components/prefs",
++    "//content/public/browser",
++    "//content/public/common",
++  ]
++}
+--- a/chrome/browser/ui/pdf/BUILD.gn
++++ b/chrome/browser/ui/pdf/BUILD.gn
+@@ -19,6 +19,7 @@
+     "//chrome/browser/pdf",
+     "//chrome/browser/screen_ai:screen_ai_install_state",
+     "//chrome/browser/ui/tab_contents",
++    "//chrome/browser/ui/tab_contents:peek_content_restrictions",
+     "//chrome/browser/ui/user_education",
+     "//chrome/common",
+     "//components/pdf/browser",
+--- a/chrome/browser/ui/pdf/chrome_pdf_document_helper_client.cc
++++ b/chrome/browser/ui/pdf/chrome_pdf_document_helper_client.cc
+@@ -13,6 +13,7 @@
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/screen_ai/screen_ai_install_state.h"
+ #include "chrome/browser/ui/tab_contents/core_tab_helper.h"
++#include "chrome/browser/ui/tab_contents/peek_content_restrictions.h"
+ #include "chrome/browser/ui/user_education/browser_user_education_interface.h"
+ #include "chrome/common/chrome_content_client.h"
+ #include "chrome/common/chrome_render_frame.mojom.h"
+@@ -196,6 +197,8 @@
+   // |core_tab_helper| is null for WebViewGuest.
+   if (core_tab_helper) {
+     core_tab_helper->UpdateContentRestrictions(content_restrictions);
++  } else {
++    browsr::SetPeekContentRestrictions(web_contents_to_use, content_restrictions);
+   }
+ }
+ 
+--- a/chrome/browser/sharing_hub/BUILD.gn
++++ b/chrome/browser/sharing_hub/BUILD.gn
+@@ -41,6 +41,7 @@
+     "//chrome/browser/ui/browser_window",
+     "//chrome/browser/ui/navigator",
+     "//chrome/browser/ui/qrcode_generator",
++    "//chrome/browser/ui/tab_contents:peek_content_restrictions",
+     "//chrome/browser/ui/webui:webui_util",
+     "//chrome/common:constants",
+     "//components/prefs",
+--- a/chrome/browser/sharing_hub/sharing_hub_model.cc
++++ b/chrome/browser/sharing_hub/sharing_hub_model.cc
+@@ -23,6 +23,7 @@
+ #include "chrome/browser/ui/navigator/browser_navigator.h"
+ #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+ #include "chrome/browser/ui/qrcode_generator/qrcode_generator_bubble_controller.h"
++#include "chrome/browser/ui/tab_contents/peek_content_restrictions.h"
+ #include "chrome/browser/ui/webui/webui_embedding_context.h"
+ #include "chrome/grit/generated_resources.h"
+ #include "components/strings/grit/components_strings.h"
+@@ -86,8 +87,8 @@
+       auto* tab = tabs::TabInterface::MaybeGetFromContents(web_contents);
+       auto* browser = tab ? tab->GetBrowserWindowInterface()
+                           : webui::GetBrowserWindowInterface(web_contents);
+-      if (browser && chrome::CanSavePage(browser) &&
+-          content::IsSavableURL(web_contents->GetLastCommittedURL())) {
++      if (browser && (tab ? chrome::CanSavePage(browser)
++                          : browsr::CanSavePeekPage(browser, web_contents))) {
+         results.push_back(action);
+       }
+     } else {
+--- a/chrome/browser/ui/sharing_hub/BUILD.gn
++++ b/chrome/browser/ui/sharing_hub/BUILD.gn
+@@ -50,6 +50,7 @@
+     "//chrome/browser/ui:browser_window_header",
+     "//chrome/browser/ui/browser_window",
+     "//chrome/browser/ui/tabs:tab_strip",
++    "//chrome/browser/ui/tab_contents:peek_content_restrictions",
+     "//chrome/browser/ui/views/frame:toolbar_button_provider",
+     "//chrome/browser/ui/views/sharing_hub",
+     "//chrome/browser/ui/webui:webui_util",
+--- a/chrome/browser/ui/sharing_hub/sharing_hub_bubble_controller_desktop_impl.cc
++++ b/chrome/browser/ui/sharing_hub/sharing_hub_bubble_controller_desktop_impl.cc
+@@ -18,6 +18,7 @@
+ #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+ #include "chrome/browser/ui/webui/webui_embedding_context.h"
+ #include "chrome/browser/ui/sharing_hub/screenshot/screenshot_captured_bubble_controller.h"
++#include "chrome/browser/ui/tab_contents/peek_content_restrictions.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/browser/ui/qrcode_generator/qrcode_generator_bubble_controller.h"
+ #include "chrome/browser/ui/send_tab_to_self/send_tab_to_self_bubble.h"
+@@ -131,7 +132,7 @@
+   } else if (action.command_id == IDC_SAVE_PAGE &&
+              !GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
+                  &GetWebContents())) {
+-    if (chrome::CanSavePage(browser)) {
++    if (browsr::CanSavePeekPage(browser, &GetWebContents())) {
+       GetWebContents().OnSavePage();
+     }
+   } else if (action.command_id == IDC_SHARING_HUB_SCREENSHOT) {
+--- /dev/null
++++ b/chrome/browser/ui/tab_contents/peek_content_restrictions.h
+@@ -0,0 +1,15 @@
++// Copyright 2026 The Browsr Authors
++// SPDX-License-Identifier: GPL-3.0-only
++#ifndef CHROME_BROWSER_UI_TAB_CONTENTS_PEEK_CONTENT_RESTRICTIONS_H_
++#define CHROME_BROWSER_UI_TAB_CONTENTS_PEEK_CONTENT_RESTRICTIONS_H_
++
++class BrowserWindowInterface;
++namespace content { class WebContents; }
++
++namespace browsr {
++// Records restrictions for detached Peek pages, which do not own tab features.
++void SetPeekContentRestrictions(content::WebContents* contents, int restrictions);
++bool CanSavePeekPage(const BrowserWindowInterface* browser,
++                     content::WebContents* contents);
++}  // namespace browsr
++#endif  // CHROME_BROWSER_UI_TAB_CONTENTS_PEEK_CONTENT_RESTRICTIONS_H_
+--- /dev/null
++++ b/chrome/browser/ui/tab_contents/peek_content_restrictions.cc
+@@ -0,0 +1,62 @@
++// Copyright 2026 The Browsr Authors
++// SPDX-License-Identifier: GPL-3.0-only
++#include "chrome/browser/ui/tab_contents/peek_content_restrictions.h"
++
++#include <memory>
++
++#include "base/supports_user_data.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/common/content_restriction.h"
++#include "chrome/common/pref_names.h"
++#include "components/policy/core/common/policy_pref_names.h"
++#include "components/prefs/pref_service.h"
++#include "content/public/browser/navigation_controller.h"
++#include "content/public/browser/navigation_entry.h"
++#include "content/public/browser/web_contents.h"
++#include "content/public/browser/web_contents_observer.h"
++#include "content/public/common/url_utils.h"
++
++namespace browsr {
++namespace {
++const char kRestrictionsKey[] = "BrowsrPeekContentRestrictions";
++class Restrictions : public content::WebContentsObserver,
++                     public base::SupportsUserData::Data {
++ public:
++  explicit Restrictions(content::WebContents* contents)
++      : content::WebContentsObserver(contents) {}
++  void DidStartLoading() override { value = 0; }
++  int value = 0;
++};
++}  // namespace
++
++void SetPeekContentRestrictions(content::WebContents* contents, int restrictions) {
++  auto* data = static_cast<Restrictions*>(contents->GetUserData(kRestrictionsKey));
++  if (!data) {
++    auto owned = std::make_unique<Restrictions>(contents);
++    data = owned.get();
++    contents->SetUserData(kRestrictionsKey, std::move(owned));
++  }
++  data->value = restrictions;
++}
++
++bool CanSavePeekPage(const BrowserWindowInterface* browser,
++                     content::WebContents* contents) {
++  if (!browser || !contents ||
++      browser->GetType() == BrowserWindowInterface::Type::TYPE_DEVTOOLS)
++    return false;
++  if (g_browser_process->local_state() &&
++      !g_browser_process->local_state()->GetBoolean(prefs::kAllowFileSelectionDialogs))
++    return false;
++  if (static_cast<policy::DownloadRestriction>(
++          browser->GetProfile()->GetPrefs()->GetInteger(
++              policy::policy_prefs::kDownloadRestrictions)) ==
++      policy::DownloadRestriction::ALL_FILES)
++    return false;
++  const auto* data = static_cast<Restrictions*>(contents->GetUserData(kRestrictionsKey));
++  const auto* entry = contents->GetController().GetLastCommittedEntry();
++  return entry && content::IsSavableURL(entry->GetURL()) &&
++         (!data || !(data->value & CONTENT_RESTRICTION_SAVE));
++}
++}  // namespace browsr

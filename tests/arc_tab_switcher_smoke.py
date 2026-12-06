@@ -42,10 +42,52 @@ class Page(BaseHTTPRequestHandler):
         pass
 
 
+def seed_visit(executable, root, base):
+            # Seed actual visit history with the browser on a separate disposable profile.
+            # Copying its closed database keeps that page out of both open tabs and Archive.
+            seed = root / "visit-seed"
+            seed.mkdir()
+            visited = base + "PaletteVisitUnique"
+            with launched(executable, seed, headless=True, extra_args=[visited]) as pages:
+                wait_for(lambda: visited in pages())
+                # A DevTools target URL can appear before navigation has committed.
+                # Wait for the actual fixture document, then close cleanly so its
+                # history backend flushes before the database is copied.
+                port = int((seed / "DevToolsActivePort").read_text().splitlines()[0])
+                script = r"""
+    const base = process.argv[1], expected = process.argv[2];
+    (async () => {
+      const deadline = Date.now() + 25000;
+      while (Date.now() < deadline) {
+        const tabs = await (await fetch(base + '/json/list')).json();
+        const tab = tabs.find(t => t.type === 'page' && t.url === expected);
+        if (tab) {
+          const ready = await new Promise((resolve, reject) => {
+            const ws = new WebSocket(tab.webSocketDebuggerUrl);
+            ws.onerror = reject;
+            ws.onopen = () => ws.send(JSON.stringify({id:1,method:'Runtime.evaluate',params:{expression:"document.readyState === 'complete' && document.title === 'PaletteVisitUnique'",returnByValue:true}}));
+            ws.onmessage = e => { const msg = JSON.parse(e.data); if (msg.id === 1) { resolve(msg.result?.result?.value === true); ws.close(); } };
+          });
+          if (ready) return;
+        }
+        await new Promise(r => setTimeout(r, 100));
+      }
+      throw new Error('History fixture document did not finish loading');
+    })().catch(e => { console.error(e); process.exitCode = 1; });
+    """
+                subprocess.run(["node", "-e", script, f"http://127.0.0.1:{port}", visited],
+                               timeout=30, check=True)
+            history_db = seed / "Default" / "History"
+            with closing(sqlite3.connect(history_db)) as db:
+                assert db.execute("select 1 from urls where url=? and visit_count>0", (visited,)).fetchone()
+            shutil.copy2(history_db, root / "Default" / "History")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("executable", type=Path)
     parser.add_argument("scratch", type=Path)
+    parser.add_argument("--private-mru", action="store_true", help="Run only native held-key MRU checks on a private desktop")
     args = parser.parse_args()
     with ThreadingHTTPServer(("127.0.0.1", 0), Page) as server, ExitStack() as cleanup:
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -53,44 +95,8 @@ def main():
         root = Path(tempfile.mkdtemp(prefix="browsr-tab-switcher-", dir=args.scratch))
         (root / "Default").mkdir()
         base = f"http://127.0.0.1:{server.server_port}/"
-        # Seed actual visit history with the browser on a separate disposable profile.
-        # Copying its closed database keeps that page out of both open tabs and Archive.
-        seed = root / "visit-seed"
-        seed.mkdir()
-        visited = base + "PaletteVisitUnique"
-        with launched(args.executable, seed, headless=True, extra_args=[visited]) as pages:
-            wait_for(lambda: visited in pages())
-            # A DevTools target URL can appear before navigation has committed.
-            # Wait for the actual fixture document, then close cleanly so its
-            # history backend flushes before the database is copied.
-            port = int((seed / "DevToolsActivePort").read_text().splitlines()[0])
-            script = r"""
-const base = process.argv[1], expected = process.argv[2];
-(async () => {
-  const deadline = Date.now() + 25000;
-  while (Date.now() < deadline) {
-    const tabs = await (await fetch(base + '/json/list')).json();
-    const tab = tabs.find(t => t.type === 'page' && t.url === expected);
-    if (tab) {
-      const ready = await new Promise((resolve, reject) => {
-        const ws = new WebSocket(tab.webSocketDebuggerUrl);
-        ws.onerror = reject;
-        ws.onopen = () => ws.send(JSON.stringify({id:1,method:'Runtime.evaluate',params:{expression:"document.readyState === 'complete' && document.title === 'PaletteVisitUnique'",returnByValue:true}}));
-        ws.onmessage = e => { const msg = JSON.parse(e.data); if (msg.id === 1) { resolve(msg.result?.result?.value === true); ws.close(); } };
-      });
-      if (ready) return;
-    }
-    await new Promise(r => setTimeout(r, 100));
-  }
-  throw new Error('History fixture document did not finish loading');
-})().catch(e => { console.error(e); process.exitCode = 1; });
-"""
-            subprocess.run(["node", "-e", script, f"http://127.0.0.1:{port}", visited],
-                           timeout=30, check=True)
-        history_db = seed / "Default" / "History"
-        with closing(sqlite3.connect(history_db)) as db:
-            assert db.execute("select 1 from urls where url=? and visit_count>0", (visited,)).fetchone()
-        shutil.copy2(history_db, root / "Default" / "History")
+        if not args.private_mru:
+            seed_visit(args.executable, root, base)
         bookmark_roots = {
             key: dict(id=str(index), name=key, type="folder", children=[])
             for index, key in enumerate(("bookmark_bar", "other", "synced"), 1)
@@ -111,13 +117,15 @@ const base = process.argv[1], expected = process.argv[2];
                                       url=base+"ArchivedFixture", reason="manual")])
         (root / "Browsr import.json").write_text(json.dumps(transfer), encoding="utf-8")
         proc = subprocess.Popen([str(args.executable), "--user-data-dir="+str(root),
+                                 *(["--enable-features=NetworkServiceInProcess2"] if args.private_mru else []),
                                  "--force-renderer-accessibility", "--no-first-run", "--no-default-browser-check",
                                  "--disable-background-mode", "--disable-background-networking",
                                  "--browsr-import-workspace", "--browsr-import-launcher", "about:blank"])
         try:
             result = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                             str(Path(__file__).with_suffix(".ps1")), "-BrowserProcessId", str(proc.pid),
-                            "-CommandCapture", str(root / "command-window.png")],
+                            "-CommandCapture", str(root / "command-window.png"),
+                            *(["-PrivateMru"] if args.private_mru else [])],
                            timeout=180, creationflags=subprocess.CREATE_NO_WINDOW, text=True,
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             print(result.stdout, flush=True)

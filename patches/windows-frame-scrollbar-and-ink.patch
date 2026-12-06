@@ -1,0 +1,76 @@
+diff --git a/ui/native_theme/features/native_theme_features.cc b/ui/native_theme/features/native_theme_features.cc
+--- a/ui/native_theme/features/native_theme_features.cc
++++ b/ui/native_theme/features/native_theme_features.cc
+@@ -17,7 +17,8 @@
+ };
+ 
+ #if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_CHROMEOS) || \
+-    BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_IOS) || BUILDFLAG(IS_MAC)
++    BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(IS_IOS) || BUILDFLAG(IS_MAC) || \
++    BUILDFLAG(IS_WIN)
+ constexpr base::FeatureState kOverlayScrollbarFeatureState =
+     base::FEATURE_ENABLED_BY_DEFAULT;
+ #else
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+@@ -299,7 +299,13 @@
+       info.shadow_box =
+           has_side_panel && (has_infobar || !is_split_view || !is_force_to_top);
+       const bool suppress_separator = info.shadow_box && is_force_to_top;
+-      info.multi_contents_separator = !suppress_separator && !has_infobar;
++      // The rounded page already supplies an outline against the Space mat.
++      // Avoid Chromium's edge-to-edge rule above the page in this layout.
++      const bool floating_page = BUILDFLAG(IS_WIN) && !has_side_panel &&
++          base::FeatureList::IsEnabled(stedding::kArcStyleWindow) &&
++          layout_data_->horizontal_layout.vertical_tab_strip_width > 0;
++      info.multi_contents_separator =
++          !floating_page && !suppress_separator && !has_infobar;
+       info.top_container_separator = !suppress_separator && has_infobar;
+       info.side_panel_top_padding = !is_force_to_top;
+       info.adjust_for_missing_separator =
+diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+@@ -212,7 +212,7 @@
+     if (show != highlighted_) {
+       highlighted_ = show;
+       SetBackground(show ? views::CreateRoundedRectBackground(
+-          SkColorSetA(label()->GetEnabledColor(), 36), 6) : nullptr);
++          SkColorSetA(label()->GetEnabledColor(), 22), 6) : nullptr);
+       if (highlight_) {
+         highlight_.Run(show);
+       }
+@@ -346,7 +346,7 @@
+     line->SetColorId(kColorTabForegroundInactiveFrameActive);
+     line->SetPaintToLayer();
+     line->layer()->SetFillsBoundsOpaquely(false);
+-    line->layer()->SetOpacity(0.18f);
++    line->layer()->SetOpacity(0.15f);
+     plain_line_ = line;
+     auto* button = AddChildView(std::make_unique<SidebarNewTabButton>(
+         base::BindRepeating(&ClearTabsSeparator::SetAdjacentRowHighlighted,
+diff --git a/chrome/browser/ui/views/tabs/common/clear_tabs_separator.cc b/chrome/browser/ui/views/tabs/common/clear_tabs_separator.cc
+--- a/chrome/browser/ui/views/tabs/common/clear_tabs_separator.cc
++++ b/chrome/browser/ui/views/tabs/common/clear_tabs_separator.cc
+@@ -20,7 +20,7 @@
+ constexpr int kRowHeight = 22;
+ constexpr int kSideInset = 0;
+ constexpr int kLabelGap = 8;
+-constexpr SkColor kHairline = SkColorSetA(SK_ColorWHITE, 0x2B);
++constexpr SkColor kHairline = SkColorSetA(SK_ColorWHITE, 0x26);
+ constexpr SkColor kLabel = SkColorSetA(SK_ColorWHITE, 0x8C);
+ 
+ const gfx::FontList& LabelFont() {
+diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
+--- a/chrome/browser/ui/views/tabs/common/tab_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
+@@ -934,7 +934,7 @@
+   if (orientation_ == TabStripOrientation::kVertical && !collapsed_ &&
+       base::FeatureList::IsEnabled(stedding::kArcStyleWindow) &&
+       GetNativeTheme()->forced_colors() == ui::ColorProviderKey::ForcedColors::kNone) {
+-    const int hover = static_cast<int>(GetHoverAnimationValue() * 24);
++    const int hover = static_cast<int>(GetHoverAnimationValue() * 12);
+     const int opacity = pinned_ ? (active_ ? 77 : selected_ ? 56 : 17 + hover)
+                                 : (active_ ? 51 : selected_ ? 32 : hover);
+     const SkColor surface = GetColorProvider()->GetColor(kColorTabBackgroundInactiveFrameActive);

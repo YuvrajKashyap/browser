@@ -13,7 +13,23 @@ cd "$src"
   echo "Expected a provisioned Chromium checkout at Browsr's pinned revision" >&2; exit 1;
 }
 tmp="$(mktemp -d)"
-trap 'rm -f "$tmp/index" "$tmp/changes.patch"; rmdir "$tmp"' EXIT
+asset_dir="$src/chrome/app/theme/chromium/mac"
+restore_icon_sources() {
+  for name in Assets.car app.icns; do
+    if [[ -f "$tmp/$name.original" ]]; then
+      cp -p "$tmp/$name.original" "$asset_dir/$name"
+    fi
+  done
+}
+cleanup() {
+  status=$?
+  restore_icon_sources || status=1
+  rm -f "$tmp/index" "$tmp/changes.patch" \
+    "$tmp/Assets.car.original" "$tmp/app.icns.original"
+  rmdir "$tmp" || status=1
+  exit "$status"
+}
+trap cleanup EXIT
 # Build one expected tree. Later patches can change files introduced by earlier ones.
 apply_expected() {
   export GIT_INDEX_FILE="$tmp/index"
@@ -34,6 +50,13 @@ if ! GIT_INDEX_FILE="$tmp/index" git diff --quiet --; then
   git apply --whitespace=nowarn "$tmp/changes.patch"
 fi
 GIT_INDEX_FILE="$tmp/index" git diff --quiet -- || { echo "Patched checkout mismatch" >&2; exit 1; }
+unset GIT_INDEX_FILE
+# Chromium checks in a precompiled asset catalog because actool is macOS-only.
+# Rebuild it from the patched Browsr catalog before GN bundles Assets.car.
+cp -p "$asset_dir/Assets.car" "$tmp/Assets.car.original"
+cp -p "$asset_dir/app.icns" "$tmp/app.icns.original"
+python3 "$src/tools/mac/icons/compile_car.py" \
+  "$asset_dir/Assets.xcassets"
 gclient runhooks
 out="out/Browsr-$cpu"
 gn gen "$out" --args="is_debug=false is_component_build=false target_cpu=\"$cpu\" symbol_level=0"

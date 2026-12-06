@@ -1,0 +1,33 @@
+diff --git a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
+--- a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
++++ b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
+@@ -621,6 +621,29 @@
+ 
+   tabs::TabInterface* const source_tab =
+       source ? tabs::TabInterface::MaybeGetFromContents(source) : nullptr;
++  // A target=_blank link with no opener may arrive here instead of in
++  // AddNewContents. Keep a pinned page in place for a foreground site change.
++  auto* peek_spaces = spaces::SpaceModel::From(&browser_.get());
++  if (source_tab && source_tab->IsActivated() && params.is_renderer_initiated &&
++      params.user_gesture && !params.started_from_context_menu &&
++      !params.is_service_worker_open_window && !params.post_data &&
++      params.disposition == ui::mojom::WindowOpenDisposition::kNewForegroundTab &&
++      ui::PageTransitionCoreTypeIs(params.transition, ui::PAGE_TRANSITION_LINK) &&
++      params.url.SchemeIsHTTPOrHTTPS() &&
++      (source_tab->IsPinned() || (peek_spaces && peek_spaces->IsSpacePinned(source_tab)))) {
++    GURL home = peek_spaces ? peek_spaces->PinHome(source_tab) : GURL();
++    if (!home.SchemeIsHTTPOrHTTPS()) home = source->GetLastCommittedURL();
++    if (home.SchemeIsHTTPOrHTTPS() &&
++        !net::registry_controlled_domains::SameDomainOrHost(
++            home, params.url,
++            net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES)) {
++      auto* browser_view = BrowserView::GetBrowserViewForBrowser(&browser_.get());
++      if (browser_view && !stedding::PeekView::GetOpen(browser_view)) {
++        stedding::PeekView::Show(source_tab, params);
++        return source;
++      }
++    }
++  }
+   // Like Arc, Shift-clicking a normal web link opens a Peek over the current
+   // page instead of a separate browser window. Keep browser-context-menu
+   // requests and scripted popups on Chromium's normal path.

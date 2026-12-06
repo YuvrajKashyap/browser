@@ -1,0 +1,80 @@
+diff --git a/chrome/browser/ui/views/location_bar/browsr_site_controls.cc b/chrome/browser/ui/views/location_bar/browsr_site_controls.cc
+--- a/chrome/browser/ui/views/location_bar/browsr_site_controls.cc
++++ b/chrome/browser/ui/views/location_bar/browsr_site_controls.cc
+@@ -21,6 +21,7 @@
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_location_bar_model_delegate.h"
+ #include "chrome/browser/ui/extensions/extensions_container.h"
+ #include "chrome/browser/ui/toolbar/toolbar_action_view_model.h"
+ #include "chrome/browser/ui/toolbar/toolbar_actions_model.h"
+@@ -135,7 +136,11 @@
+         kShare, ui::kColorLabelForeground, 16));
+     share->SetPreferredSize(gfx::Size(230, 34));
+     share->SetBackground(views::CreateRoundedRectBackground(tile_fill, 5));
+-    share->SetEnabled(bar->command_updater()->IsCommandEnabled(IDC_SHARING_HUB));
++    share->SetEnabled(!IsPeek() && bar->command_updater()->IsCommandEnabled(IDC_SHARING_HUB));
++    if (IsPeek()) {
++      share->SetTooltipText(u"Open Peek in a tab to share this page");
++      share->GetViewAccessibility().SetDescription(u"Open Peek in a tab to share this page");
++    }
+     AddChildView(std::make_unique<views::Separator>());
+     auto* heading = AddChildView(std::make_unique<views::Label>(u"Extensions"));
+     heading->SetFontList(heading->font_list().DeriveWithWeight(gfx::Font::Weight::SEMIBOLD));
+@@ -176,7 +179,11 @@
+         if (auto* action = container->GetActionForId(id)) {
+           auto* tile = add_tile(action->GetActionName(), action->GetIcon(web_contents(), gfx::Size(16,16)),
+                    base::BindRepeating(&SitePanel::RunExtension, base::Unretained(this), id),
+-                   action->IsEnabled(web_contents()), model->IsActionPinned(id), true);
++                   !IsPeek() && action->IsEnabled(web_contents()), model->IsActionPinned(id), true);
++          if (IsPeek()) {
++            tile->SetTooltipText(action->GetActionName() + u" — Open Peek in a tab to use this extension");
++            tile->GetViewAccessibility().SetDescription(u"Open Peek in a tab to use this extension");
++          }
+           icon_updates_.push_back(action->RegisterIconUpdateObserver(base::BindRepeating(
+               &SitePanel::RefreshExtensionIcon, base::Unretained(this), id, tile)));
+         }
+@@ -224,13 +229,17 @@
+   }
+ 
+  private:
++  bool IsPeek() const {
++    return bar_ && BrowserLocationBarModelDelegate::GetPeekContents(
++        bar_->browser()->GetTabStripModel()) == web_contents();
++  }
+   void Close() { if (GetWidget()) GetWidget()->Close(); }
+   bool Current() const {
+     return bar_ && web_contents() && bar_->GetWebContents() == web_contents() &&
+         bar_->GetLocationBarModel()->GetSecurityLevel() == security_state::SECURE;
+   }
+   void RunCommand(int command) {
+-    if (!Current()) { Close(); return; }
++    if (!Current() || (command == IDC_SHARING_HUB && IsPeek())) { Close(); return; }
+     auto bar = bar_;
+     Close();
+     if (bar && bar->command_updater()->IsCommandEnabled(command))
+@@ -252,10 +261,10 @@
+     }
+     tile->SetImageModel(views::Button::STATE_NORMAL,
+                         action->GetIcon(web_contents(), gfx::Size(16, 16)));
+-    tile->SetEnabled(action->IsEnabled(web_contents()));
++    tile->SetEnabled(!IsPeek() && action->IsEnabled(web_contents()));
+   }
+   void RunExtension(const std::string& id) {
+-    if (!Current()) { Close(); return; }
++    if (!Current() || IsPeek()) { Close(); return; }
+     auto* container = ExtensionsContainer::From(*bar_->browser());
+     auto* action = container ? container->GetActionForId(id) : nullptr;
+     const bool enabled = action && action->IsEnabled(web_contents());
+diff --git a/chrome/browser/ui/views/location_bar/BUILD.gn b/chrome/browser/ui/views/location_bar/BUILD.gn
+--- a/chrome/browser/ui/views/location_bar/BUILD.gn
++++ b/chrome/browser/ui/views/location_bar/BUILD.gn
+@@ -107,6 +107,7 @@
+     ]
+ 
+     deps += [
++      "//chrome/browser/ui:browser_location_bar_model_delegate",
+       "//chrome/app:generated_resources",
+       "//chrome/app/vector_icons",
+       "//chrome/browser:primitives",

@@ -1,0 +1,67 @@
+diff --git a/components/omnibox/browser/location_bar_model_impl.cc b/components/omnibox/browser/location_bar_model_impl.cc
+--- a/components/omnibox/browser/location_bar_model_impl.cc
++++ b/components/omnibox/browser/location_bar_model_impl.cc
+@@ -32,6 +32,7 @@
+ #include "url/gurl.h"
+ #include "url/origin.h"
+ #include "url/url_canon.h"
++#include "url/url_constants.h"
+ 
+ #if !BUILDFLAG(IS_IOS)
+ #include "components/omnibox/browser/vector_icons.h"  // nogncheck
+@@ -83,8 +83,15 @@
+ #endif
+ 
+   format_types |= url_formatter::kFormatUrlOmitHTTPS;
+-  // Keep the complete hostname when it is the only part of the identity shown.
+-  if (!host_only) {
++  bool omit_trivial_subdomains = !host_only;
++#if BUILDFLAG(IS_WIN)
++  // The resting secure host uses Chromium's registry-aware www elision.
++  // Editing and copying continue to use the complete URL.
++  omit_trivial_subdomains |=
++      host_only && GetURL().SchemeIs(url::kHttpsScheme) &&
++      GetSecurityLevel() == security_state::SECURE;
++#endif
++  if (omit_trivial_subdomains) {
+     format_types |= url_formatter::kFormatUrlOmitTrivialSubdomains;
+   }
+ 
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -1059,6 +1059,13 @@
+   // |omnibox_view_| has an opaque background, so ensure it doesn't paint atop
+   // the rounded ends.
+   location_bounds.Intersect(GetLocalBoundsWithoutEndcaps());
++#if BUILDFLAG(IS_WIN)
++  const auto text_alignment =
++      compact_secure ? gfx::ALIGN_CENTER : gfx::ALIGN_TO_HEAD;
++  if (omnibox_view_->GetHorizontalAlignment() != text_alignment) {
++    omnibox_view_->SetHorizontalAlignment(text_alignment);
++  }
++#endif
+   if (compact_empty) {
+     // Rest the hint on a single rounded field that fills the toolbar height.
+     location_bounds.set_y(0);
+@@ -1569,11 +1576,19 @@
+                        !GetLocationBarModel()->ShouldPreventElision()))) {
+     const std::u16string host = empty_space ? spaces::kEmptySpaceAddressHint
+                                             : GetLocationBarModel()->GetURLForDisplay();
+-    const int text_width = std::max(
++    int text_width = std::max(
+         gfx::GetStringWidth(host, omnibox_view_->GetFontList()) +
+             omnibox_view_->GetInsets().width(),
+         omnibox_view_->GetText() == host ? omnibox_view_->GetUnelidedTextWidth()
+                                          : 0);
++#if BUILDFLAG(IS_WIN)
++    if (!empty_space &&
++        GetLocationBarModel()->GetSecurityLevel() == security_state::SECURE) {
++      // Short hosts use the same centered field. Longer names keep a small
++      // margin before the copy and site controls on each side.
++      text_width = std::max(104, text_width + 6);
++    }
++#endif
+     // Match the copy and site controls and all four inner/outer spacings
+     // allocated by Layout(). The site control's preferred width includes its
+     // capsule, which is wider than the ordinary leading location icon.

@@ -1,0 +1,282 @@
+--- /dev/null
++++ b/chrome/browser/ui/views/spaces/space_theme_editor.cc
+@@ -0,0 +1,151 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#include "chrome/browser/ui/views/spaces/space_theme_editor.h"
++
++#include <cmath>
++#include <memory>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/functional/callback_helpers.h"
++#include "base/memory/raw_ptr.h"
++#include "ui/views/accessibility/view_accessibility.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/spaces/space_model.h"
++#include "chrome/browser/ui/spaces/space_theme_pref.h"
++#include "components/prefs/pref_service.h"
++#include "components/prefs/scoped_user_pref_update.h"
++#include "ui/base/models/dialog_model.h"
++#include "ui/gfx/color_utils.h"
++#include "ui/views/background.h"
++#include "ui/views/bubble/bubble_dialog_model_host.h"
++#include "ui/views/controls/label.h"
++#include "ui/views/controls/slider.h"
++#include "ui/views/layout/box_layout_view.h"
++#include "ui/views/widget/widget.h"
++
++namespace spaces {
++namespace {
++
++class ThemeControls : public views::BoxLayoutView, public views::SliderListener {
++ public:
++  ThemeControls(SkColor source, int opacity, std::optional<int> intensity)
++      : has_intensity_(intensity.has_value()) {
++    SetOrientation(views::BoxLayout::Orientation::kVertical);
++    SetBetweenChildSpacing(6);
++    preview_ = AddChildView(std::make_unique<views::View>());
++    preview_->SetPreferredSize(gfx::Size(260, 42));
++    color_utils::HSL hsl;
++    color_utils::SkColorToHSL(source, &hsl);
++    hue_ = AddControl(u"Hue", hsl.h);
++    saturation_ = AddControl(u"Saturation", hsl.s);
++    lightness_ = AddControl(u"Lightness", hsl.l);
++    intensity_ = AddControl(u"Color intensity", intensity.value_or(100) / 100.0f);
++    opacity_ = AddControl(u"Tint opacity", opacity / 100.0f);
++    Refresh();
++  }
++
++  SkColor Source() const {
++    return color_utils::HSLToSkColor(
++        {hue_->GetValue(), saturation_->GetValue(), lightness_->GetValue()}, 255);
++  }
++  int Opacity() const { return std::lround(100 * opacity_->GetValue()); }
++
++  std::optional<int> Intensity() const {
++    if (!has_intensity_)
++      return std::nullopt;
++    return std::lround(100 * intensity_->GetValue());
++  }
++
++  void SliderValueChanged(views::Slider* sender, float, float,
++                          views::SliderChangeReason reason) override {
++    if (sender == intensity_ && reason == views::SliderChangeReason::kByUser)
++      has_intensity_ = true;
++    if (opacity_)
++      Refresh();
++  }
++
++ private:
++  views::Slider* AddControl(const std::u16string& name, float initial) {
++    auto* label = AddChildView(std::make_unique<views::Label>(name));
++    label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++    auto* slider = AddChildView(std::make_unique<views::Slider>(this));
++    slider->GetViewAccessibility().SetName(name);
++    slider->SetValue(initial);
++    return slider;
++  }
++
++  void Refresh() {
++    preview_->SetBackground(views::CreateRoundedRectBackground(ThemeFrameColor(Source(), Opacity(), Intensity()), 8));
++  }
++
++  bool has_intensity_;
++  raw_ptr<views::Slider> intensity_ = nullptr;
++  raw_ptr<views::View> preview_ = nullptr;
++  raw_ptr<views::Slider> hue_ = nullptr;
++  raw_ptr<views::Slider> saturation_ = nullptr;
++  raw_ptr<views::Slider> lightness_ = nullptr;
++  raw_ptr<views::Slider> opacity_ = nullptr;
++};
++
++void SaveTheme(base::WeakPtr<BrowserWindowInterface> browser, SpaceId id,
++               ThemeControls* controls) {
++  if (!browser)
++    return;
++  auto* model = SpaceModel::From(browser.get());
++  if (!model || !model->GetSpace(id))
++    return;
++  const SkColor source = controls->Source();
++  const int opacity = controls->Opacity();
++  {
++    ScopedDictPrefUpdate themes(browser->GetProfile()->GetPrefs(), kThemeChoicesPref);
++    auto* choice = themes->EnsureDict(id.ToString());
++    choice->Set("source", static_cast<int>(source));
++    choice->Set("opacity", opacity);
++    if (auto intensity = controls->Intensity())
++      choice->Set("intensity", *intensity);
++    else
++      choice->Remove("intensity");
++  }
++  model->SetSpaceColor(id, ThemeFrameColor(source, opacity, controls->Intensity()));
++}
++
++}  // namespace
++
++void ShowSpaceThemeEditor(views::View* anchor, BrowserWindowInterface& browser,
++                          const SpaceId& id) {
++  auto* model = SpaceModel::From(&browser);
++  auto* space = model ? model->GetSpace(id) : nullptr;
++  if (!space)
++    return;
++  SkColor source = space->color();
++  int opacity = 100;
++  std::optional<int> intensity;
++  auto& choices = browser.GetProfile()->GetPrefs()->GetDict(kThemeChoicesPref);
++  if (const auto* choice = choices.FindDict(id.ToString())) {
++    const auto saved = choice->FindInt("source");
++    const auto percent = choice->FindInt("opacity");
++    const auto modifier = choice->FindInt("intensity");
++    if ((!modifier || (*modifier >= 0 && *modifier <= 100)) && saved && percent && *percent >= 0 && *percent <= 100 &&
++        ThemeFrameColor(static_cast<SkColor>(*saved), *percent, modifier) == space->color()) {
++      source = static_cast<SkColor>(*saved);
++      opacity = *percent;
++      intensity = modifier;
++    }
++  }
++  auto controls = std::make_unique<ThemeControls>(source, opacity, intensity);
++  auto save = base::BindOnce(&SaveTheme, browser.GetWeakPtr(), id,
++                             base::Unretained(controls.get()));
++  auto dialog = ui::DialogModel::Builder()
++      .SetTitle(u"Edit Space Theme")
++      .AddCustomField(std::make_unique<views::BubbleDialogModelHost::CustomView>(
++          std::move(controls), views::BubbleDialogModelHost::FieldType::kControl))
++      .AddOkButton(std::move(save), ui::DialogModel::Button::Params().SetLabel(u"Apply"))
++      .AddCancelButton(base::DoNothing())
++      .Build();
++  views::BubbleDialogDelegate::CreateBubbleDeprecated(
++      std::make_unique<views::BubbleDialogModelHost>(std::move(dialog), anchor,
++                                                       views::BubbleBorder::BOTTOM_LEFT),
++      views::Widget::InitParams::NATIVE_WIDGET_OWNS_WIDGET)->Show();
++}
++}  // namespace spaces
+--- /dev/null
++++ b/chrome/browser/ui/views/spaces/space_theme_editor.h
+@@ -0,0 +1,13 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#ifndef CHROME_BROWSER_UI_VIEWS_SPACES_SPACE_THEME_EDITOR_H_
++#define CHROME_BROWSER_UI_VIEWS_SPACES_SPACE_THEME_EDITOR_H_
++
++#include "chrome/browser/ui/spaces/space_id.h"
++
++class BrowserWindowInterface;
++namespace views { class View; }
++namespace spaces {
++void ShowSpaceThemeEditor(views::View* anchor, BrowserWindowInterface& browser,
++                          const SpaceId& id);
++}
++#endif
+--- /dev/null
++++ b/chrome/browser/ui/spaces/space_theme_pref.h
+@@ -0,0 +1,21 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#ifndef CHROME_BROWSER_UI_SPACES_SPACE_THEME_PREF_H_
++#define CHROME_BROWSER_UI_SPACES_SPACE_THEME_PREF_H_
++#include <optional>
++
++#include "ui/gfx/color_utils.h"
++
++namespace spaces {
++inline constexpr char kThemeChoicesPref[] = "browsr.spaces.themes";
++inline SkColor ThemeFrameColor(SkColor source, int opacity, std::optional<int> intensity) {
++  // Calibrated against low- and high-intensity light single-pigment Windows
++  // frames. Alpha describes the source color and stays independent of the tint.
++  if (intensity) {
++    source = color_utils::AlphaBlend(source, SkColorSetRGB(89, 89, 89),
++                                     0.25f + 0.005f * *intensity);
++  }
++  return color_utils::AlphaBlend(source, SkColorSetRGB(64, 64, 64),
++                                opacity / 100.0f);
++}
++}  // namespace spaces
++#endif
+--- a/chrome/browser/ui/views/spaces/BUILD.gn
++++ b/chrome/browser/ui/views/spaces/BUILD.gn
+@@ -9,6 +9,8 @@
+     "space_tab_visibility_controller.h",
+   ]
+   sources = [
++    "space_theme_editor.cc",
++    "space_theme_editor.h",
+     "space_drag_target.cc",
+     "space_switcher_view.cc",
+     "space_tab_visibility_controller.cc",
+--- a/chrome/browser/ui/tabs/tab_strip_prefs.cc
++++ b/chrome/browser/ui/tabs/tab_strip_prefs.cc
+@@ -5,6 +5,7 @@
+ #include "chrome/browser/ui/tabs/tab_strip_prefs.h"
+ 
+ #include "base/time/time.h"
++#include "chrome/browser/ui/spaces/space_theme_pref.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/actions/chrome_action_id.h"
+ #include "chrome/browser/ui/tabs/features.h"
+@@ -26,6 +27,7 @@
+   registry->RegisterBooleanPref(prefs::kEverythingMenuPinnedToTabstrip, true);
+   registry->RegisterBooleanPref(prefs::kTabScrollButtonsPinnedToTabstrip, true);
+   registry->RegisterDictionaryPref(kBrowsrSharedSpaces);
++  registry->RegisterDictionaryPref(spaces::kThemeChoicesPref);
+   registry->RegisterDictionaryPref(kBrowsrSharedPins);
+   registry->RegisterDictionaryPref(kBrowsrFavoriteIcons);
+   registry->RegisterIntegerPref(kBrowsrAutoArchiveHours, kDefaultBrowsrAutoArchiveHours);
+--- a/chrome/browser/ui/spaces/browsr_import.cc
++++ b/chrome/browser/ui/spaces/browsr_import.cc
+@@ -2,6 +2,7 @@
+ #include "chrome/browser/ui/spaces/browsr_import.h"
+ #include "chrome/browser/ui/spaces/browsr_library.h"
+ #include "chrome/browser/ui/spaces/empty_space_url.h"
++#include "chrome/browser/ui/spaces/space_theme_pref.h"
+ 
+ #include <algorithm>
+ 
+@@ -12,6 +13,7 @@
+ #include "components/tabs/public/split_tab_data.h"
+ #include "chrome/browser/ui/tabs/tab_strip_prefs.h"
+ #include "components/prefs/pref_service.h"
++#include "components/prefs/scoped_user_pref_update.h"
+ #include <optional>
+ #include <set>
+ #include <string>
+@@ -502,7 +504,28 @@
+            base::WeakPtr<Profile> profile, base::FilePath root,
+            std::optional<base::Value> data) {
+   if (!data || !profile) return;
+-  const auto& transfer = data->GetDict();
++  auto& transfer = data->GetDict();
++  base::DictValue theme_choices;
++  if (auto* definitions = transfer.FindList("spaces")) {
++    for (auto& value : *definitions) {
++      auto* entry = value.GetIfDict();
++      if (!entry) continue;
++      const auto* id = entry->FindString("id");
++      const auto source = entry->FindInt("color");
++      const auto opacity = entry->FindInt("theme_opacity");
++      const auto intensity = entry->FindInt("theme_intensity");
++      if (!id || !source || (!opacity && !intensity) ||
++          (opacity && (*opacity < 0 || *opacity > 100)) ||
++          (intensity && (*intensity < 0 || *intensity > 100))) continue;
++      auto* choice = theme_choices.EnsureDict(*id);
++      choice->Set("source", *source);
++      choice->Set("opacity", opacity.value_or(100));
++      if (intensity)
++        choice->Set("intensity", *intensity);
++      entry->Set("color", static_cast<int>(spaces::ThemeFrameColor(
++                              static_cast<SkColor>(*source), opacity.value_or(100), intensity)));
++    }
++  }
+   auto plans = ReadWindowPlans(transfer);
+   std::vector<std::unique_ptr<sessions::SessionWindow>> sessions;
+   std::vector<const sessions::SessionWindow*> windows;
+@@ -516,6 +539,10 @@
+   if (windows.empty() || windows.size() != plans.size()) {
+     Report(root, "Import stopped before creating a window. Check the staged workspace.");
+     return;
++  }
++  if (!theme_choices.empty()) {
++    ScopedDictPrefUpdate choices(profile->GetPrefs(), spaces::kThemeChoicesPref);
++    choices->Merge(std::move(theme_choices));
+   }
+   ImportFolderRows(profile.get(), transfer);
+   ImportSidebarIcons(profile.get(), *transfer.FindList("tabs"));

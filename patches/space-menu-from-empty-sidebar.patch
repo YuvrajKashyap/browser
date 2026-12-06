@@ -1,0 +1,39 @@
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -211,6 +211,7 @@
+     space_switcher_ = content_area_view_->AddChildView(
+         std::make_unique<spaces::SpaceSwitcherView>(*space_model,
+                                                     *browser_view->browser()));
++    content_area_view_->set_context_menu_controller(space_switcher_);
+     space_switcher_->SetHoverCallback(
+         base::BindRepeating(&VerticalTabStripRegionView::OnSpaceChipHovered,
+                             base::Unretained(this)));
+@@ -409,7 +410,10 @@
+     }
+   }
+ 
+-  // If the click doesn't fall under any view,then it counts as window caption.
++  if (space_switcher_ && IsHitInView(content_area_view_, point))
++    return false;
++
++  // Unoccupied areas outside the sidebar remain draggable.
+   return true;
+ }
+ 
+--- a/chrome/browser/ui/views/spaces/space_switcher_view.cc
++++ b/chrome/browser/ui/views/spaces/space_switcher_view.cc
+@@ -553,11 +553,10 @@
+   const auto it = std::find_if(
+       chips_.begin(), chips_.end(),
+       [source](const auto& chip) { return chip.first == source; });
+-  if (it == chips_.end()) {
+-    return;
+-  }
++  // Blank sidebar space shares its menu with the currently active Space.
++  if (it == chips_.end() && source != parent()) return;
+   menu_runner_.reset();
+-  menu_space_ = it->second;
++  menu_space_ = it == chips_.end() ? model_->active_id() : it->second;
+ 
+   menu_model_ = std::make_unique<ui::SimpleMenuModel>(this);
+   menu_model_->AddTitle(u"Space Context Menu");

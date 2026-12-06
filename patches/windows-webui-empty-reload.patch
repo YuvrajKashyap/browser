@@ -1,0 +1,181 @@
+diff --git a/chrome/browser/resources/webui_toolbar/app.ts b/chrome/browser/resources/webui_toolbar/app.ts
+index 4792e8f53a..4c768ed6a5 100644
+--- a/chrome/browser/resources/webui_toolbar/app.ts
++++ b/chrome/browser/resources/webui_toolbar/app.ts
+@@ -163,6 +163,7 @@ export class ToolbarAppElement extends AppElementBase {
+       // While this will be overwritten anyways, this matches the default value
+       // on some platforms.
+       doubleClickInterval: {microseconds: BigInt(500 * 1000)},
++      isPageUnavailable: this.initialState_.getBoolean(ToolbarStateKey.RELOAD_PAGE_UNAVAILABLE),
+ 
+       canShowMenu: this.initialState_.getBoolean(ToolbarStateKey.RELOAD_CAN_SHOW_MENU),
+       isNavigationLoading:
+diff --git a/chrome/browser/resources/webui_toolbar/browser_proxy.ts b/chrome/browser/resources/webui_toolbar/browser_proxy.ts
+index 206b054e4b..9a7694902c 100644
+--- a/chrome/browser/resources/webui_toolbar/browser_proxy.ts
++++ b/chrome/browser/resources/webui_toolbar/browser_proxy.ts
+@@ -49,6 +49,7 @@ export const INVALID_SHOW_SPLIT_TABS_CONTEXT_MENU_HANDLE:
+  */
+ export enum ToolbarStateKey {
+   IS_NAVIGATION_LOADING = 'isNavigationLoading',
++  RELOAD_PAGE_UNAVAILABLE = 'reloadPageUnavailable',
+   RELOAD_CAN_SHOW_MENU = 'reloadCanShowMenu',
+   BACK_BUTTON_ENABLED = 'backButtonEnabled',
+   FORWARD_BUTTON_ENABLED = 'forwardButtonEnabled',
+@@ -68,6 +69,7 @@ export enum ToolbarStateKey {
+  */
+ export interface ToolbarFlatStateSchema {
+   [ToolbarStateKey.IS_NAVIGATION_LOADING]: boolean;
++  [ToolbarStateKey.RELOAD_PAGE_UNAVAILABLE]: boolean;
+   [ToolbarStateKey.RELOAD_CAN_SHOW_MENU]: boolean;
+   [ToolbarStateKey.BACK_BUTTON_ENABLED]: boolean;
+   [ToolbarStateKey.FORWARD_BUTTON_ENABLED]: boolean;
+diff --git a/chrome/browser/resources/webui_toolbar/reload_button.html.ts b/chrome/browser/resources/webui_toolbar/reload_button.html.ts
+index 602478eb29..94bdfebdd9 100644
+--- a/chrome/browser/resources/webui_toolbar/reload_button.html.ts
++++ b/chrome/browser/resources/webui_toolbar/reload_button.html.ts
+@@ -11,7 +11,7 @@ export function getHtml(this: ReloadButtonElement) {
+ <cr-icon-button id="button" class="iph-visual-target"
+     iron-icon="${this.getIronIcon_()}" title="${this.tooltip}"
+     aria-label="${this.accName_}" aria-haspopup="${this.state.canShowMenu}"
+-    ?disabled="${this.isDisabled}"
++    ?disabled="${this.isDisabled || this.state.isPageUnavailable}"
+     ?is-menu-open="${this.state.isContextMenuVisible}"
+     ?noink="${this.glowUpEnabled}" @pointerdown="${this.onPointerdown_}"
+     @pointerup="${this.onPointerup_}"
+diff --git a/chrome/browser/resources/webui_toolbar/reload_button.ts b/chrome/browser/resources/webui_toolbar/reload_button.ts
+index 797a14e903..9793ecd6d4 100644
+--- a/chrome/browser/resources/webui_toolbar/reload_button.ts
++++ b/chrome/browser/resources/webui_toolbar/reload_button.ts
+@@ -74,6 +74,7 @@ export class ReloadButtonElement extends ReloadButtonElementBase {
+     // While this will be overwritten anyways, this matches the default value on
+     // some platforms.
+     doubleClickInterval: {microseconds: BigInt(500 * 1000)},
++    isPageUnavailable: false,
+ 
+     canShowMenu: false,
+     isNavigationLoading: false,
+@@ -176,7 +177,7 @@ export class ReloadButtonElement extends ReloadButtonElementBase {
+     // Ignore clicks if the button is disabled (e.g. during hover protection).
+     // This is also necessary to block programmatically dispatched events in
+     // tests that bypass the HTML disabled state.
+-    if (this.isDisabled) {
++    if (this.isDisabled || this.state.isPageUnavailable) {
+       return;
+     }
+     const isLeftClick = e.button === BUTTON_LEFT;
+@@ -502,7 +503,7 @@ export class ReloadButtonElement extends ReloadButtonElementBase {
+     // protection). Natively, disabled elements still receive pointer events
+     // (unlike click events), so we must manually block them here to prevent
+     // capturing pointer events or triggering long-press menu while disabled.
+-    if (this.isDisabled) {
++    if (this.isDisabled || this.state.isPageUnavailable) {
+       return;
+     }
+     this.pressHandler_.onPointerdown(e, this.state.isNavigationLoading);
+diff --git a/chrome/browser/ui/views/toolbar/webui_reload_control.cc b/chrome/browser/ui/views/toolbar/webui_reload_control.cc
+index a93c61f24e..b3f72c199d 100644
+--- a/chrome/browser/ui/views/toolbar/webui_reload_control.cc
++++ b/chrome/browser/ui/views/toolbar/webui_reload_control.cc
+@@ -6,6 +6,7 @@
+ 
+ #include "base/time/time.h"
+ #include "chrome/app/chrome_command_ids.h"
++#include "chrome/browser/ui/browser_commands.h"
+ #include "chrome/browser/ui/views/toolbar/webui_toolbar_web_view.h"
+ #include "chrome/browser/ui/webui/webui_toolbar/webui_toolbar_ui.h"
+ #include "chrome/grit/generated_resources.h"
+@@ -91,8 +92,10 @@ void WebUIReloadControl::SetDoubleClickIntervalForTesting(
+ void WebUIReloadControl::UpdateState() {
+   auto state = toolbar_ui_api::mojom::ReloadControlState::New();
+   state->double_click_interval = double_click_interval_;
+-  state->can_show_menu =
+-      is_dev_tools_connected_ && (mode_ == ReloadControl::Mode::kReload);
++  auto* browser = delegate_->GetBrowser();
++  state->is_page_unavailable = browser && !chrome::CanReload(browser);
++  state->can_show_menu = !state->is_page_unavailable && is_dev_tools_connected_ &&
++                         mode_ == ReloadControl::Mode::kReload;
+   state->is_navigation_loading = (mode_ == ReloadControl::Mode::kStop);
+   state->is_context_menu_visible = menu_runner_->IsRunning();
+   state->state_token = state_token_;
+diff --git a/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_ui.cc b/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_ui.cc
+index 093a403c7e..812dd3a548 100644
+--- a/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_ui.cc
++++ b/chrome/browser/ui/webui/webui_toolbar/webui_toolbar_ui.cc
+@@ -90,6 +90,7 @@ WebUIToolbarUIDependencyProviderUserData::
+ namespace {
+ 
+ constexpr char kIsNavigationLoading[] = "isNavigationLoading";
++constexpr char kReloadPageUnavailable[] = "reloadPageUnavailable";
+ constexpr char kReloadCanShowMenu[] = "reloadCanShowMenu";
+ constexpr char kBackButtonEnabled[] = "backButtonEnabled";
+ constexpr char kForwardButtonEnabled[] = "forwardButtonEnabled";
+@@ -137,6 +138,7 @@ void PopulateInitialState(base::DictValue& dict,
+   if (!state) {
+     dict.Set(kIsNavigationLoading, false);
+     dict.Set(kReloadCanShowMenu, false);
++    dict.Set(kReloadPageUnavailable, true);
+     dict.Set(kBackButtonEnabled, false);
+     dict.Set(kForwardButtonEnabled, false);
+     // A prewarmed toolbar then shows the home button and the touch layout from
+@@ -153,9 +155,12 @@ void PopulateInitialState(base::DictValue& dict,
+     dict.Set(kIsNavigationLoading,
+              state->reload_control_state->is_navigation_loading);
+     dict.Set(kReloadCanShowMenu, state->reload_control_state->can_show_menu);
++    dict.Set(kReloadPageUnavailable,
++             state->reload_control_state->is_page_unavailable);
+   } else {
+     dict.Set(kIsNavigationLoading, false);
+     dict.Set(kReloadCanShowMenu, false);
++    dict.Set(kReloadPageUnavailable, true);
+   }
+   if (state->back_forward_control_state) {
+     dict.Set(kBackButtonEnabled,
+diff --git a/chrome/test/data/webui/webui_toolbar/iph_test.ts b/chrome/test/data/webui/webui_toolbar/iph_test.ts
+index 857fc029ea..c2181c40d2 100644
+--- a/chrome/test/data/webui/webui_toolbar/iph_test.ts
++++ b/chrome/test/data/webui/webui_toolbar/iph_test.ts
+@@ -153,6 +153,7 @@ suite('IPH', function() {
+         isNavigationLoading: false,
+         isContextMenuVisible: false,
+         doubleClickInterval: {microseconds: 500000n},
++        isPageUnavailable: false,
+       };
+     });
+   });
+diff --git a/chrome/test/data/webui/webui_toolbar/toolbar_app_lazy_load_test.ts b/chrome/test/data/webui/webui_toolbar/toolbar_app_lazy_load_test.ts
+index e108bc9f71..282e5ff70e 100644
+--- a/chrome/test/data/webui/webui_toolbar/toolbar_app_lazy_load_test.ts
++++ b/chrome/test/data/webui/webui_toolbar/toolbar_app_lazy_load_test.ts
+@@ -179,6 +179,7 @@ suite('ToolbarAppLazyLoadTest', () => {
+     const toolbarState = {
+       reloadControlState: {
+         doubleClickInterval: {microseconds: 500000n},
++        isPageUnavailable: false,
+         canShowMenu: false,
+         isNavigationLoading: false,
+         isContextMenuVisible: false,
+diff --git a/chrome/test/data/webui/webui_toolbar/toolbar_app_test.ts b/chrome/test/data/webui/webui_toolbar/toolbar_app_test.ts
+index af461e69a1..b512d8087a 100644
+--- a/chrome/test/data/webui/webui_toolbar/toolbar_app_test.ts
++++ b/chrome/test/data/webui/webui_toolbar/toolbar_app_test.ts
+@@ -74,6 +74,7 @@ function createMockToolbarState() {
+   return {
+     reloadControlState: {
+       doubleClickInterval: {microseconds: 500000n},
++      isPageUnavailable: false,
+       canShowMenu: false,
+       isNavigationLoading: false,
+       isContextMenuVisible: false,
+diff --git a/components/browser_apis/ui_controllers/toolbar/toolbar_ui_api_data_model.mojom b/components/browser_apis/ui_controllers/toolbar/toolbar_ui_api_data_model.mojom
+index 655d1913ed..cf93708920 100644
+--- a/components/browser_apis/ui_controllers/toolbar/toolbar_ui_api_data_model.mojom
++++ b/components/browser_apis/ui_controllers/toolbar/toolbar_ui_api_data_model.mojom
+@@ -210,6 +210,7 @@ struct ReloadControlState {
+   mojo_base.mojom.TimeDelta double_click_interval;
+ 
+   bool can_show_menu;
++  bool is_page_unavailable;
+   bool is_navigation_loading;
+   bool is_context_menu_visible;
+ 

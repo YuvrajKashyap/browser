@@ -26,7 +26,8 @@ class BrowsrWorkspaceTest(unittest.TestCase):
             "archive": {"inactive_hours": 168},
             "sidebar": {"folder_rows": {"w": [{"id": "folder"}]},
                         "folder_expanded": {"folder": True}},
-            "spaces": {"catalog": {"spaces": [{"id": "w", "icon": "work"}]}},
+            "spaces": {"catalog": {"spaces": [{"id": "w", "icon": "work"}]},
+                       "themes": {"w": {"source": -16711936, "opacity": 45}}},
             "pins": {"catalog": {"order": ["p2", "p1"], "records": {
                 "p1": {"home": "https://one.test/home", "space": "w"},
                 "p2": {"home": "https://two.test/home", "favorite": True}}}},

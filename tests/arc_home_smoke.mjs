@@ -48,6 +48,7 @@ try {
         const scene = root.querySelector('.browsr-home-scene');
         if (!scene || !scene.querySelector('.sun')) return null;
         const name = root.querySelector('.browsr-home-name');
+        const mark = root.querySelector('.browsr-home-mark');
         const palette = document.createElement('span');
         palette.style.color = 'var(--ntp-theme-text-color, var(--color-new-tab-page-most-visited-foreground, CanvasText))';
         name.after(palette);
@@ -55,16 +56,19 @@ try {
         palette.remove();
         const background = root.querySelector('#rhsContent') || document.documentElement;
         const bounds = scene.getBoundingClientRect();
-        const bar = root.querySelector('#searchboxContainer, #browsrSearch').getBoundingClientRect();
+        const bar = root.querySelector('#searchboxContainer, #browsrSearch');
         const grain = getComputedStyle(root.querySelector('.browsr-home-grain'));
         const power = getComputedStyle(root.querySelector('.browsr-power-up'));
         const customs = root.querySelector('#customizeButtons');
         return {width: bounds.width, height: bounds.height, x:bounds.x,y:bounds.y,parts: scene.children.length,
           brand: name.textContent, wordmarkColor: getComputedStyle(name).color, themeColor,
+          brandMark: mark ? {src: mark.currentSrc, loaded: mark.complete && mark.naturalWidth > 0,
+            width: mark.naturalWidth, height: mark.naturalHeight,
+            display: getComputedStyle(mark).display} : null,
           gradient: getComputedStyle(background).backgroundImage,
           stockCustomizeVisible: Boolean(customs && customs.getClientRects().length),
           grain: grain.display !== 'none' && grain.backgroundImage.startsWith('url("data:image/png'),
-          power: power.animationName, barTop:bar.top,barWidth:bar.width,vw:innerWidth,vh:innerHeight,
+          power: power.animationName, searchVisible: Boolean(bar && bar.getClientRects().length),
           color:root.querySelector('.browsr-artwork-picker input:checked')?.value || '',
           assets: [...scene.children].map(layer => getComputedStyle(layer).backgroundImage),
           layerMotion: [...scene.children].map(layer => getComputedStyle(layer).animationName),
@@ -78,7 +82,8 @@ try {
       let state;
       for (let i=0;i<75;++i) {
         state=await inspect();
-        if ((wallpaper ? state?.display==='none' : state?.width===100) && state.color) break;
+        if ((wallpaper ? state?.display==='none' : state?.width===100) && state.color &&
+            state.brandMark?.loaded) break;
         await delay(100);
       }
       if (!wallpaper && !reopening) {
@@ -95,7 +100,26 @@ try {
         state = await inspect();
       }
       assert.equal(state?.parts,3,route);
+      assert.equal(state.searchVisible, false, route+' has no central search bar');
       assert.equal(state.brand,'Browsr',route);
+      assert.ok(state.brandMark?.loaded, route+' shared Browsr product mark should decode');
+      assert.ok(state.brandMark.src.endsWith('/browsr-product-mark.png'),
+          route+' should load the mark through its own WebUI resource source');
+      assert.ok(state.brandMark.display !== 'none', route+' Browsr mark should be visible');
+      const pageFavicon = await tab.send('Runtime.evaluate', {expression: `
+        new Promise(resolve => {
+          const url = new URL('chrome://favicon2/');
+          url.searchParams.set('size', '32');
+          url.searchParams.set('scaleFactor', '1x');
+          url.searchParams.set('showFallbackMonogram', '');
+          url.searchParams.set('pageUrl', location.href);
+          const icon = new Image();
+          icon.onload = () => resolve({width: icon.naturalWidth, height: icon.naturalHeight});
+          icon.onerror = () => resolve({width: 0, height: 0});
+          icon.src = url.href;
+        })`, awaitPromise: true, returnByValue: true});
+      assert.ok(pageFavicon.result.value?.width > 0 && pageFavicon.result.value?.height > 0,
+          route+' Browsr page favicon should load');
       assert.equal(state.wordmarkColor,state.themeColor,route+' wordmark follows the page theme');
       assert.equal(state.color, reopening || (!wallpaper && route==='new-tab-page-third-party') ?
           'Neutral' : 'Green', route+' selected profile palette');
@@ -122,11 +146,6 @@ try {
       assert.match(state.gradient,/linear-gradient\(.*display-p3/,route+' should paint the Ardia color space');
       assert.ok(!state.stockCustomizeVisible && state.grain);
       assert.equal(state.power,'ardia-powerup-fade');
-      assert.ok(Math.abs(state.barTop-(Math.max(state.vh/2-158,100)+39))<2,
-          route+' search top: '+JSON.stringify(state));
-      assert.ok(Math.abs(state.barTop - (state.y + state.height)) < 2,route+' mark touches search bar');
-      const responsive=state.vw<708?616:state.vw<1700?652:774;
-      assert.ok(Math.abs(state.barWidth-Math.min(responsive,state.vw-28)) < 2,route+' search width '+state.barWidth);
       assert.deepEqual(state.layerMotion,Array(3).fill('browsr-landscape-rise'));
       await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
       assert.deepEqual((await inspect()).layerMotion,Array(3).fill('none'));
@@ -156,17 +175,6 @@ try {
         for (const type of ['mousePressed','mouseReleased']) {
           await tab.send('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});
         }
-      }
-      if (route==='new-tab-page-third-party') {
-        await tab.send('Page.bringToFront');
-        await clickControl('#browsrSearch');
-        let pageHasFocus=true;
-        for (let attempt=0; attempt<20 && pageHasFocus; ++attempt) {
-          pageHasFocus=(await tab.send('Runtime.evaluate',{expression:'document.hasFocus()',
-              returnByValue:true})).result.value;
-          if (pageHasFocus) await delay(50);
-        }
-        assert.equal(pageHasFocus,false,'alternate home should hand search to the browser address bar');
       }
       await clickControl('.browsr-artwork-picker summary');
       const chooser=await tab.send('Page.captureScreenshot',{format:'png'});

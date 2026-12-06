@@ -1,0 +1,52 @@
+--- a/chrome/browser/ui/views/omnibox/omnibox_placeholder_util.cc
++++ b/chrome/browser/ui/views/omnibox/omnibox_placeholder_util.cc
+@@ -33,9 +33,15 @@
+ 
+ namespace {
+ 
++bool IsBrowsrHomeOrEmpty(const GURL& url) {
++  return url.SchemeIs("chrome") &&
++         (url.host() == "newtab" || url.host() == "new-tab-page" ||
++          url.host() == "new-tab-page-third-party");
++}
++
+ bool IsEmptySpace(LocationBar* bar) {
+   auto* contents = bar->GetWebContents();
+-  return contents && contents->GetVisibleURL() == spaces::kBrowsrEmptySpaceURL;
++  return contents && IsBrowsrHomeOrEmpty(contents->GetVisibleURL());
+ }
+ 
+ constexpr int kAimHintImpressionLimitTotal = 15;
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -187,6 +187,12 @@
+ DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kBrowsrCopyPageAddress);
+ DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kBrowsrSiteControls);
+ 
++bool IsBrowsrHomeOrEmpty(const GURL& url) {
++  return url.SchemeIs("chrome") &&
++         (url.host() == "newtab" || url.host() == "new-tab-page" ||
++          url.host() == "new-tab-page-third-party");
++}
++
+ class AddressActionButton : public views::ImageButton {
+   METADATA_HEADER(AddressActionButton, views::ImageButton)
+  public:
+@@ -990,7 +996,7 @@
+       command_updater()->IsCommandEnabled(IDC_COPY_URL);
+   auto* contents = GetWebContents();
+   const bool compact_empty = copy && compact_address_width_ > 0 && contents &&
+-      contents->GetVisibleURL() == spaces::kBrowsrEmptySpaceURL;
++      IsBrowsrHomeOrEmpty(contents->GetVisibleURL());
+   if (copy) {
+     copy->SetVisible(compact_secure || compact_empty);
+     copy->SetEnabled(!compact_empty);
+@@ -1619,7 +1625,7 @@
+   auto* copy = GetViewByElementId(kBrowsrCopyPageAddress);
+   auto* contents = GetWebContents();
+   const bool empty_space = contents &&
+-      contents->GetVisibleURL() == spaces::kBrowsrEmptySpaceURL;
++      IsBrowsrHomeOrEmpty(contents->GetVisibleURL());
+   if (copy && page_action_container_ && browser_ && !is_popup_mode_ &&
+       !IsFocusWithin() && !is_caret_visible &&
+       !input_in_progress && !high_contrast &&
