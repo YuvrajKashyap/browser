@@ -1,0 +1,40 @@
+diff --git a/chrome/browser/ui/views/peek/peek_view.h b/chrome/browser/ui/views/peek/peek_view.h
+--- a/chrome/browser/ui/views/peek/peek_view.h
++++ b/chrome/browser/ui/views/peek/peek_view.h
+@@ -30,6 +30,7 @@ namespace tabs {
+ namespace views {
+ class Label;
+ class WebView;
++class ViewDecoration;
+ }  // namespace views
+ 
+ namespace stedding {
+@@ -119,6 +120,7 @@ class PeekView : public views::View,
+   std::unique_ptr<content::WebContents> contents_;
+   raw_ptr<views::View> card_ = nullptr;
+   raw_ptr<views::View> controls_ = nullptr;
++  std::unique_ptr<views::ViewDecoration> card_decoration_;
+   raw_ptr<views::WebView> web_view_ = nullptr;
+   base::CallbackListSubscription source_changed_;
+   bool closing_ = false;
+diff --git a/chrome/browser/ui/views/peek/peek_view.cc b/chrome/browser/ui/views/peek/peek_view.cc
+--- a/chrome/browser/ui/views/peek/peek_view.cc
++++ b/chrome/browser/ui/views/peek/peek_view.cc
+@@ -51,6 +51,7 @@
+ #include "ui/views/layout/box_layout.h"
+ #include "ui/views/layout/fill_layout.h"
+ #include "ui/views/view_class_properties.h"
++#include "ui/views/view_decoration.h"
+ #include "url/gurl.h"
+ 
+ namespace stedding {
+@@ -164,6 +165,9 @@ void PeekView::BuildContents() {
+   card_->layer()->SetMasksToBounds(true);
+   card_->SetBackground(views::CreateSolidBackground(ui::kColorDialogBackground));
+   card_->SetLayoutManager(std::make_unique<views::FillLayout>());
++  card_decoration_ = std::make_unique<views::ViewDecoration>(card_);
++  card_decoration_->SetRoundedCornerRadius(kCardRadius);
++  card_decoration_->SetShadow(12);
+ 
+   web_view_ = card_->AddChildView(
+       std::make_unique<views::WebView>(browser_->GetProfile()));
