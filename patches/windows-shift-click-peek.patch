@@ -1,0 +1,36 @@
+diff --git a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
+index b89a449b1c..c34c1d31af 100644
+--- a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
++++ b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
+@@ -53,6 +53,7 @@
+ #include "chrome/browser/ui/unload_controller.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/browser/ui/views/frame/contents_web_view.h"
++#include "chrome/browser/ui/views/peek/peek_view.h"
+ #include "chrome/browser/ui/views/status_bubble_views.h"
+ #include "chrome/browser/ui/web_applications/app_browser_controller.h"
+ #include "chrome/browser/web_applications/web_app_provider.h"
+@@ -617,6 +618,23 @@ content::WebContents* BrowserWebContentsDelegate::OpenURLFromTab(
+ 
+   tabs::TabInterface* const source_tab =
+       source ? tabs::TabInterface::MaybeGetFromContents(source) : nullptr;
++  // Like Arc, Shift-clicking a normal web link opens a Peek over the current
++  // page instead of a separate browser window. Keep browser-context-menu
++  // requests and scripted popups on Chromium's normal path.
++  if (source_tab && browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
++      source_tab->GetBrowserWindowInterface() == &browser_.get() &&
++      params.disposition == ui::mojom::WindowOpenDisposition::kNewWindow &&
++      params.is_renderer_initiated && params.user_gesture &&
++      !params.started_from_context_menu && !params.is_service_worker_open_window &&
++      !params.post_data && params.url.SchemeIsHTTPOrHTTPS() &&
++      ui::PageTransitionCoreTypeIs(params.transition, ui::PAGE_TRANSITION_LINK)) {
++    BrowserView* const browser_view =
++        BrowserView::GetBrowserViewForBrowser(&browser_.get());
++    if (browser_view && !stedding::PeekView::GetOpen(browser_view)) {
++      stedding::PeekView::Show(source_tab, params);
++      return source;
++    }
++  }
+   const bool is_already_split =
+       params.disposition == ui::mojom::WindowOpenDisposition::kNewSplitView &&
+       source_tab && source_tab->IsSplit();
