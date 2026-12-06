@@ -1,0 +1,67 @@
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -195,17 +195,41 @@
+     SetImageVerticalAlignment(ALIGN_MIDDLE);
+   }
+ 
++  void SetCompactAddressBackground(bool enabled, SkColor background) {
++    compact_background_enabled_ = enabled;
++    compact_background_ = background;
++    UpdateBackground();
++  }
++
+   void StateChanged(ButtonState previous) override {
+     ImageButton::StateChanged(previous);
++    UpdateBackground();
++  }
++
++ private:
++  void UpdateBackground() {
+     const bool hot = GetState() == STATE_HOVERED || GetState() == STATE_PRESSED;
+-    if (hot && GetColorProvider()) {
+-      SetBackground(views::CreateRoundedRectBackground(
+-          SkColorSetA(GetColorProvider()->GetColor(kColorToolbarText),
+-                      GetState() == STATE_PRESSED ? 28 : 12), 6));
++    if (compact_background_enabled_) {
++      SkColor fill = compact_background_;
++      if (hot && GetColorProvider()) {
++        fill = color_utils::AlphaBlend(
++            GetColorProvider()->GetColor(kColorToolbarText), fill,
++            static_cast<SkAlpha>(GetState() == STATE_PRESSED ? 28 : 12));
++      }
++      SetBackground(views::CreateRoundedRectBackground(fill, 6));
+     } else {
+-      SetBackground(nullptr);
+-    }
+-  }
++      SetBackground(hot && GetColorProvider()
++                        ? views::CreateRoundedRectBackground(
++                              SkColorSetA(
++                                  GetColorProvider()->GetColor(kColorToolbarText),
++                                  GetState() == STATE_PRESSED ? 28 : 12),
++                              6)
++                        : nullptr);
++    }
++  }
++
++  bool compact_background_enabled_ = false;
++  SkColor compact_background_ = SK_ColorTRANSPARENT;
+ };
+ 
+ BEGIN_METADATA(AddressActionButton)
+@@ -1649,6 +1674,14 @@
+     compact_address_width_ = compact_width;
+     PreferredSizeChanged();
+   }
++  if (copy) {
++    static_cast<AddressActionButton*>(copy)->SetCompactAddressBackground(
++        compact_width > 0, background_color_);
++  }
++  if (auto* site_controls = GetViewByElementId(kBrowsrSiteControls)) {
++    static_cast<AddressActionButton*>(site_controls)
++        ->SetCompactAddressBackground(compact_width > 0, background_color_);
++  }
+ 
+   SkColor border_color = SK_ColorTRANSPARENT;
+   if (high_contrast) {
