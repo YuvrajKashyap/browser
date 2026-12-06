@@ -1,0 +1,249 @@
+diff --git a/chrome/browser/ui/views/tabs/common/BUILD.gn b/chrome/browser/ui/views/tabs/common/BUILD.gn
+--- a/chrome/browser/ui/views/tabs/common/BUILD.gn
++++ b/chrome/browser/ui/views/tabs/common/BUILD.gn
+@@ -81,6 +81,8 @@
+     "tab_group_view_vertical_layout.h",
+     "tab_link_drop_handler.cc",
+     "tab_link_drop_handler.h",
++    "browsr_split_row_menu.cc",
++    "browsr_split_row_menu.h",
+     "tab_strip_collection_controller.cc",
+     "tab_strip_collection_controller.h",
+     "tab_strip_layout_utils.cc",
+diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.cc b/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.cc
+--- a/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.h"
+ #include "chrome/browser/ui/spaces/space_model.h"
++#include "chrome/browser/ui/stedding_ui_metrics.h"
++#include "chrome/browser/ui/views/tabs/common/browsr_split_row_menu.h"
+ 
+ 
+ #include <algorithm>
+@@ -528,10 +530,20 @@
+   context_menu_controller_ =
+       std::make_unique<TabContextMenuController>(tab->GetHandle(), this);
+ 
+-  auto model = std::make_unique<TabMenuModel>(
+-      context_menu_controller_.get(),
+-      TabMenuModelDelegate::From(browser_view_->browser()), model_,
+-      tab_index.value());
++  std::unique_ptr<ui::SimpleMenuModel> model;
++  TabMenuModel* model_ptr = nullptr;
++  auto* menu_delegate = TabMenuModelDelegate::From(browser_view_->browser());
++  if (BUILDFLAG(IS_WIN) && tab->IsSplit() &&
++      root_node_->orientation() == TabStripOrientation::kVertical &&
++      base::FeatureList::IsEnabled(stedding::kArcStyleWindow)) {
++    model = CreateBrowsrSplitRowMenu(model_, tab->GetHandle(),
++                                     context_menu_controller_.get(), menu_delegate);
++  } else {
++    auto ordinary = std::make_unique<TabMenuModel>(context_menu_controller_.get(),
++                                                   menu_delegate, model_, tab_index.value());
++    model_ptr = ordinary.get();
++    model = std::move(ordinary);
++  }
+ 
+   CHECK(browser_view_->tab_strip_view());
+   expand_on_hover_lock_ = browser_view_->tab_strip_view()->GetExpandOnHoverLock(
+@@ -543,7 +555,6 @@
+       base::BindRepeating(&TabStripCollectionController::OnTabContextMenuClosed,
+                           base::Unretained(this));
+ 
+-  TabMenuModel* model_ptr = model.get();
+   context_menu_controller_->LoadModel(std::move(model), model_ptr,
+                                       std::move(on_menu_closed));
+ 
+diff --git a/chrome/browser/ui/views/tabs/common/browsr_split_row_menu.h b/chrome/browser/ui/views/tabs/common/browsr_split_row_menu.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/views/tabs/common/browsr_split_row_menu.h
+@@ -0,0 +1,19 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#ifndef CHROME_BROWSER_UI_VIEWS_TABS_COMMON_BROWSR_SPLIT_ROW_MENU_H_
++#define CHROME_BROWSER_UI_VIEWS_TABS_COMMON_BROWSR_SPLIT_ROW_MENU_H_
++
++#include <memory>
++
++#include "components/tabs/public/tab_interface.h"
++#include "ui/menus/simple_menu_model.h"
++
++class TabMenuModelDelegate;
++class TabStripModel;
++
++std::unique_ptr<ui::SimpleMenuModel> CreateBrowsrSplitRowMenu(
++    TabStripModel* strip,
++    tabs::TabHandle tab,
++    ui::SimpleMenuModel::Delegate* native_delegate,
++    TabMenuModelDelegate* tab_menu_delegate);
++
++#endif  // CHROME_BROWSER_UI_VIEWS_TABS_COMMON_BROWSR_SPLIT_ROW_MENU_H_
+diff --git a/chrome/browser/ui/views/tabs/common/browsr_split_row_menu.cc b/chrome/browser/ui/views/tabs/common/browsr_split_row_menu.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/ui/views/tabs/common/browsr_split_row_menu.cc
+@@ -0,0 +1,163 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#include "chrome/browser/ui/views/tabs/common/browsr_split_row_menu.h"
++
++#include <algorithm>
++#include <memory>
++#include <vector>
++
++#include "base/functional/bind.h"
++#include "base/memory/raw_ptr.h"
++#include "base/strings/utf_string_conversions.h"
++#include "chrome/browser/ui/spaces/space_model.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/tabs/existing_window_sub_menu_model.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
++#include "components/tabs/public/split_tab_data.h"
++#include "content/public/browser/navigation_controller.h"
++#include "content/public/browser/web_contents.h"
++
++namespace {
++
++enum Command {
++  kPin = 10000, kSeparate, kDuplicate, kGroup, kProfile, kWindow,
++  kClose, kCloseOthers, kCloseBelow, kNoProfile,
++  kFirstPane
++};
++enum PaneAction { kPaneMenu, kFocus, kReload, kDuplicatePane, kClosePane, kStride };
++
++class SplitRowMenu final : public ui::SimpleMenuModel,
++                           public ui::SimpleMenuModel::Delegate {
++ public:
++  SplitRowMenu(TabStripModel* strip, tabs::TabHandle tab,
++               ui::SimpleMenuModel::Delegate* native_delegate,
++               TabMenuModelDelegate* tab_menu_delegate)
++      : ui::SimpleMenuModel(this), strip_(strip), context_(tab),
++        split_(tab.Get()->GetSplit().value()) {
++    AddItem(kPin, u"Pin");
++    AddItem(kSeparate, u"Separate tabs");
++    AddItem(kDuplicate, u"Duplicate");
++    AddSeparator(ui::NORMAL_SEPARATOR);
++    AddItem(kGroup, u"New group with tab");
++    auto profiles = std::make_unique<ui::SimpleMenuModel>(this);
++    profiles->AddItem(kNoProfile, u"Moving splits between profiles is unavailable");
++    AddSubMenu(kProfile, u"Move to profile", profiles.get());
++    children_.push_back(std::move(profiles));
++    auto windows = ExistingWindowSubMenuModel::Create(native_delegate, tab_menu_delegate, strip, tab);
++    AddSubMenu(kWindow, u"Move to window", windows.get());
++    children_.push_back(std::move(windows));
++    AddSeparator(ui::NORMAL_SEPARATOR);
++    AddTitle(u"Tabs");
++    for (auto* pane : strip->GetSplitData(split_)->ListTabs()) {
++      const int id = kFirstPane + static_cast<int>(panes_.size()) * kStride;
++      panes_.push_back(pane->GetHandle());
++      auto menu = std::make_unique<ui::SimpleMenuModel>(this);
++      menu->AddItem(id + kFocus, u"Focus tab");
++      menu->AddItem(id + kReload, u"Reload");
++      menu->AddItem(id + kDuplicatePane, u"Duplicate");
++      menu->AddItem(id + kClosePane, u"Close");
++      auto* page = pane->GetContents();
++      auto title = page->GetTitle();
++      if (title.empty()) title = base::UTF8ToUTF16(page->GetVisibleURL().spec());
++      AddSubMenu(id, title.empty() ? u"Tab" : title, menu.get());
++      SetMayHaveMnemonicsAt(GetItemCount() - 1, false);
++      children_.push_back(std::move(menu));
++    }
++    AddSeparator(ui::NORMAL_SEPARATOR);
++    AddItem(kClose, u"Close");
++    AddItem(kCloseOthers, u"Close other tabs");
++    AddItem(kCloseBelow, u"Close tabs below");
++  }
++
++  bool IsCommandIdEnabled(int id) const override {
++    if (!Intact() || id == kPin || id == kNoProfile) return false;
++    if (id == kGroup) return strip_->SupportsTabGroups();
++    if (id == kWindow) return strip_->GetTabsForCommand(context_).size() == panes_.size();
++    if (id == kCloseOthers || id == kCloseBelow) return !CloseTargets(id).empty();
++    if (id == kDuplicate) return strip_->delegate()->CanDuplicateContentsAt(strip_->GetIndexOfTab(context_.Get()));
++    if (id >= kFirstPane) {
++      const size_t pane = (id - kFirstPane) / kStride;
++      if (pane >= panes_.size()) return false;
++      if ((id - kFirstPane) % kStride == kDuplicatePane)
++        return strip_->delegate()->CanDuplicateContentsAt(strip_->GetIndexOfTab(panes_[pane].Get()));
++    }
++    return true;
++  }
++
++  void ExecuteCommand(int id, int event_flags) override {
++    if (!IsCommandIdEnabled(id)) return;
++    if (id == kSeparate) {
++      strip_->RemoveSplit(split_);
++    } else if (id == kDuplicate) {
++      strip_->delegate()->DuplicateSplit(split_);
++    } else if (id == kGroup) {
++      std::vector<int> indices;
++      for (auto pane : panes_) indices.push_back(strip_->GetIndexOfTab(pane.Get()));
++      std::ranges::sort(indices);
++      strip_->AddToNewGroup(indices);
++    } else if (id == kClose || id == kCloseOthers || id == kCloseBelow) {
++      auto handles = CloseTargets(id);
++      // Group confirmation can outlive the menu. Capture handles, never this.
++      strip_->ExecuteCloseTabsCommand(base::BindRepeating(
++          [](base::WeakPtr<BrowserWindowInterface> window, std::vector<tabs::TabHandle> snapshot) {
++            std::erase_if(snapshot, [&window](auto handle) {
++              auto* tab = handle.Get();
++              return !window || !tab || tab->GetBrowserWindowInterface() != window.get();
++            });
++            return snapshot;
++          }, strip_->delegate()->GetBrowserWindowInterface()->GetWeakPtr(), std::move(handles)), true);
++    } else if (id >= kFirstPane) {
++      auto* tab = panes_[(id - kFirstPane) / kStride].Get();
++      const int index = strip_->GetIndexOfTab(tab);
++      switch ((id - kFirstPane) % kStride) {
++        case kFocus: strip_->ActivateTabAt(index); return;
++        case kReload: tab->GetContents()->GetController().Reload(content::ReloadType::NORMAL, true); return;
++        case kDuplicatePane: strip_->delegate()->DuplicateContentsAt(index); return;
++        case kClosePane:
++          strip_->CloseWebContentsAt(index, TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
++          return;
++      }
++    }
++  }
++
++ private:
++  bool Intact() const {
++    for (auto handle : panes_) {
++      auto* tab = handle.Get();
++      if (!tab || strip_->GetIndexOfTab(tab) == TabStripModel::kNoTab || tab->GetSplit() != split_)
++        return false;
++    }
++    return panes_.size() >= 2;
++  }
++
++  std::vector<tabs::TabHandle> CloseTargets(int command) const {
++    if (command == kClose) return panes_;
++    std::vector<tabs::TabHandle> result;
++    const int bottom = strip_->GetIndexOfTab(panes_.back().Get());
++    auto* spaces = spaces::SpaceModel::From(strip_->delegate()->GetBrowserWindowInterface());
++    for (int i = 0; i < strip_->count(); ++i) {
++      auto* tab = strip_->GetTabAtIndex(i);
++      if (tab->GetSplit() == split_ || tab->IsPinned() ||
++          (command == kCloseBelow && i <= bottom) ||
++          (spaces && (!spaces->IsTabInActiveSpace(tab) || spaces->IsSpacePinned(tab))))
++        continue;
++      result.push_back(tab->GetHandle());
++    }
++    return result;
++  }
++
++  raw_ptr<TabStripModel> strip_;
++  const tabs::TabHandle context_;
++  const split_tabs::SplitTabId split_;
++  std::vector<tabs::TabHandle> panes_;
++  std::vector<std::unique_ptr<ui::SimpleMenuModel>> children_;
++};
++
++}  // namespace
++
++std::unique_ptr<ui::SimpleMenuModel> CreateBrowsrSplitRowMenu(
++    TabStripModel* strip, tabs::TabHandle tab,
++    ui::SimpleMenuModel::Delegate* native_delegate,
++    TabMenuModelDelegate* tab_menu_delegate) {
++  return std::make_unique<SplitRowMenu>(strip, tab, native_delegate, tab_menu_delegate);
++}
