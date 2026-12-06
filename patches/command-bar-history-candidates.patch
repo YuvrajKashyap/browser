@@ -1,0 +1,131 @@
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.cc
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/views/commandbar/command_bar_view.h"
+ #include "components/url_formatter/url_formatter.h"
++#include "chrome/browser/autocomplete/in_memory_url_index_factory.h"
++#include "components/omnibox/browser/in_memory_url_index.h"
+ 
+ #include "content/public/browser/web_contents.h"
+ 
+@@ -500,6 +502,20 @@
+   auto* profile = browser_->GetProfile();
+   if (closing_ || field_->GetText() != query || !profile ||
+       profile->IsOffTheRecord() || profile->IsGuestSession()) return;
++  if (!query.empty()) {
++    if (auto* index = InMemoryURLIndexFactory::GetForProfile(profile);
++        index && index->restored()) {
++      std::vector<history::URLResult> rows;
++      for (const auto& match : index->HistoryItemsForTerms(
++               query, std::u16string::npos, 24, nullptr)) {
++        rows.emplace_back(match.url_info);
++      }
++      history::QueryResults indexed;
++      indexed.SetURLResults(std::move(rows));
++      OnHistoryResults(query, std::move(indexed));
++      if (history_row_count_ >= 5) return;
++    }
++  }
+   auto* history = HistoryServiceFactory::GetForProfile(profile, ServiceAccessType::IMPLICIT_ACCESS);
+   if (!history) return;
+   history::QueryOptions options;
+@@ -537,7 +553,8 @@
+       results_.push_back(result);
+       AddResultRow(result, first);
+     }
+-    if (++added == 5) break;
++    ++added;
++    if (++history_row_count_ >= 5) break;
+   }
+   if (added) {
+     list_->contents()->InvalidateLayout();
+@@ -586,6 +603,7 @@
+   selected_row_ = 0;
+   history_delay_.Stop();
+   history_queries_.TryCancelAll();
++  history_row_count_ = 0;
+   shown_urls_.clear();
+   results_.clear();
+   const bool actions = !edit_location_ && query.starts_with(u">");
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.h
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.h
+@@ -156,6 +156,7 @@
+   // The actual URL is the key, so navigation invalidates a match immediately.
+   // Entries live only as long as this open command bar.
+   std::map<GURL, std::u16string> folded_addresses_;
++  size_t history_row_count_ = 0;
+   base::OneShotTimer history_delay_;
+   base::CancelableTaskTracker history_queries_;
+   GURL typed_destination_;
+--- a/components/history/core/browser/url_database.cc
++++ b/components/history/core/browser/url_database.cc
+@@ -536,8 +536,30 @@
+   query_parser::QueryParser::ParseQueryNodes(query, algorithm, &query_nodes);
+ 
+   URLRows results;
+-  sql::Statement statement(GetDB().GetCachedStatement(SQL_FROM_HERE,
+-      "SELECT" HISTORY_URL_ROW_FIELDS "FROM urls WHERE hidden = 0"));
++  // Each parsed word is required, including the words in a quoted phrase.
++  // Shortlist by the longest plain ASCII word before doing ICU work per row.
++  // Keep international titles and IDNs for ICU case conversion and decoding.
++  std::vector<std::u16string> words;
++  for (const auto& node : query_nodes)
++    node->AppendWords(&words);
++  std::u16string_view term;
++  for (const auto& word : words) {
++    if (word.size() > term.size() && std::ranges::all_of(
++            word, [](char16_t c) { return base::IsAsciiAlphaNumeric(c); })) {
++      term = word;
++    }
++  }
++  sql::Statement statement;
++  if (!term.empty()) {
++    statement.Assign(GetDB().GetCachedStatement(SQL_FROM_HERE,
++        "SELECT" HISTORY_URL_ROW_FIELDS "FROM urls WHERE hidden = 0 AND "
++        "(url LIKE ?1 OR title LIKE ?1 OR instr(url, 'xn--') > 0 "
++        "OR length(title) != length(CAST(title AS BLOB)))"));
++    statement.BindString16(0, base::StrCat({u"%", term.substr(0, 128), u"%"}));
++  } else {
++    statement.Assign(GetDB().GetCachedStatement(SQL_FROM_HERE,
++        "SELECT" HISTORY_URL_ROW_FIELDS "FROM urls WHERE hidden = 0"));
++  }
+ 
+   while (statement.Step()) {
+     query_parser::QueryWordVector query_words;
+--- a/components/history/core/browser/url_database_unittest.cc
++++ b/components/history/core/browser/url_database_unittest.cc
+@@ -100,6 +100,33 @@
+   base::ScopedTempDir temp_dir_;
+   sql::Database db_{sql::test::kTestTag};
+ };
++
++TEST_F(URLDatabaseTest, PlainTextCandidateFilterPreservesWordMatching) {
++  auto add = [this](const char* url, const std::u16string& title, bool hidden) {
++    URLRow row{GURL(url)};
++    row.set_title(title);
++    row.set_hidden(hidden);
++    EXPECT_TRUE(AddURL(row));
++  };
++  add("https://a.test/", u"Q Zephyrledger notes", false);
++  add("https://b.test/", u"Beforezephyr", false);
++  add("https://c.test/", u"Zephyr hidden", true);
++  add("https://xn--bcher-kva.test/", u"Catalog", false);
++  add("https://d.test/", u"Kelvin", false);
++  const auto matches = [this](std::u16string query) {
++    return GetTextMatchesWithAlgorithm(query, query_parser::MatchingAlgorithm::DEFAULT);
++  };
++  ASSERT_EQ(matches(u"zEpHyR").size(), 1u);
++  EXPECT_EQ(matches(u"zEpHyR")[0].url(), GURL("https://a.test/"));
++  ASSERT_EQ(matches(u"kelvin").size(), 1u);
++  EXPECT_EQ(matches(u"kelvin")[0].url(), GURL("https://d.test/"));
++  EXPECT_EQ(matches(u"bücher").size(), 1u);
++  EXPECT_EQ(matches(u"q").size(), 1u);
++  EXPECT_EQ(matches(u"notes zephyr").size(), 1u);
++  EXPECT_EQ(matches(u"\"zephyrledger notes\"").size(), 1u);
++  EXPECT_TRUE(matches(u"\"notes zephyrledger\"").empty());
++  EXPECT_TRUE(matches(u"nomatch").empty());
++}
+ 
+ // Test add, update, upsert, and query for the URL table in the HistoryDatabase.
+ TEST_F(URLDatabaseTest, AddAndUpdateURL) {

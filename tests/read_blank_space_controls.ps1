@@ -10,7 +10,8 @@ $controls = foreach ($element in $nodes) {
     if ($info.IsOffscreen -or $box.Width -le 0 -or $box.Height -le 0) { continue }
     if ($info.Name -eq 'Command bar' -or
         $info.ControlType -eq [System.Windows.Automation.ControlType]::Button -or
-        $info.ControlType -eq [System.Windows.Automation.ControlType]::Edit) {
+        $info.ControlType -eq [System.Windows.Automation.ControlType]::Edit -or
+        $info.ControlType -eq [System.Windows.Automation.ControlType]::Document) {
         if ($FocusNewTab -and $info.Name -eq 'New Tab' -and $box.Left -lt 230) {
             $element.SetFocus()
         }

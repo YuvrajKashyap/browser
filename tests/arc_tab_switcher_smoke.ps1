@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-param([Parameter(Mandatory)][int]$BrowserProcessId, [string]$CommandCapture)
+param([Parameter(Mandatory)][int]$BrowserProcessId, [string]$CommandCapture, [switch]$PrivateMru)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'focus_fixture_window.ps1')
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
@@ -28,12 +28,26 @@ function Wait-Until([scriptblock]$Check,[string]$Message) {
     do { $value=& $Check; if($value){return $value}; Start-Sleep -Milliseconds 100 } while((Get-Date) -lt $end)
     throw $Message
 }
-function Window-Title { (Get-Process -Id $BrowserProcessId).MainWindowTitle }
+if ($PrivateMru) { . (Join-Path $PSScriptRoot 'private_window_input.ps1') }
+function Window-Title {
+    if ($PrivateMru) {
+        foreach ($owned in [BrowsrSmokeWindow]::OwnedWindows($BrowserProcessId)) {
+            $label = $uia::FromHandle($owned).Current.Name
+            if ($label.EndsWith(' - Browsr')) { return $label }
+        }
+        return ''
+    }
+    (Get-Process -Id $BrowserProcessId).MainWindowTitle
+}
 function Expect-Page([string]$Name) {
     [void](Wait-Until { (Window-Title).StartsWith("$Name -") } "Expected $Name, found $(Window-Title)")
 }
 Expect-Page 'AnchorHome'
 $hwnd=(Get-Process -Id $BrowserProcessId).MainWindowHandle
+if ($PrivateMru) {
+    $hwnd = [BrowsrSmokeWindow]::OwnedWindows($BrowserProcessId) |
+        Where-Object { $uia::FromHandle($_).Current.Name.StartsWith('AnchorHome -') } | Select-Object -First 1
+}
 $window=$uia::FromHandle($hwnd)
 function Focus-Fixture {
     if ([BrowsrFixtureFocus]::Select($hwnd,$BrowserProcessId)) { return $true }
@@ -54,7 +68,7 @@ function Focus-Fixture {
     } finally { [void][NativeTestInput]::SetCursorPos($prior.x,$prior.y) }
     return [NativeTestInput]::GetForegroundWindow() -eq $hwnd
 }
-[void](Wait-Until { Focus-Fixture } 'Fixture window did not receive focus')
+if (!$PrivateMru) { [void](Wait-Until { Focus-Fixture } 'Fixture window did not receive focus') }
 function Owned {
     $foreground=[NativeTestInput]::GetForegroundWindow()
     if ($foreground -ne $hwnd -and ![BrowsrFixtureFocus]::Select($hwnd,$BrowserProcessId)) {
@@ -64,9 +78,19 @@ function Owned {
     }
 }
 function Press([int]$Key,[bool]$Down) {
+    if ($PrivateMru) {
+        if ($Key -eq 17) { $script:controlDown = $Down }
+        if ($Key -eq 16) { $script:shiftDown = $Down }
+        [BrowsrSmokeWindow]::Dispatch($hwnd,$BrowserProcessId,$Key,$Down,$false,[bool]$script:controlDown,[bool]$script:shiftDown)
+        return
+    }
     Owned
     $flag=if($Down){0}else{2}
     [NativeTestInput]::keybd_event($Key,0,$flag,[UIntPtr]::Zero)
+}
+function Release([int]$Key) {
+    if ($PrivateMru) { Press $Key $false }
+    else { [NativeTestInput]::keybd_event($Key,0,2,[UIntPtr]::Zero) }
 }
 function Tap([int]$Key) { Press $Key $true; Press $Key $false }
 function Elements($Type) {
@@ -93,6 +117,7 @@ function Read-Cards([string]$Expected) {
 function Chord([int]$Key) {
     try { Press 17 $true; Tap $Key } finally { [NativeTestInput]::keybd_event(17,0,2,[UIntPtr]::Zero) }
 }
+if (!$PrivateMru) {
 Chord 76
 [void](Wait-Until { $uia::FocusedElement.Current.ControlType -eq $types::Edit } 'Ctrl+L did not focus an address field')
 $value=$uia::FocusedElement.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
@@ -288,6 +313,7 @@ try {
 } finally { [void][NativeTestInput]::SetCursorPos($old.x,$old.y) }
 if((@(Tabs)).Count -ne 9){throw 'Pin home added or lost a tab'}
 Write-Output 'PASS same-host link stayed in its original pin; clicking the favicon restored its saved home in place'
+}
 foreach($i in 1..8){
     $name="Recent$i"
     $row=Tabs | Where-Object {$_.Current.Name.StartsWith($name)} | Select-Object -First 1
@@ -295,12 +321,12 @@ foreach($i in 1..8){
     Expect-Page $name
 }
 $cards='Recent8,Recent7,Recent6,Recent5,Recent4'
-if(![BrowsrFixtureFocus]::Select($hwnd,$BrowserProcessId)){throw 'Could not focus the switcher fixture'}
+if(!$PrivateMru -and ![BrowsrFixtureFocus]::Select($hwnd,$BrowserProcessId)){throw 'Could not focus the switcher fixture'}
 try {
     Press 17 $true; Tap 9
     Read-Cards $cards; Expect-Page 'Recent8'
     foreach($i in 2..6){ Tap 9; Read-Cards $cards; Expect-Page 'Recent8' }
-} finally { [NativeTestInput]::keybd_event(17,0,2,[UIntPtr]::Zero) }
+} finally { Release 17 }
 Expect-Page 'Recent7'
 Write-Output 'PASS five-card stable MRU after eight visits; six held steps wrapped; activation waited for Ctrl release'
 try {
@@ -309,13 +335,13 @@ try {
     # Windows can transfer foreground to Start on Ctrl+Escape. Always release
     # the physical key that we pressed, even if the shell owns focus now.
     Press 27 $true
-    [NativeTestInput]::keybd_event(27,0,2,[UIntPtr]::Zero)
+    Release 27
     [void](Wait-Until { !(Recent-Names) } 'Escape did not dismiss the switcher')
-} finally { [NativeTestInput]::keybd_event(17,0,2,[UIntPtr]::Zero) }
+} finally { Release 17 }
 Expect-Page 'Recent7'
 Start-Sleep -Milliseconds 350
-[void](Wait-Until { Focus-Fixture } 'Could not return focus after Escape')
-try { Press 17 $true; Tap 9 } finally { [NativeTestInput]::keybd_event(17,0,2,[UIntPtr]::Zero) }
+if (!$PrivateMru) { [void](Wait-Until { Focus-Fixture } 'Could not return focus after Escape') }
+try { Press 17 $true; Tap 9 } finally { Release 17 }
 Expect-Page 'Recent8'
 Write-Output 'PASS Escape canceled without changing tab or recency; a quick Ctrl+Tab returned to the previous tab'
 try {
@@ -323,10 +349,10 @@ try {
     Read-Cards $cards; Expect-Page 'Recent8'
     Tap 9; Read-Cards $cards; Expect-Page 'Recent8'
 } finally {
-    [NativeTestInput]::keybd_event(16,0,2,[UIntPtr]::Zero)
-    [NativeTestInput]::keybd_event(17,0,2,[UIntPtr]::Zero)
+    Release 16
+    Release 17
 }
 Expect-Page 'Recent5'
 Write-Output 'PASS reverse traversal wrapped backward through the five recent tabs and activated on Ctrl release'
 $window.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
-if ([Math]::Abs($offset) -gt 2) { throw "Command palette center differs from the window center by $offset physical pixels" }
+if (!$PrivateMru -and [Math]::Abs($offset) -gt 2) { throw "Command palette center differs from the window center by $offset physical pixels" }

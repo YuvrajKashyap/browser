@@ -86,6 +86,51 @@ def relative_luminance(rgb):
     return sum(weight * linear(channel) for weight, channel in zip((.2126, .7152, .0722), rgb))
 
 
+def capture_maximized_states(hwnd, evidence, prefix):
+    user32 = ctypes.windll.user32
+    handle = wintypes.HWND(hwnd)
+    user32.ShowWindow(handle, 3)  # SW_MAXIMIZE
+    wait_for(lambda: user32.IsZoomed(handle))
+    native = wintypes.RECT()
+    if not user32.GetWindowRect(handle, ctypes.byref(native)):
+        raise ctypes.WinError()
+    visible = wintypes.RECT()
+    if ctypes.windll.dwmapi.DwmGetWindowAttribute(handle, 9, ctypes.byref(visible), ctypes.sizeof(visible)):
+        visible = native
+    states = {}
+    for name in ("anchored", "folded", "reanchored"):
+        time.sleep(.65)
+        rows = json.loads(subprocess.check_output(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+            "-File", str(Path(__file__).with_name("read_blank_space_controls.ps1")), str(hwnd)],
+            text=True, timeout=30))
+        doc = max((row for row in rows if row["kind"] == "ControlType.Document"),
+                  key=lambda row: row["width"] * row["height"])
+        x, y = round(doc["left"]-visible.left), round(doc["top"]-visible.top)
+        width, height = visible.right-visible.left, visible.bottom-visible.top
+        state = {"width_px":width, "height_px":height, "dpi":user32.GetDpiForWindow(handle),
+                 "viewport_insets_px":[x, y, width-x-round(doc["width"]), height-y-round(doc["height"])]}
+        state["controls_px"] = {row["name"]:[round(row["left"]-visible.left), round(row["top"]-visible.top),
+                                             round(row["width"]), round(row["height"])] for row in rows
+                                if row["top"] < visible.top + 75 and row["kind"] != "ControlType.Document"}
+        states[name] = state
+        frame = print_window(hwnd).crop((visible.left-native.left, visible.top-native.top,
+                                         visible.right-native.left, visible.bottom-native.top))
+        frame.save(evidence / f"{prefix}-maximized-{name}.png")
+        (evidence / f"{prefix}-maximized-states.json").write_text(json.dumps(states, indent=2), encoding="utf-8")
+        if name == "reanchored":
+            break
+        toggle = next(row for row in rows if "Ctrl+S" in row["name"] and "tabs" in row["name"].lower())
+        point = wintypes.POINT(round(toggle["left"]+toggle["width"]/2),round(toggle["top"]+toggle["height"]/2))
+        if not user32.ScreenToClient(handle, ctypes.byref(point)):
+            raise ctypes.WinError()
+        coords = (point.y << 16) | (point.x & 0xffff)
+        for message, buttons in ((0x0201, 1), (0x0202, 0)):
+            if not user32.PostMessageW(handle, message, buttons, coords):
+                raise ctypes.WinError()
+    assert states["anchored"]["viewport_insets_px"] == states["reanchored"]["viewport_insets_px"], states
+    assert states["anchored"]["viewport_insets_px"][0] - states["folded"]["viewport_insets_px"][0] > 150, states
+
+
 def capture(executable, evidence):
     require_fixture_desktop()
     evidence.mkdir(parents=True, exist_ok=True)
@@ -94,7 +139,8 @@ def capture(executable, evidence):
     user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
     with scrollable_server() as server, tempfile.TemporaryDirectory() as tmp:
         profile = make_profile(Path(tmp), server.server_port, empty_space=True)
-        with launched(executable, profile, importing=True, extra_args=["--force-renderer-accessibility"]) as pages:
+        with launched(executable, profile, importing=True, extra_args=[
+                "--force-renderer-accessibility", "--enable-features=NetworkServiceInProcess2"]) as pages:
             wait_for(lambda: surface in pages())
             port = (profile / "DevToolsActivePort").read_text().splitlines()[0]
             def targets():
@@ -115,6 +161,7 @@ def capture(executable, evidence):
                 return None
             hwnd = wait_for(workspace_window)
             handle = wintypes.HWND(hwnd)
+            capture_maximized_states(hwnd, evidence, "empty")
             user32.ShowWindow(handle, 9)
             user32.SetWindowPos(handle, None, 8, 8, 1920, 1080, 0x14)
             subprocess.run(["node", str(Path(__file__).with_name("arc_empty_space_page.mjs")),
@@ -217,10 +264,15 @@ def capture(executable, evidence):
             site = next(t for t in targets() if t["url"].startswith("http://127.0.0.1:"))
             with urlopen(f"http://127.0.0.1:{port}/json/activate/{site['id']}", timeout=4) as res:
                 res.read()
-            dims = command(site,"Runtime.evaluate", {"expression":
-                "({width:innerWidth, documentWidth:document.documentElement.clientWidth, height:innerHeight, contentHeight:document.documentElement.scrollHeight})",
-                "returnByValue":True})["result"]["value"]
-            assert dims["contentHeight"] > dims["height"]
+            def scrollable_dimensions():
+                # Activation precedes the first commit for a lazily restored tab.
+                values = command(site, "Runtime.evaluate", {"expression":
+                    "({title:document.title,width:innerWidth,documentWidth:document.documentElement.clientWidth,"
+                    "height:innerHeight,contentHeight:document.documentElement.scrollHeight})",
+                    "returnByValue":True})["result"]["value"]
+                if values["title"] == "Scroll fixture" and values["contentHeight"] > values["height"]:
+                    return values
+            dims = wait_for(scrollable_dimensions, 25)
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Control Panel\Accessibility") as key:
                 try:
                     dynamic = bool(winreg.QueryValueEx(key, "DynamicScrollbars")[0])
@@ -245,6 +297,7 @@ def capture(executable, evidence):
                 "dpi":dpi, "blankTitlebarRgb":blank_bar, "pageTitlebarRgb":page_bar,
                 "captionContrast":caption_contrast,
                 "privatePointerChangedPixels":pointer_changed, **dims},indent=2))
+            capture_maximized_states(hwnd, evidence, "page")
             print("PASS native populated empty Space and scrollable page capture")
 
 

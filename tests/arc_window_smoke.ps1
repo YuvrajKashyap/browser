@@ -7,72 +7,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 Add-Type -AssemblyName System.Windows.Forms
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-using System.Collections.Generic;
-using System.Text;
-public static class BrowsrSmokeWindow {
-  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr handle);
-  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-  public delegate bool EnumProc(IntPtr hwnd, IntPtr unused);
-  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback, IntPtr unused);
-  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
-  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
-  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
-  [DllImport("user32.dll")] static extern IntPtr GetThreadDesktop(uint thread);
-  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern bool GetUserObjectInformation(IntPtr obj, int index, StringBuilder name, int size, out int needed);
-  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint source, uint target, bool attach);
-  [DllImport("user32.dll")] static extern bool GetKeyboardState(byte[] state);
-  [DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] state);
-  [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
-  public static IntPtr[] OwnedWindows(int process) {
-    var windows = new List<IntPtr>();
-    EnumWindows((hwnd, unused) => {
-      uint pid;
-      GetWindowThreadProcessId(hwnd, out pid);
-      if (pid == process && IsWindowVisible(hwnd)) windows.Add(hwnd);
-      return true;
-    }, IntPtr.Zero);
-    return windows.ToArray();
-  }
-  static string DesktopName(uint thread) {
-    var name = new StringBuilder(256);
-    int needed;
-    if (!GetUserObjectInformation(GetThreadDesktop(thread), 2, name, name.Capacity * 2, out needed))
-      throw new InvalidOperationException("Cannot identify isolated desktop.");
-    return name.ToString();
-  }
-  public static void SendPrivateKey(IntPtr window, int process, int key, bool control) {
-    uint owner;
-    uint target = GetWindowThreadProcessId(window, out owner);
-    uint self = GetCurrentThreadId();
-    var desktop = DesktopName(self);
-    if (owner != process || !desktop.StartsWith("BrowsrFixture", StringComparison.Ordinal) ||
-        DesktopName(target) != desktop)
-      throw new InvalidOperationException("Private keys require the named fixture desktop and process.");
-    if (!AttachThreadInput(self,target,true))
-      throw new InvalidOperationException("Cannot attach to the private fixture's input queue.");
-    var saved = new byte[256];
-    bool captured = false;
-    try {
-      if (!GetKeyboardState(saved)) throw new InvalidOperationException("Cannot read private key state.");
-      captured = true;
-      var down = (byte[])saved.Clone();
-      down[0x12] = down[0xa4] = 0x80;
-      if (control) down[0x11] = down[0xa2] = 0x80;
-      if (!SetKeyboardState(down)) throw new InvalidOperationException("Cannot set private key state.");
-      IntPtr result;
-      if (SendMessageTimeout(window, 0x104, (IntPtr)key, (IntPtr)0x20000001, 2, 4000, out result) == IntPtr.Zero)
-        throw new InvalidOperationException("Private key dispatch failed.");
-      SendMessageTimeout(window, 0x105, (IntPtr)key, (IntPtr)unchecked((int)0xe0000001), 2, 4000, out result);
-    } finally {
-      if (captured) SetKeyboardState(saved);
-      AttachThreadInput(self,target,false);
-    }
-  }
-}
-"@
+. (Join-Path $PSScriptRoot 'private_window_input.ps1')
 function Find-TestWindow([string]$Title) {
     foreach ($owned in [BrowsrSmokeWindow]::OwnedWindows($BrowserProcessId)) {
         $window = [System.Windows.Automation.AutomationElement]::FromHandle($owned)

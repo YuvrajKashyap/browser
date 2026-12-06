@@ -9,7 +9,7 @@ from tools.arc_migrate import SCOPE, default_arc_folder, open_staged, preview, s
 from tools.arc_easels import preview_easels, save_easels
 
 
-def run(browser=None, initial_source=None, *, portable_only=False):
+def run(browser=None, initial_source=None, *, macos=False):
     window = tk.Tk()
     window.title("Import from Arc · Browsr")
     window.minsize(780, 540)
@@ -17,16 +17,16 @@ def run(browser=None, initial_source=None, *, portable_only=False):
     frame.pack(fill="both", expand=True)
     frame.columnconfigure(0, weight=1)
     frame.rowconfigure(4, weight=1)
-    initial = initial_source or (None if portable_only else default_arc_folder())
+    mac_folder = Path.home() / "Library/Application Support/Arc"
+    default = mac_folder if macos else default_arc_folder()
+    initial = initial_source or (default if default and (default / "StorableSidebar.json").is_file() else None)
     source = tk.StringVar(value=str(initial or ""))
-    status = tk.StringVar(value=("Choose an Arc Markdown export or a verified Windows Arc workspace ZIP."
-                                 if portable_only else
-                                 "Choose your Arc folder, verified workspace ZIP or Arc Markdown export."))
+    status = tk.StringVar(value="Choose your Arc folder, verified workspace ZIP or Arc Markdown export.")
     extras = tk.BooleanVar(value=False)
     ttk.Label(frame, text="Import from Arc",
-              font=("Helvetica Neue" if portable_only else "Segoe UI", 17, "bold")).grid(sticky="w")
-    scope = ("Preview the Spaces and tabs in your export before opening them in a separate Browsr workspace. "
-             "You can also save an exported Easels collection." if portable_only else SCOPE)
+              font=("Helvetica Neue" if macos else "Segoe UI", 17, "bold")).grid(sticky="w")
+    scope = ("Preview the Spaces and tabs in your Arc workspace before opening them in a separate Browsr workspace. "
+             "You can also save an exported Easels collection." if macos else SCOPE)
     ttk.Label(frame, text=scope, wraplength=760).grid(row=1, sticky="ew", pady=(5, 12))
     source_row = ttk.Frame(frame)
     source_row.grid(row=2, sticky="ew")
@@ -40,7 +40,7 @@ def run(browser=None, initial_source=None, *, portable_only=False):
         def enable():
             for button in buttons:
                 button.state(["!disabled"] if not busy else ["disabled"])
-            if not verified or not any(verified.profile_folders):
+            if macos or not verified or not any(verified.profile_folders):
                 check.state(["disabled"])
                 extras.set(False)
             stage_button.state(["!disabled"] if not busy and verified and tree.selection() else ["disabled"])
@@ -91,7 +91,7 @@ def run(browser=None, initial_source=None, *, portable_only=False):
                 status.set(" ".join(["Preview verified.", *result.notes,
                                      "Select profiles to stage, then choose a new destination."]) + missing)
             scratch = Path(tempfile.mkdtemp(dir=tmp))
-            if portable_only:
+            if macos:
                 from tools.macos_arc_importer import preview_portable
                 reader = preview_portable
             else:
@@ -127,7 +127,7 @@ def run(browser=None, initial_source=None, *, portable_only=False):
                     initialfile="Browsr Easels", confirmoverwrite=False, parent=window)
                 if target:
                     saver = save_easels
-                    if portable_only:
+                    if macos:
                         from tools.macos_arc_importer import save_collection
                         saver = save_collection
                     task("Saving the verified Easel archive…", lambda: saver(collection, Path(target)),
@@ -136,9 +136,8 @@ def run(browser=None, initial_source=None, *, portable_only=False):
             task("Checking the Easel export…", lambda: preview_easels(Path(path), scratch), choose_destination)
 
         choices = [("Export or ZIP…", choose_file), ("Save Easels ZIP…", choose_easels)]
-        if not portable_only:
-            choices.insert(0, ("Arc folder…", choose_folder))
-        else:
+        choices.insert(0, ("Arc folder…", choose_folder))
+        if macos:
             choices.append(("Open saved workspace…", open_saved_workspace))
         for i, (label, action) in enumerate(choices):
             button = ttk.Button(source_row, text=label, command=action)
@@ -167,8 +166,9 @@ def run(browser=None, initial_source=None, *, portable_only=False):
                   wraplength=760).grid(row=5, sticky="w", pady=(6, 0))
         check = ttk.Checkbutton(frame, text="Also import Chromium bookmarks, history and download records",
                                 variable=extras)
-        check.grid(row=6, sticky="w", pady=10)
-        buttons.append(check)
+        if not macos:
+            check.grid(row=6, sticky="w", pady=10)
+            buttons.append(check)
         ttk.Label(frame, textvariable=status, wraplength=760).grid(row=7, sticky="ew", pady=8)
         actions = ttk.Frame(frame)
         actions.grid(row=8, sticky="e")
@@ -184,7 +184,7 @@ def run(browser=None, initial_source=None, *, portable_only=False):
                 staged.update(zip(sorted(numbers), paths))
                 status.set(f"Staged {len(paths)} profile(s) in {target}. "
                            "Select one profile and choose Open in Browsr when you want its pages to load.")
-            if portable_only:
+            if macos:
                 from tools.macos_arc_importer import stage_portable
                 action = lambda: stage_portable(verified, Path(target), numbers)
             else:

@@ -7,6 +7,7 @@ const { spawn, execFileSync } = require('node:child_process');
 
 const [executable, evidence] = process.argv.slice(2);
 const viaPalette = process.argv.includes('--palette');
+const privateMenu = process.argv.includes('--private-menu');
 if (!executable || !evidence) throw Error('Usage: node tests/arc_split_smoke.cjs BROWSER EVIDENCE_DIR');
 fs.mkdirSync(evidence, { recursive: true });
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -52,6 +53,7 @@ function archivedItems(value, url) {
 async function checkDirection(base, direction) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'browsr-direction-'));
   const process = spawn(executable, ['--user-data-dir=' + profile, '--no-first-run',
+    ...(privateMenu ? ['--enable-features=NetworkServiceInProcess2'] : []),
     '--no-default-browser-check', '--remote-debugging-port=0', '--start-maximized',
     '--force-renderer-accessibility', base + '/left'], { stdio: 'ignore' });
   let browser, newPage, original;
@@ -68,7 +70,7 @@ async function checkDirection(base, direction) {
     await delay(3000);
     execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
       'tests/arc_split_choose.ps1', '-BrowserProcessId', String(process.pid), '-Direction', direction,
-      '-EvidenceDirectory', evidence, ...(viaPalette ? ['-ViaPalette'] : [])],
+      '-EvidenceDirectory', evidence, ...(viaPalette ? ['-ViaPalette'] : []), ...(privateMenu ? ['-PrivateMenu'] : [])],
       { stdio: 'inherit', timeout: 30000 });
     let targets;
     for (let i = 0; i < 80; i++) {
@@ -83,7 +85,7 @@ async function checkDirection(base, direction) {
     await delay(1300);
     console.log(capture(process.pid, direction, direction + '.png'));
     console.log('PASS direction', direction);
-    if (direction !== 'Right') return;
+    if (direction !== 'Right' || privateMenu) return;
 
     original = await connect(targets.find(target => target.url === base + '/left').webSocketDebuggerUrl);
     for (const [side, page] of [['left', original], ['right', newPage]]) {

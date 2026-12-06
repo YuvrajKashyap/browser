@@ -11,15 +11,22 @@ HTML_CLASS = r"Software\Classes\Browsr.HTML"
 OWNER = "BrowsrInstallRoot"
 
 
+def workspace_launch_arguments(profile, pending=False):
+    # Suppressing Chromium's own onboarding is necessary on every launch.
+    # An import with --no-first-run intentionally does not write its sentinel.
+    arguments = f'--user-data-dir="{profile}" --no-default-browser-check --no-first-run'
+    if pending:
+        arguments += " --browsr-import-workspace --browsr-import-launcher"
+    return arguments
+
+
 def _values(exe, profile, pending):
     # Chromium's GetCommandLineStringForShell places the *raw* substitution
     # after this sentinel. Quotes or spaces in the remainder are operand data.
     for path in (exe, profile):
         if not path.is_absolute() or any(x in str(path) for x in ('"', '%1', '--single-argument')):
             raise ValueError("Unsupported path in Windows handler registration")
-    launch = f'"{exe}" --user-data-dir="{profile}" --no-default-browser-check'
-    if pending:
-        launch += " --no-first-run --browsr-import-workspace --browsr-import-launcher"
+    launch = f'"{exe}" {workspace_launch_arguments(profile, pending)}'
     command = launch + " --single-argument %1"
     icon = f'"{exe}",0'
     values = {

@@ -43,8 +43,8 @@ def command_for_profile(exe, profile, root=winreg.HKEY_CURRENT_USER):
     template = registry_string(root, URL_CLASS + r"\shell\open\command", "")
     # The final substitution is one raw operand. Only installer-authored flags
     # may precede it, with the optional import flags kept together.
-    pattern = (r'"([^"]+)" --user-data-dir="([^"]+)" --no-default-browser-check'
-               r'(?: --no-first-run --browsr-import-workspace --browsr-import-launcher)?'
+    pattern = (r'"([^"]+)" --user-data-dir="([^"]+)" --no-default-browser-check --no-first-run'
+               r'(?: --browsr-import-workspace --browsr-import-launcher)?'
                r' --single-argument %1')
     match = re.fullmatch(pattern, template)
     assert match and template.count("%1") == 1, "Unrecognized registered launch arguments"

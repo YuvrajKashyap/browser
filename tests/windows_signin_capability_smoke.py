@@ -21,12 +21,13 @@ def sign_in_profile(scratch):
         yield Path(directory.name)
     finally:
         # Crashpad can hold the log briefly after the main Windows process exits.
-        for attempt in range(20):
+        deadline = time.monotonic() + 45
+        while True:
             try:
                 directory.cleanup()
                 break
             except PermissionError as error:
-                if error.winerror != 32 or attempt == 19:
+                if error.winerror != 32 or time.monotonic() >= deadline:
                     raise
                 time.sleep(.25)
 

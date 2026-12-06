@@ -142,3 +142,7 @@ remember-inactive-space-selection.patch
 windows-webui-empty-reload.patch
 coalesce-sidebar-visibility-refresh.patch
 windows-empty-space-titlebar-gradient.patch
+command-bar-results-performance.patch
+space-visibility-group-lookup.patch
+load-inactive-spaces-on-selection.patch
+command-bar-history-candidates.patch

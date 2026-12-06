@@ -13,7 +13,36 @@ from tests.timed_archive_smoke import launched, wait_for
 from tools.arc_transfer import prepare_profile
 
 
-def measure(executable, baseline=False, trace_sidebar=False):
+def prepare_restore_fixture(root, origin, today_count=6, page_url=None, selected=0, same_space_today=False):
+    source = root / "arc"
+    source.mkdir()
+    spaces, items = [], []
+    items.extend(["favorites", {"childrenIds": [f"t{i}" for i in range(12)]}])
+    for i in range(63):
+        url = page_url(i) if page_url else f"{origin}/page/{i}"
+        items.extend([f"t{i}", {"title": f"Page {i}", "data": {"tab": {"savedURL": url}}}])
+    for index in range(7):
+        pins = [f"t{i}" for i in range(12, 63 - today_count) if i % 7 == index]
+        today = [f"t{i}" for i in range(63 - today_count, 63) if i % 7 == index]
+        if same_space_today and index == 6:
+            today.remove("t62")
+        if same_space_today and index == 0:
+            today.append("t62")
+        items.extend([f"pins{index}", {"childrenIds": pins}, f"today{index}", {"childrenIds": today}])
+        spaces.extend([f"s{index}", {"title": f"Space {index}", "containerIDs": [
+            "pinned", f"pins{index}", "unpinned", f"today{index}"]}])
+    (source / "StorableSidebar.json").write_text(json.dumps({"sidebar": {"containers": [
+        {"spaces": spaces, "items": items, "topAppsContainerIDs": [None, "favorites"]}]}}))
+    (source / "StorableWindows.json").write_text(json.dumps({"windows": [{"id":"w",
+        "focusedSpaceID":f"s{selected % 7}","contents":{"splitViewState":{"focusedContentID":"p","windowContentIDs":["p"]},
+        "windowContentSidebarItemMap":{"keysToValues":["p",f"t{selected}"]}}}]}))
+    profile = root / "workspace"
+    transfer = prepare_profile(source, profile, None)
+    assert len(transfer["tabs"]) == 63 and transfer["selected"] == f"t{selected}"
+    return profile
+
+
+def measure(executable, baseline=False, trace_sidebar=False, check_spaces=False):
     hits = Counter()
     lock = threading.Lock()
     first_request = None
@@ -43,27 +72,8 @@ def measure(executable, baseline=False, trace_sidebar=False):
         thread.start()
         try:
             root = Path(tmp)
-            source = root / "arc"
-            source.mkdir()
             origin = f"http://127.0.0.1:{server.server_port}"
-            spaces, items = [], []
-            items.extend(["favorites", {"childrenIds": [f"t{i}" for i in range(12)]}])
-            for i in range(63):
-                items.extend([f"t{i}", {"title": f"Page {i}", "data": {"tab": {"savedURL": f"{origin}/page/{i}"}}}])
-            for index in range(7):
-                pins = [f"t{i}" for i in range(12, 57) if i % 7 == index]
-                today = [f"t{i}" for i in range(57, 63) if i % 7 == index]
-                items.extend([f"pins{index}", {"childrenIds": pins}, f"today{index}", {"childrenIds": today}])
-                spaces.extend([f"s{index}", {"title": f"Space {index}", "containerIDs": [
-                    "pinned", f"pins{index}", "unpinned", f"today{index}"]}])
-            (source / "StorableSidebar.json").write_text(json.dumps({"sidebar": {"containers": [
-                {"spaces": spaces, "items": items, "topAppsContainerIDs": [None, "favorites"]}]}}))
-            (source / "StorableWindows.json").write_text(json.dumps({"windows": [{"id":"w",
-                "focusedSpaceID":"s0","contents":{"splitViewState":{"focusedContentID":"p","windowContentIDs":["p"]},
-                "windowContentSidebarItemMap":{"keysToValues":["p","t0"]}}}]}))
-            profile = root / "workspace"
-            transfer = prepare_profile(source, profile, None)
-            assert len(transfer["tabs"]) == 63 and transfer["selected"] == "t0"
+            profile = prepare_restore_fixture(root, origin, same_space_today=check_spaces)
             for phase in ("import", "restart"):
                 with lock:
                     hits.clear()
@@ -102,6 +112,15 @@ def measure(executable, baseline=False, trace_sidebar=False):
                         with urlopen(endpoint + "/activate/" + target["id"], timeout=3) as response:
                             response.read()
                         wait_for(lambda: hits[page])
+                        if check_spaces:
+                            # /page/62 belongs to the active Space. The other five Today
+                            # tabs belong to different Spaces and should load on selection.
+                            assert hits["/page/62"], "Same-Space Today tab never loaded"
+                            assert not any(hits[f"/page/{i}"] for i in range(57, 62)), hits
+                            today = next(t for t in targets if t["url"] == origin + "/page/57")
+                            with urlopen(endpoint + "/activate/" + today["id"], timeout=3) as response:
+                                response.read()
+                            wait_for(lambda: hits["/page/57"])
                         # Start the next launch on the same selected page as the baseline.
                         original = next(t for t in targets if t["url"] == origin + "/page/0")
                         with urlopen(endpoint + "/activate/" + original["id"], timeout=3) as response:
@@ -127,5 +146,6 @@ if __name__ == "__main__":
     parser.add_argument("--baseline", action="store_true")
     parser.add_argument("--trace-sidebar", action="store_true",
                         help="Count deferred sidebar scans during bulk import and session restore")
+    parser.add_argument("--check-spaces", action="store_true", help="Verify inactive Today tabs load only after selection")
     args = parser.parse_args()
-    measure(args.executable, args.baseline, args.trace_sidebar)
+    measure(args.executable, args.baseline, args.trace_sidebar, args.check_spaces)

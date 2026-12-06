@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -112,7 +113,20 @@ def shortcut_path():
     return Path(result.value) / "Browsr.lnk"
 
 
+def profile_from_shortcut_arguments(arguments):
+    # Old ordinary shortcuts omitted --no-first-run. Pending imports have always
+    # included it and both import switches.
+    match = re.fullmatch(
+        r'--user-data-dir="([^"]+)" --no-default-browser-check'
+        r'(?: --no-first-run(?: --browsr-import-workspace --browsr-import-launcher)?)?',
+        arguments)
+    if not match:
+        raise ValueError("The existing Browsr shortcut has an unknown workspace argument")
+    return Path(match[1])
+
+
 def make_shortcut(link, exe, profile, destination, import_pending):
+    from tools.windows_browser_registration import workspace_launch_arguments
     temp_link = link.with_name(".browsr-" + uuid.uuid4().hex + ".lnk")
     try:
         shell("""
@@ -126,8 +140,7 @@ def make_shortcut(link, exe, profile, destination, import_pending):
         }
         $link = $shell.CreateShortcut($env:BROWSR_LNK)
         $link.TargetPath = $env:BROWSR_BIN
-        $link.Arguments = '--user-data-dir="' + $env:BROWSR_PROFILE + '" --no-default-browser-check'
-          if ($env:BROWSR_PENDING -eq "1") { $link.Arguments += " --no-first-run --browsr-import-workspace --browsr-import-launcher" }
+        $link.Arguments = $env:BROWSR_LAUNCH_ARGS
         $link.WorkingDirectory = [IO.Path]::GetDirectoryName($env:BROWSR_BIN)
         $link.IconLocation = $env:BROWSR_BIN + ',0'
         $link.Description = 'Browsr web browser'
@@ -137,7 +150,7 @@ def make_shortcut(link, exe, profile, destination, import_pending):
             throw 'Shortcut verification failed'
         }
     """, BROWSR_EXISTING=link, BROWSR_DEST=destination, BROWSR_LNK=temp_link,
-          BROWSR_BIN=exe, BROWSR_PROFILE=profile, BROWSR_PENDING="1" if import_pending else "0")
+          BROWSR_BIN=exe, BROWSR_LAUNCH_ARGS=workspace_launch_arguments(profile, import_pending))
         sid = next(csv.reader([subprocess.check_output(
             ["whoami.exe", "/user", "/fo", "csv", "/nh"], text=True).strip()]))[1]
         app_id = "Browsr." + base64.b32encode(hashlib.md5(sid.encode("ascii")).digest()).decode("ascii").rstrip("=")
@@ -237,17 +250,13 @@ def install(args, *, packaged_inventory=None):
                  dest == full_path(Path(os.environ["LOCALAPPDATA"]) / "Browsr" / "Application"))
     selected_profile = args.profile
     if selected_profile is None and canonical and shortcut.exists():
-        import re
         # Preserve an imported daily workspace when updating with the documented
         # install command. The shortcut publisher verifies target ownership.
         arguments = shell("""
             [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
             (New-Object -ComObject WScript.Shell).CreateShortcut($env:BROWSR_EXISTING).Arguments
         """, BROWSR_EXISTING=shortcut)
-        match = re.fullmatch(r'--user-data-dir="([^"]+)" --no-default-browser-check(?: --no-first-run --browsr-import-workspace --browsr-import-launcher)?', arguments)
-        if not match:
-            raise ValueError("The existing Browsr shortcut has an unknown workspace argument")
-        selected_profile = Path(match[1])
+        selected_profile = profile_from_shortcut_arguments(arguments)
     profile = full_path(selected_profile or Path(os.environ["LOCALAPPDATA"]) / "Browsr" / "User Data")
     evidence = full_path(args.evidence) if args.evidence else None
     if any(a.is_relative_to(b) for a, b in [(dest, build), (build, dest), (profile, dest),

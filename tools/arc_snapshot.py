@@ -14,7 +14,7 @@ else:
     from arc_icons import ICON_DIRECTORY, MAX_CACHE_BYTES, MAX_ICON_BYTES, cached_icons
 
 FILES = ("StorableSidebar.json", "StorableWindows.json", "StorableSessionRestorationData.json",
-         "StorableArchive.json", "StorableArchiveItems.json")
+         "StorableArchive.json", "StorableArchiveItems.json", "StorableLinkRouting.json")
 # One backup can contain artwork from several separate Chromium profiles.
 MAX_ARCHIVE_ICON_BYTES = 16 * MAX_CACHE_BYTES
 
@@ -39,7 +39,13 @@ def pairs(entries):
 def snapshot(source, destination, icon_cache=None):
     if destination.exists():
         raise FileExistsError(destination)
-    payload = {name: (source / name).read_bytes() for name in FILES if (source / name).is_file()}
+    payload = {}
+    for name in FILES:
+        path = source / name
+        if path.is_symlink():
+            raise ValueError(f"Arc source file is a symbolic link: {name}")
+        if path.is_file():
+            payload[name] = path.read_bytes()
     sidebar = json.loads(payload[FILES[0]])["sidebar"]
     summaries = []
     identities = []
