@@ -141,3 +141,4 @@ windows-blank-reload-and-new-tab-glyph.patch
 remember-inactive-space-selection.patch
 windows-webui-empty-reload.patch
 coalesce-sidebar-visibility-refresh.patch
+windows-empty-space-titlebar-gradient.patch

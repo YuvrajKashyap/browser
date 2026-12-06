@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 from pathlib import Path
+from statistics import median
 import subprocess
 import tempfile
 import threading
@@ -78,6 +79,13 @@ def command(target, method, params=None):
         timeout=12, text=True))
 
 
+def relative_luminance(rgb):
+    def linear(component):
+        channel = component / 255
+        return channel / 12.92 if channel <= .04045 else ((channel + .055) / 1.055) ** 2.4
+    return sum(weight * linear(channel) for weight, channel in zip((.2126, .7152, .0722), rgb))
+
+
 def capture(executable, evidence):
     require_fixture_desktop()
     evidence.mkdir(parents=True, exist_ok=True)
@@ -114,6 +122,17 @@ def capture(executable, evidence):
             time.sleep(1)
             resting = print_window(hwnd)
             resting.save(evidence / "unselected-window.png")
+            # Sample unobstructed titlebar pixels on either side of the address.
+            def titlebar_samples(image):
+                y = round(image.height * .012)
+                return [image.getpixel((round(image.width * x), y))[:3]
+                        for x in (.14, .40, .69, .93)]
+
+            blank_bar = titlebar_samples(resting)
+            assert all(blank_bar[2][i] - blank_bar[0][i] >= 35 for i in range(3)), (
+                "The light Space gradient does not reach the native titlebar", blank_bar)
+            assert all(blank_bar[3][i] - blank_bar[0][i] >= 24 for i in range(3)), (
+                "The gradients under the toolbar and Windows caption controls are disconnected", blank_bar)
             controls = json.loads(subprocess.check_output(["powershell", "-NoProfile", "-ExecutionPolicy",
                 "Bypass", "-File", str(Path(__file__).with_name("read_blank_space_controls.ps1")),
                 str(hwnd)], text=True, timeout=30))
@@ -143,6 +162,16 @@ def capture(executable, evidence):
             rect = wintypes.RECT()
             if not user32.GetWindowRect(handle, ctypes.byref(rect)):
                 raise ctypes.WinError()
+            caption_contrast = {}
+            for label in ("Minimize", "Maximize", "Close"):
+                button = controls_by_name[label]
+                assert button["enabled"]
+                x = round(button["left"] + button["width"] / 2 - rect.left)
+                y = round(button["top"] + button["height"] / 2 - rect.top)
+                pixels = resting.crop((x - 13, y - 13, x + 14, y + 14)).convert("RGB")
+                values = sorted(relative_luminance(rgb) for rgb in pixels.getdata())
+                caption_contrast[label] = (values[-3] + .05) / (median(values) + .05)
+                assert caption_contrast[label] >= 3, (label, caption_contrast[label])
             field_center = field["left"] + field["width"] / 2
             offset = (field_center - (rect.left + rect.right) / 2) / scale
             assert abs(offset - 38) < 6, (offset, field)
@@ -198,7 +227,11 @@ def capture(executable, evidence):
                     dynamic = True
             assert (dims["documentWidth"] == dims["width"]) == dynamic
             time.sleep(1)
-            print_window(hwnd).save(evidence / "scrollable-window.png")
+            active_frame = print_window(hwnd)
+            active_frame.save(evidence / "scrollable-window.png")
+            page_bar = titlebar_samples(active_frame)
+            assert max(abs(page_bar[2][i] - page_bar[0][i]) for i in range(3)) < 8, (
+                "The empty Space gradient remains behind an ordinary page", page_bar)
             page_controls = json.loads(subprocess.check_output([
                 "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                 str(Path(__file__).with_name("read_blank_space_controls.ps1")), str(hwnd)
@@ -208,7 +241,9 @@ def capture(executable, evidence):
             (evidence / "measurements.json").write_text(json.dumps({"emptyColors":len(colors),
                 "scrollbarGutter":dims["width"]-dims["documentWidth"],
                 "fieldCenterOffsetDip":offset, "fieldHeightDip":field["height"] / scale,
-                "dpi":dpi, "privatePointerChangedPixels":pointer_changed, **dims},indent=2))
+                "dpi":dpi, "blankTitlebarRgb":blank_bar, "pageTitlebarRgb":page_bar,
+                "captionContrast":caption_contrast,
+                "privatePointerChangedPixels":pointer_changed, **dims},indent=2))
             print("PASS native populated empty Space and scrollable page capture")
 
 

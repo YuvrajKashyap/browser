@@ -1,0 +1,286 @@
+--- /dev/null
++++ b/chrome/browser/ui/views/frame/browsr_empty_titlebar.h
+@@ -0,0 +1,22 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#ifndef CHROME_BROWSER_UI_VIEWS_FRAME_BROWSR_EMPTY_TITLEBAR_H_
++#define CHROME_BROWSER_UI_VIEWS_FRAME_BROWSR_EMPTY_TITLEBAR_H_
++
++#include <optional>
++
++#include "third_party/skia/include/core/SkColor.h"
++#include "ui/gfx/geometry/rect.h"
++
++class BrowserWindowInterface;
++namespace gfx { class Canvas; }
++namespace views { class View; }
++
++namespace browsr {
++std::optional<SkColor> EmptyTitlebarBase(const BrowserWindowInterface* browser,
++                                        const views::View* view);
++SkColor EmptyTitlebarCenter(SkColor base);
++void PaintEmptyTitlebar(gfx::Canvas* canvas, const views::View* view,
++                        const gfx::Rect& clip, float scale, SkColor base);
++}  // namespace browsr
++
++#endif  // CHROME_BROWSER_UI_VIEWS_FRAME_BROWSR_EMPTY_TITLEBAR_H_
+--- a/chrome/browser/ui/views/frame/themed_background.cc
++++ b/chrome/browser/ui/views/frame/themed_background.cc
+@@ -5,6 +5,27 @@
+ #include "chrome/browser/ui/views/frame/themed_background.h"
+ 
+ #include <optional>
++#include "build/build_config.h"
++#if BUILDFLAG(IS_WIN)
++#include <algorithm>
++#include <cmath>
++#include "cc/paint/paint_shader.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/spaces/empty_space_url.h"
++#include "chrome/browser/ui/spaces/space_model.h"
++#include "chrome/browser/ui/spaces/space_theme_pref.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/view_ids.h"
++#include "chrome/browser/ui/views/frame/browsr_empty_titlebar.h"
++#include "components/prefs/pref_service.h"
++#include "content/public/browser/web_contents.h"
++#include "ui/gfx/color_utils.h"
++#include "ui/native_theme/native_theme.h"
++#include "ui/views/view_utils.h"
++#include "ui/views/widget/widget.h"
++#endif
++
+ 
+ #include "chrome/browser/themes/theme_properties.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+@@ -47,6 +68,76 @@
+ 
+ }  // namespace
+ 
++#if BUILDFLAG(IS_WIN)
++namespace browsr {
++namespace {
++
++SkColor LightStop(SkColor base, float hue_shift, float saturation_scale,
++                  float lightness_lift) {
++  color_utils::HSL hsl;
++  color_utils::SkColorToHSL(base, &hsl);
++  hsl.h = std::fmod(hsl.h + 1.f + hue_shift, 1.f);
++  hsl.s = std::min(1., hsl.s * saturation_scale);
++  hsl.l = std::min(.93, hsl.l + lightness_lift);
++  return color_utils::HSLToSkColor(hsl, SK_AlphaOPAQUE);
++}
++
++}  // namespace
++
++std::optional<SkColor> EmptyTitlebarBase(const BrowserWindowInterface* browser,
++                                        const views::View* view) {
++  if (!browser || !browser->GetTabStripModel() || !view->GetWidget() ||
++      view->GetNativeTheme()->forced_colors() != ui::ColorProviderKey::ForcedColors::kNone ||
++      view->GetNativeTheme()->preferred_contrast() == ui::NativeTheme::PreferredContrast::kMore) {
++    return std::nullopt;
++  }
++  auto* tab = browser->GetTabStripModel()->GetActiveTab();
++  if (!tab || !tab->GetContents() ||
++      tab->GetContents()->GetVisibleURL() != spaces::kBrowsrEmptySpaceURL ||
++      !tab->GetBrowserWindowInterface()) {
++    return std::nullopt;
++  }
++  auto* model = spaces::SpaceModel::From(tab->GetBrowserWindowInterface());
++  if (!model)
++    return std::nullopt;
++  const auto* theme = browser->GetProfile()->GetPrefs()->GetDict(spaces::kThemeChoicesPref)
++                          .FindDict(model->active_id().ToString());
++  // Intensity is saved for light, translucent single-color Arc themes.
++  if (!theme || !theme->FindInt("intensity"))
++    return std::nullopt;
++  return view->GetColorProvider()->GetColor(kColorToolbar);
++}
++
++SkColor EmptyTitlebarCenter(SkColor base) {
++  return LightStop(base, -.035f, 2.f, .29f);
++}
++
++void PaintEmptyTitlebar(gfx::Canvas* canvas, const views::View* view,
++                        const gfx::Rect& clip, float scale, SkColor base) {
++  const auto* root = view->GetWidget()->GetRootView();
++  const float left = -views::View::ConvertPointToTarget(view, root, gfx::Point()).x() * scale;
++  SkPoint points[] = {{left, 0}, {left + root->width() * scale, 0}};
++  // The left rail remains in shade. The broad center highlight falls away
++  // toward the caption buttons. Positions are relative to the whole window.
++  constexpr SkScalar stops[] = {0.f, .08f, .13f, .2f, .3f, .4f, .53f, .7f, 1.f};
++  const SkColor center = EmptyTitlebarCenter(base);
++  const SkColor edge = LightStop(base, -.042f, 2.f, .234f);
++  auto mix = [](SkColor a, SkColor b, float fraction) {
++    return SkColor4f::FromColor(color_utils::AlphaBlend(b, a, fraction));
++  };
++  const SkColor4f colors[] = {SkColor4f::FromColor(base), SkColor4f::FromColor(base),
++      mix(base, center, .06f), mix(base, center, .28f), mix(base, center, .79f),
++      mix(base, center, .96f), SkColor4f::FromColor(center), mix(center, edge, .25f),
++      SkColor4f::FromColor(edge)};
++  cc::PaintFlags flags;
++  flags.setShader(cc::PaintShader::MakeLinearGradient(points, colors, stops,
++                  std::size(stops), SkTileMode::kClamp));
++  canvas->DrawRect(clip, flags);
++}
++
++}  // namespace browsr
++#endif
++
+ ThemedBackground::ThemedBackground(BrowserView* browser_view,
+                                    ThemeChoice theme_choice)
+     : browser_view_(browser_view), theme_choice_(theme_choice) {}
+@@ -110,6 +201,15 @@
+   bool painted =
+       PaintThemeCustomImage(canvas, view, browser_view, theme_choice);
+   if (!painted) {
++#if BUILDFLAG(IS_WIN)
++    if (browser_view && (view->GetID() == VIEW_ID_TOOLBAR ||
++                         views::IsViewClass<TopContainerView>(view))) {
++      if (auto base = browsr::EmptyTitlebarBase(browser_view->browser(), view)) {
++        browsr::PaintEmptyTitlebar(canvas, view, view->GetLocalBounds(), 1.f, *base);
++        return;
++      }
++    }
++#endif
+     canvas->DrawColor(view->GetColorProvider()->GetColor(
+         GetThemeChoiceInfo(theme_choice, view).second));
+   }
+--- a/chrome/browser/ui/views/frame/browser_frame_view_win.cc
++++ b/chrome/browser/ui/views/frame/browser_frame_view_win.cc
+@@ -24,6 +24,7 @@
+ #include "chrome/browser/ui/view_ids.h"
+ #include "chrome/browser/ui/views/frame/browser_caption_button_container_win.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
++#include "chrome/browser/ui/views/frame/browsr_empty_titlebar.h"
+ #include "chrome/browser/ui/views/frame/minimize_button_metrics_win.h"
+ #include "chrome/browser/ui/views/frame/safe_invoke/safe_invoke.h"
+ #include "chrome/browser/ui/views/frame/tab_strip_region_view.h"
+@@ -658,6 +659,10 @@
+   // by the theme image.
+   flags.setColor(titlebar_color);
+   canvas->DrawRect(titlebar_rect, flags);
++  if (auto* view = GetBrowserView()) {
++    if (auto base = browsr::EmptyTitlebarBase(view->browser(), this))
++      browsr::PaintEmptyTitlebar(canvas, this, titlebar_rect, scale, *base);
++  }
+   const gfx::ImageSkia frame_image = GetFrameImage();
+   if (!frame_image.isNull()) {
+     canvas->TileImageInt(frame_image, 0,
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -4,6 +4,9 @@
+ 
+ #include "chrome/browser/ui/views/location_bar/location_bar_view.h"
+ #include "chrome/browser/ui/spaces/empty_space_url.h"
++#if BUILDFLAG(IS_WIN)
++#include "chrome/browser/ui/views/frame/browsr_empty_titlebar.h"
++#endif
+ #include "chrome/browser/ui/views/location_bar/browsr_site_controls.h"
+ 
+ #include <algorithm>
+@@ -1553,6 +1556,7 @@
+   }
+ 
+   int compact_width = 0;
++  bool light_empty_titlebar = false;
+   auto* copy = GetViewByElementId(kBrowsrCopyPageAddress);
+   auto* contents = GetWebContents();
+   const bool empty_space = contents &&
+@@ -1581,7 +1585,15 @@
+         GetLayoutConstant(LayoutConstant::kLocationBarTrailingDecorationEdgePadding) +
+         GetLayoutConstant(LayoutConstant::kLocationBarTrailingDecorationInnerPadding) +
+         GetLayoutConstant(LayoutConstant::kLocationBarElementPadding);
+-    const SkColor frame = color_provider->GetColor(kColorToolbar);
++    SkColor frame = color_provider->GetColor(kColorToolbar);
++#if BUILDFLAG(IS_WIN)
++    if (empty_space) {
++      if (auto base = browsr::EmptyTitlebarBase(browser_, this)) {
++        frame = browsr::EmptyTitlebarCenter(*base);
++        light_empty_titlebar = true;
++      }
++    }
++#endif
+     background_color_ = gfx::Tween::ColorValueBetween(
+         empty_space ? 0.f : opacity, frame, color_utils::AlphaBlend(
+                             color_utils::GetColorWithMaxContrast(frame),
+@@ -1626,8 +1638,9 @@
+   const bool empty_capsule = empty_space && compact_width > 0;
+   omnibox_view_->SetCornerRadius(empty_capsule ? std::optional<float>(5.f) : std::nullopt);
+   omnibox_view_->SetBackgroundColor(empty_capsule
+-      ? color_utils::AlphaBlend(color_utils::GetColorWithMaxContrast(background_color_),
+-                                background_color_, 0.09f)
++      ? color_utils::AlphaBlend(light_empty_titlebar ? SK_ColorWHITE
++                                : color_utils::GetColorWithMaxContrast(background_color_),
++                                background_color_, light_empty_titlebar ? .05f : .09f)
+       : background_color_);
+ 
+   // The divider between indicators and request chips should have the same color
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -188,6 +188,7 @@
+ using content::WebContents;
+ 
+ DEFINE_UI_CLASS_PROPERTY_TYPE(ActionItemEngagedIndicatorStyle)
++DEFINE_UI_CLASS_PROPERTY_KEY(bool, kBrowsrPaintedEmptySpaceKey, false)
+ DEFINE_UI_CLASS_PROPERTY_KEY(bool, kActionItemUnderlineIndicatorKey, false)
+ DEFINE_UI_CLASS_PROPERTY_KEY(ActionItemEngagedIndicatorStyle,
+                              kActionItemEngagedIndicatorStyleKey,
+@@ -1274,6 +1275,14 @@
+   auto* active_contents = GetWebContents();
+   const bool page_available = active_contents &&
+       active_contents->GetVisibleURL() != spaces::kBrowsrEmptySpaceURL;
++#if BUILDFLAG(IS_WIN)
++  const bool empty_space = active_contents && !page_available;
++  if (GetProperty(kBrowsrPaintedEmptySpaceKey) != empty_space && GetWidget()) {
++    SetProperty(kBrowsrPaintedEmptySpaceKey, empty_space);
++    auto* root = GetWidget()->GetRootView();
++    root->SchedulePaintInRect(gfx::Rect(root->width(), bounds().bottom() + height()));
++  }
++#endif
+   if (split_tabs_) {
+     split_tabs_->SetEnabled(page_available);
+   }
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -1219,7 +1219,7 @@
+ }
+ 
+ source_set("themed_background") {
+-  public = [ "themed_background.h" ]
++  public = [ "themed_background.h", "browsr_empty_titlebar.h" ]
+   public_deps = [
+     "//base",
+     "//chrome/browser/ui/color:color_headers",
+@@ -1232,6 +1232,13 @@
+   sources = [ "themed_background.cc" ]
+   public_deps = [ ":themed_background" ]
+   deps = [
++    "//chrome/browser/ui/spaces",
++    "//components/prefs",
++    "//content/public/browser",
++    "//cc/paint",
++    "//chrome/browser/profiles:profile",
++    "//chrome/browser/ui/browser_window",
++    "//ui/native_theme",
+     ":top_container_view",
+     "//base",
+     "//chrome/app/theme:theme_resources",
+@@ -1788,6 +1795,7 @@
+       ":frame",
+       ":minimize_button_metrics_win",
+       ":safe_invoke",
++      ":themed_background",
+       "//chrome/app:chrome_dll_resources",
+       "//chrome/app:command_ids",
+       "//chrome/browser/themes",
+--- a/chrome/browser/ui/views/location_bar/BUILD.gn
++++ b/chrome/browser/ui/views/location_bar/BUILD.gn
+@@ -150,6 +150,7 @@
+       "//chrome/browser/ui/extensions",
+       "//chrome/browser/ui/toolbar",
+       "//chrome/browser/ui/views:layout_provider",
++      "//chrome/browser/ui/views/frame:themed_background",
+       "//chrome/browser/ui/views/frame:toolbar_button_provider",
+       "//chrome/browser/ui/views/interaction",
+       "//chrome/browser/ui/views/page_action",
