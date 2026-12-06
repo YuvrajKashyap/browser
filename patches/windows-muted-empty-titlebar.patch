@@ -1,0 +1,21 @@
+diff --git a/chrome/browser/ui/views/frame/themed_background.cc b/chrome/browser/ui/views/frame/themed_background.cc
+--- a/chrome/browser/ui/views/frame/themed_background.cc
++++ b/chrome/browser/ui/views/frame/themed_background.cc
+@@ -109,7 +109,7 @@ std::optional<SkColor> EmptyTitlebarBase(const BrowserWindowInterface* browser,
+ }
+ 
+ SkColor EmptyTitlebarCenter(SkColor base) {
+-  return LightStop(base, -.035f, 2.f, .29f);
++  return LightStop(base, 0.f, 1.f, .025f);
+ }
+ 
+ void PaintEmptyTitlebar(gfx::Canvas* canvas, const views::View* view,
+@@ -121,7 +121,7 @@ void PaintEmptyTitlebar(gfx::Canvas* canvas, const views::View* view,
+   // toward the caption buttons. Positions are relative to the whole window.
+   constexpr SkScalar stops[] = {0.f, .08f, .13f, .2f, .3f, .4f, .53f, .7f, 1.f};
+   const SkColor center = EmptyTitlebarCenter(base);
+-  const SkColor edge = LightStop(base, -.042f, 2.f, .234f);
++  const SkColor edge = LightStop(base, 0.f, 1.f, .02f);
+   auto mix = [](SkColor a, SkColor b, float fraction) {
+     return SkColor4f::FromColor(color_utils::AlphaBlend(b, a, fraction));
+   };
