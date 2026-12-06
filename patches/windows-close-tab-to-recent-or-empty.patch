@@ -1,0 +1,176 @@
+--- /dev/null
++++ b/chrome/browser/ui/spaces/space_close_selection.h
+@@ -0,0 +1,10 @@
++#ifndef CHROME_BROWSER_UI_SPACES_SPACE_CLOSE_SELECTION_H_
++#define CHROME_BROWSER_UI_SPACES_SPACE_CLOSE_SELECTION_H_
++
++class BrowserWindowInterface;
++namespace spaces {
++// Returns true when this is a regular Space window and the command is handled.
++bool CloseActiveSpaceTab(BrowserWindowInterface* window);
++}
++
++#endif  // CHROME_BROWSER_UI_SPACES_SPACE_CLOSE_SELECTION_H_
+--- a/chrome/browser/ui/spaces/space_model.cc
++++ b/chrome/browser/ui/spaces/space_model.cc
+@@ -3,6 +3,8 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/ui/spaces/space_model.h"
++#include "chrome/browser/ui/spaces/space_close_selection.h"
++#include "chrome/browser/ui/tabs/browsr_close_target.h"
+ #include "chrome/browser/ui/spaces/browsr_pin_editor.h"
+ #include "chrome/browser/ui/spaces/empty_space_url.h"
+ #include "chrome/browser/ui/spaces/space_selected_tab.h"
+@@ -68,6 +70,7 @@
+ // heard of Spaces should see.
+ // These markers belong to a WebContents, which survives a tab-strip transfer.
+ constexpr char kTransferredPin[] = "browsr.transferred-pin";
++constexpr char kVisitedSpaceTab = 0;
+ constexpr char kUnopenedMirror[] = "browsr.unopened-pin-mirror";
+ 
+ constexpr SkColor kDefaultSpaceColor = SkColorSetRGB(0x5B, 0x6B, 0x8C);
+@@ -577,6 +580,10 @@
+   if (!tab || cycle_ || !IsTabInActiveSpace(tab) || IsEmptySpaceSurface(tab)) {
+     return;
+   }
++  if (!tab->GetContents()->GetUserData(&kVisitedSpaceTab)) {
++    tab->GetContents()->SetUserData(&kVisitedSpaceTab,
++        std::make_unique<base::SupportsUserData::Data>());
++  }
+   std::vector<tabs::TabHandle>& history = history_[active_id_];
+   std::erase(history, tab->GetHandle());
+   history.insert(history.begin(), tab->GetHandle());
+@@ -736,6 +743,48 @@
+   }
+ }
+ }  // namespace
++
++namespace {
++int NextOpenPage(SpaceModel& model, const TabStripModel& strip,
++                 tabs::TabInterface* closing) {
++  for (auto* tab : model.RecentTabs(model.active_id(), strip.count())) {
++    const int index = strip.GetIndexOfTab(tab);
++    if (tab == closing || index < 0 || strip.IsTabHidden(index)) continue;
++    if ((tab->IsPinned() || model.IsSpacePinned(tab)) &&
++        !tab->GetContents()->GetUserData(&kVisitedSpaceTab)) continue;
++    return index;
++  }
++  for (int i = 0; i < strip.count(); ++i) {
++    auto* tab = strip.GetTabAtIndex(i);
++    if (model.IsTabInActiveSpace(tab) && SpaceModel::IsEmptySpaceSurface(tab))
++      return i;
++  }
++  return TabStripModel::kNoTab;
++}
++}  // namespace
++
++bool CloseActiveSpaceTab(BrowserWindowInterface* window) {
++  if (window->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
++      window->GetProfile()->IsOffTheRecord()) return false;
++  auto* strip = window->GetTabStripModel();
++  auto* active = strip->GetActiveTab();
++  auto* model = SpaceModel::From(window);
++  if (!active || !model || active->IsSplit() || strip->selection_model().size() != 1)
++    return false;
++  if (SpaceModel::IsEmptySpaceSurface(active)) return true;
++  int next = NextOpenPage(*model, *strip, active);
++  if (next == TabStripModel::kNoTab) {
++    // Keep the closing page selected while Chromium runs beforeunload.
++    strip->delegate()->AddTabAt(GURL(kBrowsrEmptySpaceURL), -1, false);
++    next = NextOpenPage(*model, *strip, active);
++  }
++  if (next == TabStripModel::kNoTab) return true;
++  auto* target = strip->GetTabAtIndex(next);
++  browsr::CloseTarget::Set(active, target, SpaceModel::IsEmptySpaceSurface(target));
++  strip->CloseWebContentsAt(strip->GetIndexOfTab(active),
++      TabCloseTypes::CLOSE_USER_GESTURE | TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
++  return true;
++}
+ 
+ namespace {
+ // Read the initial snapshot only for a Space not visited in this process.
+@@ -886,6 +935,8 @@
+     // Wait until removal notifications finish, and discard the repair if the
+     // user has selected another page or Space in the intervening turn.
+     if (!tab_strip_model->closing_all() && selection.active_tab_changed()) {
++      if (browsr::CloseTarget::From(selection.old_contents))
++        return;
+       if (auto* next = tab_strip_model->GetActiveTab()) {
+         // Returning to the pin that invoked a command is intentional. Other
+         // adjacent, unopened pins still use the normal Today-tab fallback.
+--- a/chrome/browser/ui/browser_commands.cc
++++ b/chrome/browser/ui/browser_commands.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/spaces/space_close_selection.h"
+ #include "chrome/browser/ui/browsr_directional_split.h"
+ #include "chrome/browser/ui/spaces/empty_space_url.h"
+ 
+@@ -1489,6 +1490,8 @@
+     return;
+   }
+ 
++  if (spaces::CloseActiveSpaceTab(browser)) return;
++
+   // If the selection model consists of only the indices of a single split tab,
+   // decide if just the active tab in the split is closed instead of all tabs in
+   // the split.
+--- a/chrome/browser/ui/tabs/tab_strip_model.cc
++++ b/chrome/browser/ui/tabs/tab_strip_model.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/tabs/browsr_close_target.h"
+ 
+ #include <algorithm>
+ #include <cstddef>
+@@ -6284,6 +6285,16 @@
+       return !IsTabHidden(index) && is_valid_for_focus(index);
+     };
+ 
++    if (block_size == 1 && start_index == active_index()) {
++      if (auto* close = browsr::CloseTarget::From(GetActiveWebContents())) {
++        auto* target = close->target.Get();
++        const int requested = target ? GetIndexOfTab(target) : kNoTab;
++        if (requested != start_index && is_valid_for_focus(requested) &&
++            (close->empty || !IsTabHidden(requested)))
++          return GetTabIndexAfterClosing(requested, block_tabs);
++      }
++    }
++
+     // First preference is a tab the block opened.
+     int new_selected_index =
+         GetIndexOfNextWebContentsOpenedBy(block_tabs, is_eligible);
+--- /dev/null
++++ b/chrome/browser/ui/tabs/browsr_close_target.h
+@@ -0,0 +1,26 @@
++#ifndef CHROME_BROWSER_UI_TABS_BROWSR_CLOSE_TARGET_H_
++#define CHROME_BROWSER_UI_TABS_BROWSR_CLOSE_TARGET_H_
++
++#include <memory>
++#include "base/supports_user_data.h"
++#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/web_contents.h"
++
++namespace browsr {
++// Stable across index changes while a page waits for beforeunload.
++struct CloseTarget : public base::SupportsUserData::Data {
++  CloseTarget(tabs::TabHandle target, bool empty) : target(target), empty(empty) {}
++  static CloseTarget* From(content::WebContents* page) {
++    return page ? static_cast<CloseTarget*>(page->GetUserData(&key)) : nullptr;
++  }
++  static void Set(tabs::TabInterface* page, tabs::TabInterface* target, bool empty) {
++    page->GetContents()->SetUserData(&key,
++        std::make_unique<CloseTarget>(target->GetHandle(), empty));
++  }
++  inline static constexpr char key = 0;
++  tabs::TabHandle target;
++  bool empty;
++};
++}
++
++#endif  // CHROME_BROWSER_UI_TABS_BROWSR_CLOSE_TARGET_H_
