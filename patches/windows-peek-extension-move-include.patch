@@ -1,0 +1,10 @@
+--- a/chrome/browser/ui/browser_location_bar_model_delegate.cc
++++ b/chrome/browser/ui/browser_location_bar_model_delegate.cc
+@@ -5,6 +5,7 @@
+ #include "chrome/browser/ui/browser_location_bar_model_delegate.h"
+ 
+ #include <map>
++#include <utility>
+ 
+ #include "base/check_deref.h"
+ #include "base/no_destructor.h"
