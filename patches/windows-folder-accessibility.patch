@@ -1,4 +1,5 @@
 diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+index 125737e..59a05f2 100644
 --- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
 @@ -6,6 +6,7 @@
@@ -9,11 +10,10 @@ diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc 
  #include "ui/views/accessibility/view_accessibility.h"
  #include "ui/views/border.h"
  #include "ui/views/controls/button/label_button.h"
-@@ -56,6 +57,31 @@
- #include "ui/views/view_utils.h"
+@@ -54,6 +55,31 @@
  
  namespace {
-+
+ 
 +class SidebarFolderButton : public views::LabelButton {
 +  METADATA_HEADER(SidebarFolderButton, views::LabelButton)
 + public:
@@ -38,15 +38,7 @@ diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc 
 +
 +BEGIN_METADATA(SidebarFolderButton)
 +END_METADATA
- 
++
  // Set on a view while it holds a layer reference for a focus transition fade
  // (see `FadeViewForFocusTransition()` / `UnfadeViewForFocusTransition()`).
-@@ -324,7 +350,7 @@
-                     item->FindBool("pin").value_or(false), {}};
-       if (name) {
-         row.title = base::UTF8ToUTF16(*name);
--        auto* button = AddChildView(std::make_unique<views::LabelButton>(
-+        auto* button = AddChildView(std::make_unique<SidebarFolderButton>(
-             base::BindRepeating(&UnpinnedTabContainerView::ToggleFolder,
-                                 base::Unretained(this), folder_rows_.size())));
-         button->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+ DEFINE_UI_CLASS_PROPERTY_KEY(bool, kFadedForFocusTransitionKey, false)

@@ -1,17 +1,22 @@
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+index 0dabb77..8dc5cf7 100644
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -2438,6 +2438,9 @@ void BrowserView::SetFocusToLocationBar(bool is_user_initiated) {
+ }
+ 
+ void BrowserView::UpdateReloadStopState(bool is_loading, bool force) {
++  if (auto* location_bar = GetLocationBarView()) {
++    location_bar->SetBrowsrLoading(is_loading);
++  }
+   ReloadControl::Mode mode =
+       is_loading ? ReloadControl::Mode::kStop : ReloadControl::Mode::kReload;
+   ReloadControl* reload_button =
 diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
-index f36913f6a9..280ffa4891 100644
+index e9e4d64..21f5424 100644
 --- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
 +++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
-@@ -22,6 +22,8 @@
- #include "base/metrics/field_trial_params.h"
- #include "base/trace_event/trace_event.h"
- #include "build/build_config.h"
-+#include "cc/paint/paint_flags.h"
-+#include "chrome/browser/ui/stedding_ui_metrics.h"
- #include "chrome/app/vector_icons/vector_icons.h"
- #include "chrome/app/chrome_command_ids.h"
- #include "components/vector_icons/vector_icons.h"
-@@ -150,6 +152,7 @@
+@@ -151,6 +151,7 @@
  #include "ui/events/event.h"
  #include "ui/gfx/animation/slide_animation.h"
  #include "ui/gfx/canvas.h"
@@ -19,7 +24,7 @@ index f36913f6a9..280ffa4891 100644
  #include "ui/gfx/geometry/skia_conversions.h"
  #include "ui/gfx/image/image.h"
  #include "ui/gfx/paint_vector_icon.h"
-@@ -197,6 +200,37 @@ bool IsNeutralHttpPage(const GURL& url, security_state::SecurityLevel level) {
+@@ -198,6 +199,37 @@ bool IsNeutralHttpPage(const GURL& url, security_state::SecurityLevel level) {
    return url.SchemeIs("http") && level == security_state::NONE;
  }
  
@@ -57,7 +62,7 @@ index f36913f6a9..280ffa4891 100644
  class AddressActionButton : public views::ImageButton {
    METADATA_HEADER(AddressActionButton, views::ImageButton)
   public:
-@@ -651,6 +685,8 @@ void LocationBarView::Init() {
+@@ -659,6 +691,8 @@ void LocationBarView::Init() {
    ai_mode_hint_label->SetVisible(false);
    ai_mode_hint_label_ = AddChildView(std::move(ai_mode_hint_label));
  
@@ -66,7 +71,7 @@ index f36913f6a9..280ffa4891 100644
    // Initialize the location entry. We do this to avoid a black flash which is
    // visible when the location entry has just been initialized.
    Update(nullptr);
-@@ -1199,6 +1235,20 @@ void LocationBarView::Layout(PassKey) {
+@@ -1207,6 +1241,20 @@ void LocationBarView::Layout(PassKey) {
    }
  
    LayoutSuperclass<View>(this);
@@ -87,7 +92,7 @@ index f36913f6a9..280ffa4891 100644
  }
  
  void LocationBarView::OnThemeChanged() {
-@@ -1224,6 +1274,8 @@ bool LocationBarView::HasSecurityStateChanged() {
+@@ -1232,6 +1280,8 @@ bool LocationBarView::HasSecurityStateChanged() {
  
  void LocationBarView::Update(WebContents* contents) {
    TRACE_EVENT("omnibox", "LocationBarView::Update");
@@ -97,7 +102,7 @@ index f36913f6a9..280ffa4891 100644
    const bool skip_redundant_updates = base::FeatureList::IsEnabled(
        omnibox::kOmniboxSkipRedundantLocationBarUpdates);
 diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.h b/chrome/browser/ui/views/location_bar/location_bar_view.h
-index 83640c232b..ffc446b32f 100644
+index 7d047db..e375524 100644
 --- a/chrome/browser/ui/views/location_bar/location_bar_view.h
 +++ b/chrome/browser/ui/views/location_bar/location_bar_view.h
 @@ -226,6 +226,7 @@ class LocationBarView
@@ -108,7 +113,7 @@ index 83640c232b..ffc446b32f 100644
    void ResetTabState(content::WebContents* contents) override;
    bool HasSecurityStateChanged() override;
  
-@@ -566,6 +567,7 @@ class LocationBarView
+@@ -577,6 +578,7 @@ class LocationBarView
    // The omnibox view where the user types and the current page URL is displayed
    // when user input is not in progress.
    raw_ptr<OmniboxViewViews> omnibox_view_ = nullptr;
@@ -116,17 +121,3 @@ index 83640c232b..ffc446b32f 100644
  
    // The view holding the regular results popup.
    std::unique_ptr<OmniboxPopupView> omnibox_popup_view_;
-diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index 0dabb77645..8dc5cf7706 100644
---- a/chrome/browser/ui/views/frame/browser_view.cc
-+++ b/chrome/browser/ui/views/frame/browser_view.cc
-@@ -2438,6 +2438,9 @@ void BrowserView::SetFocusToLocationBar(bool is_user_initiated) {
- }
- 
- void BrowserView::UpdateReloadStopState(bool is_loading, bool force) {
-+  if (auto* location_bar = GetLocationBarView()) {
-+    location_bar->SetBrowsrLoading(is_loading);
-+  }
-   ReloadControl::Mode mode =
-       is_loading ? ReloadControl::Mode::kStop : ReloadControl::Mode::kReload;
-   ReloadControl* reload_button =

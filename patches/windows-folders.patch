@@ -85,7 +85,7 @@ index 38f9bd9..385638d 100644
    ImportArcLibrary(profile.get(), data->GetDict());
    std::vector<const sessions::SessionWindow*> windows{window.get()};
 diff --git a/chrome/browser/ui/spaces/space_model.cc b/chrome/browser/ui/spaces/space_model.cc
-index 14700c4..663d14d 100644
+index 5f10784..b9d198e 100644
 --- a/chrome/browser/ui/spaces/space_model.cc
 +++ b/chrome/browser/ui/spaces/space_model.cc
 @@ -234,6 +234,10 @@ void SpaceModel::AppendRebuildCommands(
@@ -99,7 +99,7 @@ index 14700c4..663d14d 100644
      const auto pin_id = SharedPinIdentity::Read(tab->GetContents());
      if (!pin_id.empty())
        commands->push_back(sessions::CreateAddTabExtraDataCommand(
-@@ -665,6 +669,8 @@ void SpaceModel::OnTabStripModelChanged(
+@@ -683,6 +687,8 @@ void SpaceModel::OnTabStripModelChanged(
    if (pin_window_) {
      if (change.type() == TabStripModelChange::Type::kReplaced) {
        const auto* replace = change.GetReplace();
@@ -219,104 +219,11 @@ index c66d463..4891f26 100644
      const auto& icon = space->icon();
      strip->SetSpaceHeading((icon.empty() ? std::u16string()
                                            : base::UTF8ToUTF16(icon) + u"  ") +
-diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
-index bacb8e3..dff631a 100644
---- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
-+++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
-@@ -13,6 +13,10 @@
- #include "ui/views/controls/separator.h"
- 
- #include <optional>
-+#include "base/strings/utf_string_conversions.h"
-+#include "chrome/browser/ui/tabs/tab_strip_prefs.h"
-+#include "components/prefs/pref_service.h"
-+#include "components/prefs/scoped_user_pref_update.h"
- #include <vector>
- 
- #include "chrome/browser/ui/animation/browser_animation_controller.h"
-@@ -253,6 +257,68 @@ void UnpinnedTabContainerView::ConfigureSpaceRows(
-   SetSpaceHeading(heading);
- }
- 
-+void UnpinnedTabContainerView::SetFolderSpace(PrefService* prefs,
-+                                               const std::string& space) {
-+  if (folder_space_ == space && folder_prefs_ == prefs) return;
-+  for (auto& row : folder_rows_) {
-+    if (row.header) {
-+      auto* old = row.header.get();
-+      row.header = nullptr;
-+      RemoveChildViewT(old);
-+    }
-+  }
-+  folder_rows_.clear();
-+  folder_space_ = space;
-+  folder_prefs_ = prefs;
-+  const auto* rows = prefs->GetDict(tabs::kBrowsrFolderRows).FindList(space);
-+  if (rows) {
-+    const auto& expanded = prefs->GetDict(tabs::kBrowsrFolderExpanded);
-+    for (const auto& value : *rows) {
-+      const auto* item = value.GetIfDict();
-+      if (!item) continue;
-+      const auto* id = item->FindString("id");
-+      const auto* name = item->FindString("folder");
-+      if (!id) continue;
-+      FolderRow row{*id, std::max(0, item->FindInt("depth").value_or(0)),
-+                    item->FindBool("pin").value_or(false), {}};
-+      if (name) {
-+        row.title = base::UTF8ToUTF16(*name);
-+        auto* button = AddChildView(std::make_unique<views::LabelButton>(
-+            base::BindRepeating(&UnpinnedTabContainerView::ToggleFolder,
-+                                base::Unretained(this), folder_rows_.size())));
-+        button->SetHorizontalAlignment(gfx::ALIGN_LEFT);
-+        button->SetEnabledTextColors(kColorTabForegroundInactiveFrameActive);
-+        button->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 8)));
-+        button->SetFocusBehavior(FocusBehavior::ALWAYS);
-+        row.header = button;
-+        row.expanded = expanded.FindBool(*id).value_or(true);
-+        UpdateFolderButton(row);
-+      }
-+      folder_rows_.push_back(std::move(row));
-+    }
-+  }
-+  InvalidateLayout();
-+}
-+
-+void UnpinnedTabContainerView::UpdateFolderButton(FolderRow& row) {
-+  auto* button = static_cast<views::LabelButton*>(row.header.get());
-+  button->SetText((row.expanded ? u"\u25be  " : u"\u25b8  ") + row.title);
-+  button->SetAccessibleName(row.title);
-+  if (row.expanded)
-+    button->GetViewAccessibility().SetIsExpanded();
-+  else
-+    button->GetViewAccessibility().SetIsCollapsed();
-+}
-+
-+void UnpinnedTabContainerView::ToggleFolder(size_t index) {
-+  auto& row = folder_rows_.at(index);
-+  row.expanded = !row.expanded;
-+  ScopedDictPrefUpdate update(folder_prefs_, tabs::kBrowsrFolderExpanded);
-+  update->Set(row.id, row.expanded);
-+  UpdateFolderButton(row);
-+  InvalidateLayout();
-+}
-+
- void UnpinnedTabContainerView::SetSpaceHeading(const std::u16string& text) {
-   if (space_heading_) {
-     space_heading_->SetText(text);
 diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
-index 4032279..f26a053 100644
+index 338ba0b..7724080 100644
 --- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
 +++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
-@@ -6,6 +6,8 @@
- #define CHROME_BROWSER_UI_VIEWS_TABS_COMMON_UNPINNED_TAB_CONTAINER_VIEW_H_
- 
- #include <optional>
-+#include <string>
-+#include <vector>
- 
- #include "base/callback_list.h"
- #include "base/functional/callback.h"
-@@ -25,6 +27,7 @@ namespace views {
+@@ -25,6 +25,7 @@ namespace views {
  class Label;
  }  // namespace views
  
@@ -324,7 +231,7 @@ index 4032279..f26a053 100644
  class ClearTabsSeparator;
  class BrowserAnimationController;
  class TabCollectionNode;
-@@ -78,6 +81,7 @@ class UnpinnedTabContainerView
+@@ -78,6 +79,7 @@ class UnpinnedTabContainerView
                            base::RepeatingClosure clear,
                            base::RepeatingClosure new_tab,
                            const std::u16string& heading);
@@ -332,7 +239,7 @@ index 4032279..f26a053 100644
    void SetSpaceHeading(const std::u16string& text);
  
    // TabCollectionAnimatingLayoutManager::Delegate:
-@@ -131,6 +135,19 @@ class UnpinnedTabContainerView
+@@ -139,6 +141,19 @@ class UnpinnedTabContainerView
    void UpdateFocusTransitionFade(const BrowserAnimationController& controller);
    void ReleaseFocusTransitionFade();
  

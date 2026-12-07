@@ -167,7 +167,7 @@ index 1183f82..8244620 100644
  
    // True if `tab` is in the active Space, and so should be visible. Essentials
 diff --git a/chrome/browser/ui/views/spaces/space_switcher_view.cc b/chrome/browser/ui/views/spaces/space_switcher_view.cc
-index 61dd454..1cff7d4 100644
+index 61dd454..d0cfae8 100644
 --- a/chrome/browser/ui/views/spaces/space_switcher_view.cc
 +++ b/chrome/browser/ui/views/spaces/space_switcher_view.cc
 @@ -5,18 +5,22 @@
@@ -375,49 +375,11 @@ index 4d0ae68..a104b60 100644
    bool reveal_active_chip_ = false;
  
    void OnSpacePressed(const SpaceId& id);
-diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
-index dff631a..144ec72 100644
---- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
-+++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
-@@ -16,6 +16,7 @@
- #include "base/strings/utf_string_conversions.h"
- #include "chrome/browser/ui/tabs/tab_strip_prefs.h"
- #include "components/prefs/pref_service.h"
-+#include "components/prefs/pref_change_registrar.h"
- #include "components/prefs/scoped_user_pref_update.h"
- #include <vector>
- 
-@@ -260,6 +261,25 @@ void UnpinnedTabContainerView::ConfigureSpaceRows(
- void UnpinnedTabContainerView::SetFolderSpace(PrefService* prefs,
-                                                const std::string& space) {
-   if (folder_space_ == space && folder_prefs_ == prefs) return;
-+  if (folder_prefs_ != prefs) {
-+    folder_observer_ = std::make_unique<PrefChangeRegistrar>();
-+    folder_observer_->Init(prefs);
-+    folder_observer_->Add(tabs::kBrowsrFolderRows, base::BindRepeating(
-+        [](UnpinnedTabContainerView* self) {
-+          const auto space = std::exchange(self->folder_space_, {});
-+          self->SetFolderSpace(self->folder_prefs_, space);
-+        }, base::Unretained(this)));
-+    folder_observer_->Add(tabs::kBrowsrFolderExpanded, base::BindRepeating(
-+        [](UnpinnedTabContainerView* self) {
-+          const auto& expanded = self->folder_prefs_->GetDict(tabs::kBrowsrFolderExpanded);
-+          for (auto& row : self->folder_rows_) {
-+            if (!row.header) continue;
-+            row.expanded = expanded.FindBool(row.id).value_or(true);
-+            self->UpdateFolderButton(row);
-+          }
-+          self->InvalidateLayout();
-+        }, base::Unretained(this)));
-+  }
-   for (auto& row : folder_rows_) {
-     if (row.header) {
-       auto* old = row.header.get();
 diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
-index f26a053..54a7e79 100644
+index 7724080..156787e 100644
 --- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
 +++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
-@@ -27,6 +27,7 @@ namespace views {
+@@ -25,6 +25,7 @@ namespace views {
  class Label;
  }  // namespace views
  
@@ -425,7 +387,7 @@ index f26a053..54a7e79 100644
  class PrefService;
  class ClearTabsSeparator;
  class BrowserAnimationController;
-@@ -147,6 +148,7 @@ class UnpinnedTabContainerView
+@@ -153,6 +154,7 @@ class UnpinnedTabContainerView
    void UpdateFolderButton(FolderRow& row);
    std::vector<FolderRow> folder_rows_;
    std::string folder_space_;

@@ -1,14 +1,8 @@
+diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+index 8ce597f..4c51902 100644
 --- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
-@@ -13,6 +13,7 @@
- #include "ui/views/controls/label.h"
- #include "ui/views/controls/separator.h"
- 
-+#include <algorithm>
- #include <optional>
- #include "base/strings/utf_string_conversions.h"
- #include "chrome/browser/ui/tabs/tab_strip_prefs.h"
-@@ -51,7 +52,6 @@
+@@ -48,7 +48,6 @@
  #include "ui/gfx/canvas.h"
  #include "ui/views/background.h"
  #include "ui/views/controls/scroll_view.h"

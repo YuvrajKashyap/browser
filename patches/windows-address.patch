@@ -167,10 +167,10 @@ index d312156..a0d5442 100644
        bar->UpdateResults(url);
        bar->field_->SelectAll(false);
 diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
-index 4c8ba30..6456535 100644
+index a692124..eef3db0 100644
 --- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
 +++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
-@@ -146,6 +146,7 @@
+@@ -147,6 +147,7 @@
  #include "ui/gfx/geometry/skia_conversions.h"
  #include "ui/gfx/image/image.h"
  #include "ui/gfx/paint_vector_icon.h"
@@ -178,7 +178,7 @@ index 4c8ba30..6456535 100644
  #include "ui/gfx/text_utils.h"
  #include "ui/gfx/vector_icon_types.h"
  #include "ui/menus/simple_menu_model.h"
-@@ -1485,6 +1486,29 @@ void LocationBarView::RefreshBackground() {
+@@ -1539,6 +1540,29 @@ void LocationBarView::RefreshBackground() {
      background_color_ = gfx::Tween::ColorValueBetween(opacity, normal, hovered);
    }
  
@@ -208,16 +208,7 @@ index 4c8ba30..6456535 100644
    SkColor border_color = SK_ColorTRANSPARENT;
    if (high_contrast) {
      // High contrast schemes get a border stroke even on a rounded omnibox.
-@@ -2253,7 +2277,7 @@ void LocationBarView::OpenOmniboxPopup(bool query_zps) {
-   if (is_full_webui_omnibox_ && !in_popup_state_transition_) {
-     if (auto* popup_view = GetOmniboxPopupView()) {
-       popup_view->OnFocus(query_zps, /*select_all=*/false,
--                          /*show_full_url=*/false);
-+                          /*show_full_url=*/query_zps);
-     }
-   }
- }
-@@ -2446,7 +2470,8 @@ void LocationBarView::OnLocationIconDragged(const ui::MouseEvent& event) {
+@@ -2520,7 +2544,8 @@ void LocationBarView::OnLocationIconDragged(const ui::MouseEvent& event) {
  
  SkColor LocationBarView::GetSecurityChipColor(
      security_state::SecurityLevel security_level) const {
@@ -228,7 +219,7 @@ index 4c8ba30..6456535 100644
      id = kColorOmniboxSecurityChipDangerous;
    }
 diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.h b/chrome/browser/ui/views/location_bar/location_bar_view.h
-index 93970b8..83640c2 100644
+index c79755a..7d047db 100644
 --- a/chrome/browser/ui/views/location_bar/location_bar_view.h
 +++ b/chrome/browser/ui/views/location_bar/location_bar_view.h
 @@ -219,6 +219,7 @@ class LocationBarView
@@ -239,7 +230,7 @@ index 93970b8..83640c2 100644
    void InvalidateLayout() override;
    gfx::Rect Bounds() const override;
    gfx::Rect BoundsInScreen() const override;
-@@ -649,6 +650,7 @@ class LocationBarView
+@@ -660,6 +661,7 @@ class LocationBarView
    // intermediate `OnChanged()` calls before the final `OnChangedImpl()` call.
    bool in_update_ = false;
  
@@ -248,7 +239,7 @@ index 93970b8..83640c2 100644
  
    // The focus manager associated with this view. The focus manager is expected
 diff --git a/chrome/browser/ui/views/omnibox/omnibox_view_views.cc b/chrome/browser/ui/views/omnibox/omnibox_view_views.cc
-index bc9c020..8abcd6a 100644
+index 818a6dd..29ea27f 100644
 --- a/chrome/browser/ui/views/omnibox/omnibox_view_views.cc
 +++ b/chrome/browser/ui/views/omnibox/omnibox_view_views.cc
 @@ -46,6 +46,7 @@
@@ -259,7 +250,7 @@ index bc9c020..8abcd6a 100644
  #include "chrome/browser/ui/immersive/immersive_mode_controller.h"
  #include "chrome/browser/ui/omnibox/clipboard_utils.h"
  #include "chrome/browser/ui/omnibox/omnibox_controller.h"
-@@ -558,7 +559,7 @@ void OmniboxViewViews::SetFocus(bool is_user_initiated) {
+@@ -572,7 +573,7 @@ void OmniboxViewViews::SetFocus(bool is_user_initiated) {
      // popup view to open and focus the WebUI searchbox input.
      if (auto* popup_view = location_bar_view_->GetOmniboxPopupView()) {
        popup_view->OnFocus(/*query_zps=*/is_user_initiated, select_all,
@@ -268,7 +259,7 @@ index bc9c020..8abcd6a 100644
      }
    } else {
      // On browser startup while WebUI is still initializing asynchronously,
-@@ -1403,7 +1404,9 @@ int OmniboxViewViews::GetOmniboxTextLength() const {
+@@ -1419,7 +1420,9 @@ int OmniboxViewViews::GetOmniboxTextLength() const {
  
  void OmniboxViewViews::SetEmphasis(bool emphasize, const gfx::Range& range) {
    const SkColor color = GetColorProvider()->GetColor(
@@ -279,7 +270,7 @@ index bc9c020..8abcd6a 100644
    if (range.IsValid()) {
      ApplyColor(color, range);
    } else {
-@@ -1843,6 +1846,11 @@ void OmniboxViewViews::OnFocus() {
+@@ -1859,6 +1862,11 @@ void OmniboxViewViews::OnFocus() {
        GetFocusManager()->focus_change_reason() ==
            views::FocusManager::FocusChangeReason::kFocusTraversal;
  
@@ -291,7 +282,7 @@ index bc9c020..8abcd6a 100644
    // Restore the selection we saved in OnBlur() if it's still valid. If focus
    // was acquired via tab traversal under full WebUI popup, select all instead
    // of restoring stale selection.
-@@ -2646,7 +2654,7 @@ void OmniboxViewViews::OpenFullWebUIOmniboxPopup(bool query_zps,
+@@ -2662,7 +2670,7 @@ void OmniboxViewViews::OpenFullWebUIOmniboxPopup(bool query_zps,
        popup_view->SyncNativeStateToWebUIPreservingMatches();
      } else {
        popup_view->SyncNativeStateToWebUI(/*query_zps=*/false,
@@ -301,10 +292,10 @@ index bc9c020..8abcd6a 100644
    }
  }
 diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
-index 6a58f9d..53b6dd4 100644
+index a07e5de..f0f1370 100644
 --- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
 +++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
-@@ -1661,8 +1661,11 @@ void ToolbarView::InitLayout() {
+@@ -1630,8 +1630,11 @@ void ToolbarView::InitLayout() {
                base::BindRepeating(
                    [](const views::View* view, const views::SizeBounds& bounds) {
                      gfx::Size size = view->GetPreferredSize(bounds);

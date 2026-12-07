@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/spaces/space_model.cc b/chrome/browser/ui/spaces/space_model.cc
-index 088e4ca..d487ea7 100644
+index 088e4ca..59cc822 100644
 --- a/chrome/browser/ui/spaces/space_model.cc
 +++ b/chrome/browser/ui/spaces/space_model.cc
 @@ -673,6 +673,7 @@ void SpaceModel::SetSpacePinned(tabs::TabInterface* tab, bool pinned) {
@@ -116,10 +116,10 @@ index c8f70c4..4f5d547 100644
    // Tints the window from the active Space's colour, so the chrome around the
    // page says which Space you are in without being read.
 diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_view.cc b/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
-index 0cd2ab8..8d54109 100644
+index e27c470..f5470b2 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
-@@ -248,27 +248,10 @@ TabStripView::TabStripView(TabCollectionNode* collection_node)
+@@ -251,27 +251,10 @@ TabStripView::TabStripView(TabCollectionNode* collection_node)
        views::ScrollView::ScrollWithLayers::kEnabled));
    SetScrollViewProperties(pinned_tabs_scroll_view_);
  
@@ -151,7 +151,7 @@ index 0cd2ab8..8d54109 100644
  
    unpinned_tabs_scroll_view_ = AddChildView(std::make_unique<views::ScrollView>(
        views::ScrollView::ScrollWithLayers::kEnabled));
-@@ -349,15 +332,25 @@ views::View::Views TabStripView::GetChildrenInZOrder() {
+@@ -356,15 +339,25 @@ views::View::Views TabStripView::GetChildrenInZOrder() {
    return children;
  }
  
@@ -184,19 +184,8 @@ index 0cd2ab8..8d54109 100644
  }
  
  void TabStripView::AddedToWidget() {
-@@ -777,6 +770,10 @@ views::View* TabStripView::AddScrollViewContents(
-   if (auto* container =
-           views::AsViewClass<UnpinnedTabContainerView>(view.get())) {
-     unpinned_tabs_container_view_ = container;
-+    if (HasSpaceRows()) {
-+      container->ConfigureSpaceRows(is_space_pin_, space_clear_, space_new_tab_,
-+                                    space_heading_);
-+    }
-     return unpinned_tabs_scroll_view_->SetContents(std::move(view));
-   }
-   // `view` should only ever be UnpinnedTabContainerView or
 diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_view.h b/chrome/browser/ui/views/tabs/common/tab_strip_view.h
-index 7347dc6..63fd7da 100644
+index 3da46b1..a427b59 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_strip_view.h
 +++ b/chrome/browser/ui/views/tabs/common/tab_strip_view.h
 @@ -5,6 +5,7 @@
@@ -207,7 +196,7 @@ index 7347dc6..63fd7da 100644
  #include "base/memory/raw_ptr.h"
  #include "base/scoped_observation.h"
  #include "chrome/browser/ui/views/tabs/shared/tab_strip_types.h"
-@@ -49,15 +50,11 @@ class TabStripView final : public views::View,
+@@ -52,15 +53,11 @@ class TabStripView final : public views::View,
  
    views::Separator* GetTabsSeparator() const { return tabs_separator_; }
  
@@ -228,7 +217,7 @@ index 7347dc6..63fd7da 100644
  
    PinnedTabContainerView* GetPinnedTabsContainer() const;
    UnpinnedTabContainerView* GetUnpinnedTabsContainer() const;
-@@ -200,7 +197,10 @@ class TabStripView final : public views::View,
+@@ -204,7 +201,10 @@ class TabStripView final : public views::View,
    raw_ptr<HorizontalTabStripOverflowIndicatorView>
        pinned_right_overflow_indicator_ = nullptr;
    raw_ptr<views::Separator> tabs_separator_ = nullptr;
@@ -278,7 +267,7 @@ index bad6a09..7bd5193 100644
    // inset the x value by `region_horizontal_padding` here because, when the tab
    // strip is collapsed, tab groups need to draw the group colored line in this
 diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
-index 96cb77e..8935837 100644
+index 89aa79b..97ec4c2 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
 @@ -4,7 +4,15 @@
@@ -297,7 +286,7 @@ index 96cb77e..8935837 100644
  #include "content/public/browser/navigation_controller.h"
  
  #include <optional>
-@@ -905,7 +913,19 @@ void TabView::OnPaint(gfx::Canvas* canvas) {
+@@ -904,7 +912,19 @@ void TabView::OnPaint(gfx::Canvas* canvas) {
      return;
    }
  
@@ -318,7 +307,7 @@ index 96cb77e..8935837 100644
  
    views::View::OnPaint(canvas);
  }
-@@ -1314,7 +1334,9 @@ void TabView::UpdateBorder() {
+@@ -1313,7 +1333,9 @@ void TabView::UpdateBorder() {
    }
  
    if (pinned_) {
@@ -330,7 +319,7 @@ index 96cb77e..8935837 100644
        SetBorder(views::CreateEmptyBorder(gfx::Insets(GetLayoutConstant(
            LayoutConstant::kVerticalTabPinnedBorderThickness))));
 diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
-index 02f714f..bacb8e3 100644
+index 058d1d0..cd065c2 100644
 --- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
 @@ -4,6 +4,14 @@
@@ -348,66 +337,11 @@ index 02f714f..bacb8e3 100644
  #include <optional>
  #include <vector>
  
-@@ -212,6 +220,46 @@ UnpinnedTabContainerView::UnpinnedTabContainerView(
- 
- UnpinnedTabContainerView::~UnpinnedTabContainerView() = default;
- 
-+void UnpinnedTabContainerView::ConfigureSpaceRows(
-+    base::RepeatingCallback<bool(const views::View*)> is_pin,
-+    base::RepeatingClosure clear,
-+    base::RepeatingClosure new_tab,
-+    const std::u16string& heading) {
-+  DCHECK_EQ(orientation_, TabStripOrientation::kVertical);
-+  is_space_pin_ = std::move(is_pin);
-+  if (!space_heading_) {
-+    space_heading_ = AddChildView(std::make_unique<views::Label>());
-+    space_heading_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
-+    space_heading_->SetSubpixelRenderingEnabled(false);
-+    space_heading_->SetEnabledColor(kColorTabForegroundInactiveFrameActive);
-+    space_heading_->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 8)));
-+    space_heading_->GetViewAccessibility().SetRole(ax::mojom::Role::kHeading);
-+    clear_line_ = AddChildView(std::make_unique<ClearTabsSeparator>());
-+    auto* line = AddChildView(std::make_unique<views::Separator>());
-+    line->SetColorId(kColorTabDividerFrameActive);
-+    plain_line_ = line;
-+    auto* button = AddChildView(std::make_unique<views::LabelButton>(
-+        views::Button::PressedCallback(), u"+   New Tab"));
-+    button->SetHorizontalAlignment(gfx::ALIGN_LEFT);
-+    button->SetTextSubpixelRenderingEnabled(false);
-+    button->SetEnabledTextColors(kColorTabForegroundInactiveFrameActive);
-+    button->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 8)));
-+    button->SetTooltipText(u"New Tab (Ctrl+T)");
-+    button->SetAccessibleName(u"New Tab");
-+    new_tab_ = button;
-+  }
-+  clear_line_->SetClearCallback(std::move(clear));
-+  static_cast<views::LabelButton*>(new_tab_.get())->SetCallback(std::move(new_tab));
-+  SetSpaceHeading(heading);
-+}
-+
-+void UnpinnedTabContainerView::SetSpaceHeading(const std::u16string& text) {
-+  if (space_heading_) {
-+    space_heading_->SetText(text);
-+    InvalidateLayout();
-+  }
-+}
-+
- int UnpinnedTabContainerView::LayoutManager::GetUnconstrainedPreferredWidth()
-     const {
-   return 0;
 diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
-index ae87ccd..4032279 100644
+index e314b0b..338ba0b 100644
 --- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
 +++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
-@@ -8,6 +8,7 @@
- #include <optional>
- 
- #include "base/callback_list.h"
-+#include "base/functional/callback.h"
- #include "base/memory/raw_ptr.h"
- #include "chrome/browser/ui/animation/browser_animation_types.h"
- #include "chrome/browser/ui/views/frame/browser_root_view.h"
-@@ -20,6 +21,11 @@
+@@ -21,6 +21,11 @@
  #include "ui/views/layout/layout_manager_base.h"
  #include "ui/views/view.h"
  
@@ -419,7 +353,7 @@ index ae87ccd..4032279 100644
  class BrowserAnimationController;
  class TabCollectionNode;
  class TabGroupView;
-@@ -68,6 +74,12 @@ class UnpinnedTabContainerView
+@@ -69,6 +74,12 @@ class UnpinnedTabContainerView
          const views::View* child) const;
    };
  
@@ -432,7 +366,7 @@ index ae87ccd..4032279 100644
    // TabCollectionAnimatingLayoutManager::Delegate:
    bool IsDragging() const override;
    bool IsViewDragging(const views::View& child_view) const override;
-@@ -122,6 +134,11 @@ class UnpinnedTabContainerView
+@@ -131,6 +142,11 @@ class UnpinnedTabContainerView
    const TabStripOrientation orientation_;
    raw_ptr<TabCollectionNode> collection_node_ = nullptr;
  

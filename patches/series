@@ -35,7 +35,6 @@ windows-empty-space-bundle.patch
 windows-timed-media.patch
 windows-split-import.patch
 windows-archive-activity-build.patch
-windows-folder-label.patch
 windows-safe-session-shutdown.patch
 windows-archive-restore-activity.patch
 windows-frame-controls.patch
@@ -271,3 +270,4 @@ windows-space-heading-inline-rename.patch
 windows-webui-navigation-hover.patch
 windows-space-heading-deferred-focus.patch
 windows-space-heading-hover-layout.patch
+chromium-159-8154-59-integration.patch

@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/ui/stedding_ui_metrics.cc b/chrome/browser/ui/stedding_ui_metrics.cc
-index 12f9d69..cb4b751 100644
+index 1cb202f..4ec81a9 100644
 --- a/chrome/browser/ui/stedding_ui_metrics.cc
 +++ b/chrome/browser/ui/stedding_ui_metrics.cc
 @@ -13,10 +13,10 @@ BASE_FEATURE_PARAM(int, kContentsCornerRadius, &kArcStyleWindow,
@@ -218,10 +218,10 @@ index 7bd5193..daa431c 100644
    }
  
 diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
-index 8935837..ae777c9 100644
+index 97ec4c2..9c6e26c 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
-@@ -377,6 +377,11 @@ TabView::TabView(TabCollectionNode* collection_node)
+@@ -376,6 +376,11 @@ TabView::TabView(TabCollectionNode* collection_node)
      }
    }
  
@@ -233,7 +233,7 @@ index 8935837..ae777c9 100644
    title_->SetProperty(views::kElementIdentifierKey, kVerticalTabTitleElementId);
    SetProperty(views::kElementIdentifierKey, kTabElementId);
    // Layout manager must be set after child views are created because the
-@@ -913,16 +918,19 @@ void TabView::OnPaint(gfx::Canvas* canvas) {
+@@ -912,16 +917,19 @@ void TabView::OnPaint(gfx::Canvas* canvas) {
      return;
    }
  
@@ -297,10 +297,10 @@ index d2b935e..332e977 100644
  
    NOTREACHED() << "Unknown tab child view";
 diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
-index 2a87e8b..e2ad600 100644
+index cd065c2..125737e 100644
 --- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
-@@ -128,6 +128,17 @@ int HorizontalOverlapAdjustment() {
+@@ -125,6 +125,17 @@ int HorizontalOverlapAdjustment() {
    return TabStyle::Get()->GetTabOverlap() / 2;
  }
  
@@ -318,39 +318,6 @@ index 2a87e8b..e2ad600 100644
  class UnpinnedTabContainerViewTargeter : public views::ViewTargeterDelegate {
   public:
    explicit UnpinnedTabContainerViewTargeter(views::View* view) : view_(view) {}
-@@ -236,19 +247,29 @@ void UnpinnedTabContainerView::ConfigureSpaceRows(
-     space_heading_ = AddChildView(std::make_unique<views::Label>());
-     space_heading_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
-     space_heading_->SetSubpixelRenderingEnabled(false);
-+    space_heading_->SetFontList(gfx::FontList({"Segoe UI"}, gfx::Font::NORMAL, 12,
-+                                              gfx::Font::Weight::SEMIBOLD));
-+    space_heading_->SetPaintToLayer();
-+    space_heading_->layer()->SetFillsBoundsOpaquely(false);
-+    space_heading_->layer()->SetOpacity(0.52f);
-     space_heading_->SetEnabledColor(kColorTabForegroundInactiveFrameActive);
-     space_heading_->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 8)));
-     space_heading_->GetViewAccessibility().SetRole(ax::mojom::Role::kHeading);
-     clear_line_ = AddChildView(std::make_unique<ClearTabsSeparator>());
-     auto* line = AddChildView(std::make_unique<views::Separator>());
--    line->SetColorId(kColorTabDividerFrameActive);
-+    line->SetColorId(kColorTabForegroundInactiveFrameActive);
-+    line->SetPaintToLayer();
-+    line->layer()->SetFillsBoundsOpaquely(false);
-+    line->layer()->SetOpacity(0.18f);
-     plain_line_ = line;
--    auto* button = AddChildView(std::make_unique<views::LabelButton>(
--        views::Button::PressedCallback(), u"+   New Tab"));
-+    auto* button = AddChildView(std::make_unique<SidebarNewTabButton>());
-     button->SetHorizontalAlignment(gfx::ALIGN_LEFT);
-     button->SetTextSubpixelRenderingEnabled(false);
-     button->SetEnabledTextColors(kColorTabForegroundInactiveFrameActive);
-     button->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 8)));
-+    button->SetPaintToLayer();
-+    button->layer()->SetFillsBoundsOpaquely(false);
-+    button->layer()->SetOpacity(0.50f);
-     button->SetTooltipText(u"New Tab (Ctrl+T)");
-     button->SetAccessibleName(u"New Tab");
-     new_tab_ = button;
 diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.cc b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.cc
 index 5afbbb3..df5f16f 100644
 --- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.cc
