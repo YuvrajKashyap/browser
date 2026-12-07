@@ -62,6 +62,11 @@ try {
             'blink_symbol_level = 0', 'v8_symbol_level = 0', 'target_cpu = "x64"'
         )
     }
+    # Developer builds otherwise embed Chromium's placeholder license page.
+    $argsFile = 'out/Browsr/args.gn'
+    if (!(Select-String -Path $argsFile -Pattern '^\s*generate_about_credits\s*=')) {
+        Add-Content -Path $argsFile -Encoding ascii -Value "`ngenerate_about_credits = true"
+    }
     Invoke-Checked gn.bat @('gen','out/Browsr')
     Invoke-Checked autoninja.bat @('-j','4','-C','out/Browsr','chrome','notification_helper')
 } finally {

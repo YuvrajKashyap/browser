@@ -53,6 +53,7 @@ def runtime_files(build):
     ignored = {"setup.exe", "interactive_ui_tests.exe", "elevation_service.exe",
                "elevated_tracing_service.exe", "First Run"}
     names = set(archive["files"]) - ignored
+    credits = build / "gen/components/resources/about_credits.html"
     for pattern in archive["file_globs"]:
         if Path(pattern).is_absolute() or ".." in Path(pattern).parts:
             raise ValueError("Invalid archive pattern")
@@ -66,6 +67,8 @@ def runtime_files(build):
         if (build / name).is_file():
             names.add(name)
     files = {}
+    if credits.is_file():
+        files[Path("licenses/chromium-credits.html")] = credits
     for name in sorted(names, key=str.casefold):
         rel = Path(name)
         if rel.is_absolute() or ".." in rel.parts:

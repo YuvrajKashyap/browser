@@ -39,6 +39,15 @@ def installer_icon_argument():
     return f"/win32icon:{INSTALLER_ICON}"
 
 
+def check_credits(installed):
+    page = installed / "licenses/chromium-credits.html"
+    if not page.is_file():
+        raise ValueError("Missing Chromium credits. Rebuild with generate_about_credits = true")
+    text = page.read_bytes()
+    if b'class="product"' not in text or b'class="license"' not in text:
+        raise ValueError("Chromium credits are incomplete. Rebuild with generate_about_credits = true")
+
+
 def package(receipt_file, output):
     receipt = json.loads(receipt_file.read_bytes())
     executable = full_path(receipt["executable"])
@@ -51,9 +60,10 @@ def package(receipt_file, output):
     inventory = json.loads(raw_inventory)
     required = {"chrome.exe", "chrome.dll", "notification_helper.exe", "arc-importer/pythonw.exe",
                 "arc-importer/LICENSE.txt", "licenses/LICENSE", "licenses/LICENSE.chromium",
-                "Uninstall Browsr.ps1"}
+                "Uninstall Browsr.ps1", "licenses/chromium-credits.html"}
     if not required.issubset(inventory):
         raise ValueError("Installed runtime is missing required browser, installer or license files")
+    check_credits(installed)
     rev = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     output.mkdir(parents=True, exist_ok=True)
     target = output / f"Browsr-{version}-{identity[:12]}-windows-x64.zip"

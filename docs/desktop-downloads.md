@@ -2,6 +2,8 @@
 
 ## Windows x64
 
+Set `generate_about_credits = true` in the Windows build arguments before running GN. The installer includes the generated notices in `licenses/chromium-credits.html`. Packaging rejects Chromium's sample credits page. Check the installed `chrome://credits` page and the standalone notices after rebuilding.
+
 The standalone **Install Browsr** executable carries the browser, its Arc importer and the per-user installer. Opening it prompts for confirmation and installs Browsr in the Windows Start menu. The ZIP contains the same runtime. Extract it and double-click **Install Browsr.cmd**. Both routes preserve the workspace selected by an existing Browsr shortcut. Windows retains the user's HTTP and HTTPS default choices.
 
 To remove it, close Browsr and its importer, then open **Settings → Apps → Installed apps → Browsr → Uninstall**. The uninstaller checks each installed version's manifest before removing its files. Edited or unlisted files, profiles and imported workspaces stay on disk. Reinstalling Browsr can reuse them. Updates currently use a newer installer.
