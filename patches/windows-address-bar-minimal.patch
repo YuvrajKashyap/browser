@@ -1,0 +1,49 @@
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -1709,13 +1709,13 @@
+     if (neutral_http) {
+       // Keep the HTTP scheme and full address, including ports, available in
+       // the field while bounding the resting width for unusually long URLs.
+-      text_width = std::clamp(text_width, 104, 400);
++      text_width = std::clamp(text_width + 24, 128, 424);
+     }
+     if (!empty_space &&
+         GetLocationBarModel()->GetSecurityLevel() == security_state::SECURE) {
+       // Short hosts use the same centered field. Longer names keep a small
+       // margin before the copy and site controls on each side.
+-      text_width = std::max(104, text_width + 6);
++      text_width = std::max(104, text_width + 24);
+     }
+ #endif
+     // Match the copy and site controls and all four inner/outer spacings
+@@ -1746,9 +1746,14 @@
+     background_color_ = frame;
+   }
+   if (page_action_container_) {
+-    if (auto* bookmark =
+-            page_action_container_->GetPageActionView(kActionBookmarkThisTab)) {
+-      bookmark->SetHiddenInCompactAddress(compact_width > 0);
++    // Keep these optional actions out of the Browsr address area. Bookmarking
++    // and app installation remain available through their browser commands.
++    const bool hide_optional_actions = browser_ && !is_popup_mode_ &&
++        base::FeatureList::IsEnabled(stedding::kArcStyleWindow);
++    for (auto action : {kActionBookmarkThisTab, kActionInstallPwa}) {
++      if (auto* view = page_action_container_->GetPageActionView(action)) {
++        view->SetHiddenInCompactAddress(compact_width > 0 || hide_optional_actions);
++      }
+     }
+   }
+   if (compact_width != compact_address_width_) {
+@@ -1795,9 +1800,9 @@
+       ? color_utils::AlphaBlend(light_empty_titlebar ? SK_ColorWHITE
+                                 : color_utils::GetColorWithMaxContrast(background_color_),
+                                 background_color_, light_empty_titlebar ? .05f : .09f)
+-      : compact_width && omnibox_view_->IsMouseHovered()
+-          ? color_utils::AlphaBlend(color_utils::GetColorWithMaxContrast(background_color_),
+-                                    background_color_, static_cast<float>(opacity) * .06f)
++      : compact_width
++          ? SkColorSetA(color_provider->GetColor(kColorToolbarText),
++                        static_cast<SkAlpha>(opacity * 24))
+           : background_color_);
+ 
+   // The divider between indicators and request chips should have the same color
