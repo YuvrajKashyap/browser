@@ -29,6 +29,22 @@ for _ in range(30):
         if min(original[2] - original[0], added[2] - added[0]) < 100:
             continue
         frame.save(output)
+        if direction in ('Grid3', 'Grid4'):
+            third = bounds(frame, (95, 80, 160))
+            fourth = bounds(frame, (75, 149, 83))
+            if not third or (direction == 'Grid4' and not fourth):
+                continue
+            if original[2] > added[0] or added[3] > third[1]:
+                raise AssertionError('Split columns or rows overlap')
+            if direction == 'Grid4':
+                if (third[2] > fourth[0] or original[3] > third[1] or
+                        abs(original[0] - third[0]) > 4 or abs(added[0] - fourth[0]) > 4 or
+                        abs(original[1] - added[1]) > 4 or abs(third[1] - fourth[1]) > 4):
+                    raise AssertionError('Expected an aligned 2 by 2 grid')
+            elif abs(original[3] - third[3]) > 4 or abs(added[0] - third[0]) > 4:
+                raise AssertionError('Expected a full-height left pane')
+            print(direction, original, added, third, fourth)
+            sys.exit(0)
         if direction == 'Boundary':
             print(original[2] - 1, added[0])
             sys.exit(0)

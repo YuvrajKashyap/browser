@@ -65,8 +65,10 @@ if ($ViaPalette) {
     return
 }
 function items { return $window.FindAll($scope,[System.Windows.Automation.Condition]::TrueCondition) }
+$expand = $Direction -in @('Grow','Limit')
+$pattern = if ($expand) { '^Arrange split view' } else { '^Open tab in split view$' }
 $button=$null
-for($i=0;$i -lt 30 -and !$button;$i++){ $button=items | Where-Object {$_.Current.Name -eq 'Open tab in split view'} | Select-Object -First 1; if(!$button){Start-Sleep -Milliseconds 500} }
+for($i=0;$i -lt 30 -and !$button;$i++){ $button=items | Where-Object {$_.Current.Name -match $pattern} | Select-Object -First 1; if(!$button){Start-Sleep -Milliseconds 500} }
 if (!$button) { items | ForEach-Object { Write-Output ($_.Current.Name + ' | ' + $_.Current.ControlType.ProgrammaticName) }; throw 'Split button not found' }
 Add-Type @"
 using System;
@@ -92,12 +94,21 @@ $bitmap.Save((Join-Path $EvidenceDirectory ('menu-' + $Direction + '.png')))
 $graphics.Dispose();$bitmap.Dispose()
 $owned=$root.FindAll([System.Windows.Automation.TreeScope]::Children,$condition)
 $wanted = "Add $Direction Split"
-foreach($label in @('Add Right Split','Add Left Split','Add Top Split','Add Bottom Split')) {
+$labels = @('Add Right Split','Add Left Split','Add Top Split','Add Bottom Split')
+if ($expand) { $wanted = 'Add pane'; $labels = @($wanted) }
+foreach($label in $labels) {
   $named=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$label)
   $element=$null
   foreach($surface in $owned) {
     $element=$surface.FindFirst($scope,$named)
     if ($element) { break }
+  }
+  if ($Direction -eq 'Limit') {
+    if ($element) { throw 'Fifth pane offered' }
+    if (-not ($owned | ForEach-Object { $_.FindAll($scope,[System.Windows.Automation.Condition]::TrueCondition) } |
+        Where-Object { $_.Current.Name -match '^Separate views' })) { throw 'Split menu did not open' }
+    [Windows.Forms.SendKeys]::SendWait('{ESC}')
+    return
   }
   if (-not $element) { throw "Missing menu item: $label" }
   if ($label -eq $wanted) { $choice = $element }

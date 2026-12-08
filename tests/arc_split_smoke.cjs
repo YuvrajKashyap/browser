@@ -6,6 +6,7 @@ const http = require('node:http');
 const { spawn, execFileSync } = require('node:child_process');
 
 const [executable, evidence] = process.argv.slice(2);
+const grid = process.argv.includes('--grid');
 const viaPalette = process.argv.includes('--palette');
 const profileMove = process.argv.includes('--profile-move');
 const rowMenu = process.argv.includes('--row-menu');
@@ -129,6 +130,56 @@ async function checkDirection(base, direction) {
     newPage = await connect(second.webSocketDebuggerUrl);
     await newPage.send('Page.navigate', { url: base + '/first-fallback' });
     await delay(1300);
+    if (grid) {
+      const choose = action => execFileSync('powershell.exe', ['-NoProfile', '-File',
+        'tests/arc_split_choose.ps1', '-BrowserProcessId', String(process.pid),
+        '-Direction', action, '-EvidenceDirectory', evidence], {stdio:'inherit', timeout:30000});
+      for (const count of [3, 4]) {
+        choose('Grow');
+        await delay(1200);
+        const pages = (await (await fetch(api + '/json/list')).json()).filter(t => t.type === 'page');
+        if (pages.length !== count) throw Error('Expected ' + count + ' tabs');
+        const added = pages.find(p => !targets.some(t => t.id === p.id));
+        const pane = await connect(added.webSocketDebuggerUrl);
+        await pane.send('Page.navigate', {url: base + '/pane-' + count});
+        pane.ws.close();
+        await delay(1000);
+        targets = pages;
+        const sizes = await Promise.all(pages.map(async page => {
+          const client = await connect(page.webSocketDebuggerUrl);
+          try {
+            return (await client.send('Runtime.evaluate', {
+              expression:'[document.hidden, innerWidth, innerHeight]', returnByValue:true
+            })).result.value;
+          } finally { client.ws.close(); }
+        }));
+        if (sizes.some(([hidden,w,h]) => hidden || w <= 0 || h <= 0)) throw Error(JSON.stringify(sizes));
+        if (count === 4 && [1,2].some(i => {
+          const values = sizes.map(s => s[i]);
+          return Math.max(...values) - Math.min(...values) > 2;
+        })) throw Error('Unequal quarters ' + JSON.stringify(sizes));
+        console.log(capture(process.pid, 'Grid' + count, 'grid-' + count + '.png'), sizes);
+      }
+      for (const page of targets) {
+        await browser.send('Target.activateTarget', {targetId:page.id});
+        await delay(300);
+        const client = await connect(page.webSocketDebuggerUrl);
+        try {
+          await client.send('Runtime.evaluate', {expression:'window.focus()'});
+          const focused = await client.send('Runtime.evaluate', {expression:'document.hasFocus()'});
+          if (!focused.result.value) throw Error('Pane did not receive focus ' + page.id);
+        } finally { client.ws.close(); }
+      }
+      choose('Limit');
+      await browser.send('Target.closeTarget', {targetId:targets[0].id});
+      await delay(1000);
+      const remaining = (await (await fetch(api + '/json/list')).json()).filter(t => t.type === 'page');
+      if (remaining.length !== 3 || !targets.slice(1).every(p => remaining.some(t => t.id === p.id))) {
+        throw Error('Closing one pane disturbed another tab');
+      }
+      console.log('PASS grid, focus, four-pane limit and close');
+      return;
+    }
     if (profileMove) {
       const left=targets.find(t=>t.url===base+'/left');
       original=await connect(left.webSocketDebuggerUrl);
@@ -238,12 +289,13 @@ const server = http.createServer((request, response) => {
   const first = request.url === '/left';
   response.writeHead(200, { 'Content-Type': 'text/html' });
   response.end('<title>' + (first ? 'left' : 'first-fallback') + '</title><style>html{background:' +
-    (first ? '#307888' : '#b5794b') + '}</style>');
+    (first ? '#307888' : request.url === '/pane-3' ? '#5f50a0' :
+      request.url === '/pane-4' ? '#4b9553' : '#b5794b') + '}</style>');
 });
 server.listen(0, '127.0.0.1', async () => {
   const base = 'http://127.0.0.1:' + server.address().port;
   try {
-    for (const direction of profileMove ? ['Right'] : rowMenu ? ['Right', 'Bottom'] : ['Right', 'Left', 'Top', 'Bottom']) await checkDirection(base, direction);
+    for (const direction of grid || profileMove ? ['Right'] : rowMenu ? ['Right', 'Bottom'] : ['Right', 'Left', 'Top', 'Bottom']) await checkDirection(base, direction);
   } catch (error) {
     console.error(error);
     process.exitCode = 1;

@@ -272,3 +272,4 @@ windows-webui-navigation-hover.patch
 windows-space-heading-deferred-focus.patch
 windows-space-heading-hover-layout.patch
 windows-address-bar-minimal.patch
+windows-four-pane-split.patch
