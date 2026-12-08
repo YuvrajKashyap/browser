@@ -6,6 +6,17 @@ const http = require('node:http');
 const { spawn, execFileSync } = require('node:child_process');
 
 const [executable, evidence] = process.argv.slice(2);
+const firstPane = process.argv.includes('--first-pane');
+const pairClose = process.argv.includes('--pair-close');
+const mixed = process.argv.includes('--mixed-drop');
+const membership = mixed ? 'grouped' : process.argv.includes('--space-drop') ? 'space' :
+  process.argv.includes('--pinned-drop') ? 'pinned' :
+  process.argv.includes('--grouped-drop') ? 'grouped' : null;
+const drop = membership || process.argv.includes('--drop');
+const vacancy = drop || pairClose || firstPane || process.argv.includes('--vacancy');
+const grid = vacancy || process.argv.includes('--grid');
+const restart = process.argv.includes('--restart');
+const windowed = grid || restart || process.argv.includes('--windowed');
 const viaPalette = process.argv.includes('--palette');
 const profileMove = process.argv.includes('--profile-move');
 const rowMenu = process.argv.includes('--row-menu');
@@ -40,7 +51,7 @@ async function connect(url) {
 
 function input(pid, action) {
   execFileSync('powershell.exe', ['-NoProfile', '-File', 'tests/arc_split_drag_input.ps1',
-    '-BrowserProcessId', String(pid), '-Action', action], { stdio: 'inherit', timeout: 30000 });
+    '-BrowserProcessId', String(pid), '-Action', action, ...(privateMenu ? ['-PrivateMenu'] : [])], { stdio: 'inherit', timeout: 30000 });
 }
 function capture(pid, direction, filename) {
   return execFileSync('python', ['-m', 'tests.arc_split_direction_frame', String(pid), direction,
@@ -96,17 +107,32 @@ async function seedDestination(profile, base) {
   }
 }
 
-async function checkDirection(base, direction) {
+async function checkDirection(base, direction, paneCount) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'browsr-direction-'));
   const destination = profileMove ? await seedDestination(profile,base) : null;
-  const process = spawn(executable, ['--user-data-dir=' + profile, '--disable-background-timer-throttling','--no-first-run',
+  const probe = path.join(profile, 'probe');
+  const useProbe = membership && membership !== 'space';
+  if (useProbe) {
+    fs.mkdirSync(probe);
+    fs.writeFileSync(path.join(probe, 'manifest.json'), JSON.stringify({
+      manifest_version: 3, name: 'Split membership fixture', version: '1',
+      permissions: ['tabs', 'tabGroups'], background: {service_worker: 'fixture.js'},
+    }));
+    fs.writeFileSync(path.join(probe, 'fixture.js'), 'setInterval(() => chrome.runtime.getPlatformInfo(), 10000);');
+  }
+  const launch = urls => spawn(executable, [
+    ...(useProbe ? ['--load-extension=' + probe, '--disable-extensions-except=' + probe] : []),
+    '--user-data-dir=' + profile, '--no-first-run', '--disable-background-timer-throttling',
     '--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding',
     ...(profileMove ? ['--profile-directory=Default'] : []),
     ...(privateMenu ? ['--enable-features=NetworkServiceInProcess2'] : []),
-    '--no-default-browser-check', '--remote-debugging-port=0', '--start-maximized',
-    '--force-renderer-accessibility', base + '/left'], { stdio: 'ignore' });
+    '--no-default-browser-check', '--remote-debugging-port=0',
+    ...(windowed
+      ? ['--window-position=80,100', '--window-size=1380,900'] : ['--start-maximized']),
+    '--force-renderer-accessibility', ...urls], { stdio: 'ignore' });
+  let process = launch([base + '/left']);
   let browser, newPage, original;
-  try {
+  async function attach() {
     let port;
     for (let i = 0; i < 150 && !port; i++) {
       try { port = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]; }
@@ -117,6 +143,10 @@ async function checkDirection(base, direction) {
     const version = await (await fetch(api + '/json/version')).json();
     browser = await connect(version.webSocketDebuggerUrl);
     await delay(3000);
+    return api;
+  }
+  try {
+    let api = await attach();
     execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
       'tests/arc_split_choose.ps1', '-BrowserProcessId', String(process.pid), '-Direction', direction,
       '-EvidenceDirectory', evidence, ...(viaPalette ? ['-ViaPalette'] : []), ...(privateMenu ? ['-PrivateMenu'] : [])],
@@ -132,6 +162,423 @@ async function checkDirection(base, direction) {
     newPage = await connect(second.webSocketDebuggerUrl);
     await newPage.send('Page.navigate', { url: base + '/first-fallback' });
     await delay(1300);
+    if (grid || restart) {
+      const choose = action => execFileSync('powershell.exe', ['-NoProfile', '-File',
+        'tests/arc_split_choose.ps1', '-BrowserProcessId', String(process.pid),
+        '-Direction', action, '-EvidenceDirectory', evidence, ...(privateMenu ? ['-PrivateMenu'] : [])], {stdio:'inherit', timeout:30000});
+      async function relaunch() {
+        await browser.send('Browser.close');
+        browser.ws.close();
+        for (let i=0; i<150 && process.exitCode === null; i++) await delay(100);
+        if (process.exitCode !== 0) throw Error('Browser did not shut down cleanly');
+        fs.rmSync(path.join(profile, 'DevToolsActivePort'), {force:true});
+        process = launch([]);
+        api = await attach();
+      }
+      async function checkRestart(count) {
+        const pages = async () => (await (await fetch(api + '/json/list')).json())
+          .filter(t => t.type === 'page').sort((a,b) => a.url.localeCompare(b.url));
+        async function sizes() {
+          const tabs = await pages();
+          return Promise.all(tabs.map(async tab => {
+            const client = await connect(tab.webSocketDebuggerUrl);
+            try {
+              return (await client.send('Runtime.evaluate', {
+                expression:'[location.href, document.hidden, innerWidth, innerHeight]', returnByValue:true
+              })).result.value;
+            } finally { client.ws.close(); }
+          }));
+        }
+        const initial = await sizes();
+        input(process.pid, direction === 'Bottom' ? 'rows' : 'columns');
+        if (count > 2) input(process.pid, 'rows');
+        const expected = await sizes();
+        const changed = axis => expected.filter((v,i) => v[axis] !== initial[i][axis]).length;
+        const stacked = direction === 'Bottom';
+        const resizedRows = count === 3 ? 2 : count;
+        if (expected.length !== count || expected.some(v => v[1]) ||
+            changed(2) !== (stacked ? 0 : count) ||
+            changed(3) !== (stacked || count > 2 ? resizedRows : 0)) {
+          throw Error('Resize failed ' + JSON.stringify({initial, expected}));
+        }
+        console.log('Before restart', direction, expected);
+        newPage?.ws.close();
+        // A second launch without touching the dividers also exercises session rebuilds.
+        for (let pass = 1; pass <= 2; pass++) {
+          await relaunch();
+          let restored;
+          for (let i=0; i<25; i++) {
+            restored = await sizes();
+            if (JSON.stringify(expected) === JSON.stringify(restored)) break;
+            await delay(200);
+          }
+          if (JSON.stringify(expected) !== JSON.stringify(restored)) {
+            throw Error('Restored sizes differ: ' + JSON.stringify(restored));
+          }
+          console.log('PASS restored', direction, count, 'restart', pass);
+        }
+        targets = await pages();
+      }
+      if (restart) {
+        await checkRestart(2);
+        if (direction === 'Bottom') return;
+      }
+      const onlyPair = paneCount === 2 || pairClose || (drop && direction === 'Bottom');
+      for (const count of onlyPair ? [] : paneCount === 3 ? [3] : [3, 4]) {
+        if (vacancy && privateMenu) input(process.pid, 'columns');
+        choose('Grow');
+        await delay(1200);
+        const pages = (await (await fetch(api + '/json/list')).json()).filter(t => t.type === 'page');
+        if (pages.length !== count) throw Error('Expected ' + count + ' tabs');
+        const added = pages.find(p => !targets.some(t => t.id === p.id));
+        const pane = await connect(added.webSocketDebuggerUrl);
+        await pane.send('Page.navigate', {url: base + '/pane-' + count});
+        pane.ws.close();
+        await delay(1000);
+        targets = pages;
+        if (vacancy) continue;
+        if (restart) {
+          await checkRestart(count);
+          continue;
+        }
+        const measure = () => Promise.all(pages.map(async page => {
+          const client = await connect(page.webSocketDebuggerUrl);
+          try {
+            return (await client.send('Runtime.evaluate', {
+              expression:'[document.hidden, innerWidth, innerHeight]', returnByValue:true
+            })).result.value;
+          } finally { client.ws.close(); }
+        }));
+        const sizes = await measure();
+        if (sizes.some(([hidden,w,h]) => hidden || w <= 0 || h <= 0)) throw Error(JSON.stringify(sizes));
+        if (count === 4 && [1,2].some(i => {
+          const values = sizes.map(s => s[i]);
+          return Math.max(...values) - Math.min(...values) > 2;
+        })) throw Error('Unequal quarters ' + JSON.stringify(sizes));
+        console.log(capture(process.pid, 'Grid' + count, 'grid-' + count + '.png'), sizes);
+        for (const axis of count === 4 ? ['columns', 'rows', 'rowsRight'] : ['columns', 'rows']) {
+          input(process.pid, axis);
+          const moved = await measure();
+          const dim = axis === 'columns' ? 1 : 2;
+          const deltas = moved.map((v,i) => v[dim] - sizes[i][dim]);
+          const expected = count === 3 && dim === 2 ? 2 : count;
+          if (deltas.filter(d => Math.abs(d) > 20).length !== expected ||
+              !deltas.some(d => d > 20) || !deltas.some(d => d < -20) ||
+              moved.some((v,i) => v[0] || Math.abs(v[3-dim] - sizes[i][3-dim]) > 2)) {
+            throw Error(axis + ' drag changed the wrong panes ' + JSON.stringify(moved));
+          }
+          console.log(capture(process.pid, 'Grid' + count, 'grid-' + count + '-' + axis + '.png'));
+          input(process.pid, axis + 'Back');
+          const reset = await measure();
+          if (reset.some((v,i) => Math.abs(v[dim] - sizes[i][dim]) > 2)) {
+            throw Error(axis + ' did not return to center');
+          }
+        }
+      }
+      if (restart) return;
+      if (!vacancy) {
+        for (const page of targets) {
+          await browser.send('Target.activateTarget', {targetId:page.id});
+          await delay(300);
+          const client = await connect(page.webSocketDebuggerUrl);
+          try {
+            await client.send('Runtime.evaluate', {expression:'window.focus()'});
+            const focused = await client.send('Runtime.evaluate', {expression:'document.hasFocus()'});
+            if (!focused.result.value) throw Error('Pane did not receive focus ' + page.id);
+          } finally { client.ws.close(); }
+        }
+        choose('Limit');
+      }
+      const list = async () => (await (await fetch(api + '/json/list')).json()).filter(t => t.type === 'page');
+      const dropFirst = drop && direction === 'Bottom';
+      const closePane = async page => {
+        if (privateMenu) choose(dropFirst ? 'CloseTop' : 'ClosePane');
+        else await browser.send('Target.closeTarget', {targetId:page.id});
+        await delay(1200);
+      };
+      async function dimensions(page) {
+        const client = await connect(page.webSocketDebuggerUrl);
+        try {
+          return (await client.send('Runtime.evaluate', {
+            expression:'[document.hidden, innerWidth, innerHeight]', returnByValue:true
+          })).result.value;
+        } finally { client.ws.close(); }
+      }
+      if (onlyPair) {
+        input(process.pid, direction === 'Bottom' ? 'rows' : 'columns');
+      } else if (vacancy) {
+        input(process.pid, 'columns');
+        input(process.pid, 'rows');
+      }
+      if (firstPane) {
+        const initial = await list();
+        const first = initial.find(p => p.url === base + '/left');
+        const originalSize = await dimensions(first);
+        choose('CloseFirst');
+        await delay(1200);
+        const empty = (await list()).find(p => p.url.includes('browsr-empty.html'));
+        if (!empty || JSON.stringify(await dimensions(empty)) !== JSON.stringify(originalSize)) {
+          throw Error('Closing the first pane lost its position or size');
+        }
+        await browser.send('Target.activateTarget', {targetId:empty.id});
+        await delay(500);
+        choose('Fill:' + base + '/filled');
+        await delay(1500);
+        const filled = await list();
+        if (filled.length !== 4 || !filled.some(p => p.id === empty.id && p.url === base + '/filled')) {
+          throw Error('Address bar did not refill the first pane ' + JSON.stringify(filled.map(p=>p.url)));
+        }
+        choose('CloseKey');
+        await delay(1200);
+        const held = await list();
+        if (held.length !== 4 || !held.some(p => p.url.includes('browsr-empty.html'))) {
+          throw Error('Ctrl+W failed to preserve the grid');
+        }
+        choose('CloseFirst');
+        await delay(1200);
+        const remaining = await list();
+        if (remaining.length !== 3 || !initial.filter(p => p.id !== first.id).every(p => remaining.some(t => t.id === p.id))) {
+          throw Error('Closing the first slot lost another tab');
+        }
+        console.log('PASS inactive first pane, address refill, Ctrl+W and reflow');
+        return;
+      }
+      for (const count of membership ? [paneCount] : onlyPair ? [2] : [4, 3, 2]) {
+        const before = await list();
+        const pathToClose = dropFirst ? '/left' : count === 2 ? '/first-fallback' : '/pane-' + count;
+        const closing = before.find(p => p.url === base + pathToClose);
+        const sizes = await Promise.all(before.map(dimensions));
+        await closePane(closing);
+        let held = await list();
+        let blank = held.find(p => p.url.includes('browsr-empty.html'));
+        if (!blank || held.length !== count) throw Error('Lost empty pane: ' + JSON.stringify(held.map(t=>t.url)));
+        for (const [i,page] of before.entries()) {
+          const next = page.id === closing.id ? blank : held.find(t => t.id === page.id);
+          if (!next || JSON.stringify(await dimensions(next)) !== JSON.stringify(sizes[i])) {
+            throw Error('First close changed a pane: ' + page.url);
+          }
+        }
+        if (drop) {
+          const {targetId} = await browser.send('Target.createTarget', {url:base+'/source', background:true});
+          await delay(1200);
+          let worker, expected;
+          async function inspectSource(prepare) {
+            if (membership === 'space') {
+              if (prepare) {
+                await browser.send('Target.activateTarget', {targetId});
+                await delay(500);
+                choose('SpacePin');
+                await delay(500);
+                await browser.send('Target.activateTarget', {targetId:blank.id});
+              }
+              // The pin catalog is written asynchronously to the profile.
+              for (let attempt = 0; attempt < 30; attempt++) {
+                await delay(500);
+                const prefs = JSON.parse(fs.readFileSync(path.join(profile, 'Default', 'Preferences'), 'utf8'));
+                const records = prefs.browsr?.pins?.catalog?.records || {};
+                const entry = Object.entries(records).find(([,pin]) => pin.home === base + '/source');
+                if (entry && !entry[1].favorite) {
+                  return {key:entry[0], home:entry[1].home, space:entry[1].space};
+                }
+              }
+              throw Error('Missing Space pin');
+            }
+            const response = await worker.send('Runtime.evaluate', {
+              expression: `(async () => {
+                const tab = (await chrome.tabs.query({})).find(t => t.url === "${base}/source");
+                if (${prepare}) {
+                  if ("${membership}" === "pinned") await chrome.tabs.update(tab.id, {pinned:true});
+                  else await chrome.tabs.group({tabIds:[tab.id]});
+                }
+                const {id,pinned,groupId} = await chrome.tabs.get(tab.id);
+                const others = (await chrome.tabs.query({}))
+                  .filter(t => t.id !== id && !t.url.includes('browsr-empty.html'))
+                  .map(t => [t.id,t.pinned,t.groupId]).sort((a,b) => a[0]-b[0]);
+                return {id,pinned,groupId,others};
+              })()`, awaitPromise:true, returnByValue:true
+            });
+            if (response.exceptionDetails) throw Error(JSON.stringify(response.exceptionDetails));
+            return response.result.value;
+          }
+          if (useProbe) {
+            const probeTarget = (await (await fetch(api + '/json/list')).json())
+              .find(t => t.type === 'service_worker' && t.url.endsWith('/fixture.js'));
+            if (!probeTarget) throw Error('Missing membership probe');
+            worker = await connect(probeTarget.webSocketDebuggerUrl);
+          }
+          if (membership) {
+            expected = await inspectSource(true);
+            if (useProbe && (membership === 'pinned' ? !expected.pinned : expected.groupId < 0)) throw Error('Setup failed');
+            await delay(1000);
+          }
+          const source = await connect((await list()).find(t => t.id === targetId).webSocketDebuggerUrl);
+          try {
+            await source.send('Runtime.evaluate', {expression:'window.dragMarker = 42'});
+            if (count === 4) {
+              choose('DropFirst');
+              await delay(500);
+              const unchanged = await list();
+              if (unchanged.length !== count + 1 || !held.every(t => unchanged.some(u => u.id === t.id)) ||
+                  (await dimensions(blank))[0]) {
+                throw Error('Drop on a filled pane disturbed the split');
+              }
+              console.log('PASS occupied pane rejected drop');
+            }
+            choose(dropFirst ? 'DropTop' : 'Drop');
+            await delay(1300);
+            held = await list();
+            const marker = await source.send('Runtime.evaluate', {expression:'window.dragMarker'});
+            if (marker.result.value !== 42 || held.length !== count || held.some(t => t.id === blank.id)) {
+              throw Error('Drop did not move live tab ' + JSON.stringify(await Promise.all(held.map(async t => [t.url, await dimensions(t)]))));
+            }
+            for (const [i,old] of before.entries()) {
+              const page = held.find(t => t.id === (old.id === closing.id ? targetId : old.id));
+              if (!page || JSON.stringify(await dimensions(page)) !== JSON.stringify(sizes[i])) {
+                throw Error('Drop changed split geometry or tab identity');
+              }
+            }
+            if (membership) {
+              if (membership === 'space') {
+                // Flush preferences so a stale pre-drop record cannot pass.
+                await browser.send('Browser.close');
+                browser.ws.close();
+                browser = null;
+                for (let i = 0; i < 150 && process.exitCode === null; i++) await delay(100);
+                if (process.exitCode !== 0) throw Error('Space pin fixture did not exit cleanly');
+              }
+              const actual = await inspectSource(false);
+              if (JSON.stringify(expected) !== JSON.stringify(actual)) {
+                throw Error('Membership changed ' + JSON.stringify({expected,actual}));
+              }
+              console.log('PASS', membership, direction, count, actual);
+              if (mixed) {
+                // Keep the grouped page in the last slot while a Favorite
+                // replaces the first. The two middle pages stay in Today.
+                await source.send('Runtime.evaluate', {expression:"document.title = 'Grouped page'"});
+                choose('CloseFirst');
+                await delay(1100);
+                const newSlot = (await list()).find(t => t.url.includes('browsr-empty.html#split'));
+                if (!newSlot) throw Error('First slot did not clear');
+                const {targetId:favorite} = await browser.send('Target.createTarget',
+                  {url:base + '/favorite', background:true});
+                await delay(1000);
+                const result = await worker.send('Runtime.evaluate', {
+                  expression: `chrome.tabs.query({}).then(tabs => chrome.tabs.update(
+                    tabs.find(t => t.url === "${base}/favorite").id, {pinned:true}))`,
+                  awaitPromise:true, returnByValue:true
+                });
+                if (!result.result.value?.pinned) throw Error('Missing Favorite');
+                await delay(900);
+                const beforeMix = await inspectSource(false);
+                choose('DropFirst');
+                await delay(1200);
+                const afterMix = await inspectSource(false);
+                const live = await list();
+                if (JSON.stringify(beforeMix) !== JSON.stringify(afterMix) ||
+                    afterMix.groupId !== expected.groupId || live.length !== count ||
+                    !live.some(t => t.id === favorite) || (await Promise.all(live.map(dimensions))).some(d => d[0])) {
+                  throw Error('Mixed drop changed membership ' + JSON.stringify({beforeMix,afterMix}));
+                }
+                console.log('PASS mixed grid', afterMix);
+                return;
+              }
+              if (useProbe) {
+                const snapshot = async () => Promise.all((await list()).sort((a,b) => a.url.localeCompare(b.url))
+                  .map(async t => [t.url, ...await dimensions(t)]));
+                const previous = await snapshot();
+                input(process.pid, direction === 'Bottom' ? 'rows' : 'columns');
+                if (count > 2) input(process.pid, 'rows');
+                await delay(500);
+                const resized = await snapshot();
+                if (JSON.stringify(previous) === JSON.stringify(resized)) throw Error('Independent resize failed');
+                worker.ws.close();
+                source.ws.close();
+                await relaunch();
+                await delay(1500);
+                const restored = await snapshot();
+                if (JSON.stringify(restored) !== JSON.stringify(resized)) {
+                  throw Error('Independent restore changed layout ' + JSON.stringify({resized,restored}));
+                }
+                const restoredWorker = (await (await fetch(api + '/json/list')).json())
+                  .find(t => t.type === 'service_worker' && t.url.endsWith('/fixture.js'));
+                if (!restoredWorker) throw Error('No membership probe after restart');
+                worker = await connect(restoredWorker.webSocketDebuggerUrl);
+                const saved = await inspectSource(false);
+                if (saved.pinned !== expected.pinned || (saved.groupId >= 0) !== (expected.groupId >= 0) ||
+                    saved.others.some(([,pin,group]) => pin || group >= 0)) {
+                  throw Error('Restored membership changed ' + JSON.stringify(saved));
+                }
+                console.log('PASS independent resize and restart', membership, direction, count);
+                const pages = await list();
+                const reopened = pages.find(t => t.url === base + '/source');
+                const survivors = pages.filter(t => t.id !== reopened.id);
+                await closePane(reopened);
+                const vacant = (await list()).find(t => t.url.includes('browsr-empty.html#split'));
+                if (!vacant || (await dimensions(vacant))[0]) throw Error('Missing independent vacancy');
+                await closePane(vacant);
+                const remaining = await list();
+                // Closing a live favorite can leave its unloaded sidebar mirror.
+                // Check every surviving page by ID without waking that mirror.
+                const extra = remaining.filter(t => !survivors.some(p => p.id === t.id));
+                if (!survivors.every(p => remaining.some(t => t.id === p.id)) ||
+                    extra.length > 1 || extra.some(t => !expected.pinned || t.url !== reopened.url) ||
+                    (await Promise.all(survivors.map(dimensions))).some(d => d[0])) {
+                  throw Error('Independent close changed survivors ' + JSON.stringify(remaining.map(t => t.url)));
+                }
+                console.log('PASS independent close and reflow', membership, direction, count);
+              }
+              return;
+            }
+            console.log('PASS live sidebar drop', direction, count);
+            await closePane(held.find(t => t.id === targetId));
+            held = await list();
+            blank = held.find(t => t.url.includes('browsr-empty.html'));
+          } finally { worker?.ws.close(); source.ws.close(); }
+        }
+        if (vacancy && !drop && count === 4) {
+          const client = await connect(blank.webSocketDebuggerUrl);
+          try {
+            const background = await client.send('Runtime.evaluate', {
+              expression:'getComputedStyle(document.documentElement).backgroundImage', returnByValue:true
+            });
+            if (!background.result.value?.includes('gradient')) throw Error('Missing Space artwork');
+            await client.send('Page.navigate', {url:base + '/refilled'});
+          } finally { client.ws.close(); }
+          await delay(1100);
+          const filled = (await list()).find(p => p.id === blank.id && p.url === base + '/refilled');
+          if (!filled) throw Error('Could not refill the vacant pane');
+          await closePane(filled);
+          const snapshot = async () => Promise.all((await list()).sort((a,b) => a.url.localeCompare(b.url))
+            .map(async p => [p.url, ...await dimensions(p)]));
+          const expected = await snapshot();
+          await relaunch();
+          const restored = await snapshot();
+          if (JSON.stringify(restored) !== JSON.stringify(expected)) {
+            throw Error('Vacant grid changed after restart ' + JSON.stringify({expected, restored}));
+          }
+          held = await list();
+          blank = held.find(p => p.url.includes('browsr-empty.html'));
+          if (!blank) throw Error('Refilled page did not leave a fresh vacancy');
+          console.log('PASS Space artwork, refill, close and restart');
+        }
+        await closePane(blank);
+        const after = await list();
+        if (after.length !== count - 1 || !held.filter(t => t.id !== blank.id).every(p => after.some(t => t.id === p.id))) {
+          throw Error('Second close disturbed another tab ' + JSON.stringify([held, after].map(group => group.map(t => [t.id, t.url]))));
+        }
+        const layout = await Promise.all(after.map(dimensions));
+        const heights = layout.map(v => v[2]).sort((a,b) => a-b);
+        const axis = direction === 'Bottom' ? 2 : 1;
+        const reflowed = count === 2
+          ? layout[0][axis] >= sizes[0][axis] + sizes[1][axis]
+          : count === 4
+          ? heights[2] > heights[1] && heights[0] + heights[1] <= heights[2]
+          : heights[0] === heights[1] && heights[0] > Math.min(...sizes.map(v => v[2]));
+        if (layout.some(v => v[0]) || !reflowed) throw Error('Lost split ' + JSON.stringify(layout));
+        console.log('PASS close, hold and reflow', count, layout);
+      }
+      return;
+    }
     if (profileMove) {
       const left=targets.find(t=>t.url===base+'/left');
       original=await connect(left.webSocketDebuggerUrl);
@@ -254,13 +701,19 @@ async function checkDirection(base, direction) {
 const server = http.createServer((request, response) => {
   const first = request.url === '/left';
   response.writeHead(200, { 'Content-Type': 'text/html' });
-  response.end('<title>' + (first ? 'left' : 'first-fallback') + '</title><style>html{background:' +
-    (first ? '#307888' : '#b5794b') + '}</style>');
+  response.end('<title>' + (['/source','/favorite'].includes(request.url) ? 'DragSource' : first ? 'left' : 'first-fallback') + '</title><style>html{background:' +
+    (first ? '#307888' : request.url === '/pane-3' ? '#5f50a0' :
+      request.url === '/pane-4' ? '#4b9553' : '#b5794b') + '}</style>');
 });
 server.listen(0, '127.0.0.1', async () => {
   const base = 'http://127.0.0.1:' + server.address().port;
   try {
-    for (const direction of profileMove ? ['Right'] : rowMenu ? ['Right', 'Bottom'] : ['Right', 'Left', 'Top', 'Bottom']) await checkDirection(base, direction);
+    const directions = mixed ? ['Right'] : restart || rowMenu || pairClose || drop ? ['Right', 'Bottom'] :
+      grid || profileMove ? ['Right'] : ['Right', 'Left', 'Top', 'Bottom'];
+    for (const direction of directions) {
+      const counts = mixed ? [4] : membership ? (direction === 'Right' ? [2, 3, 4] : [2]) : [null];
+      for (const count of counts) await checkDirection(base, direction, count);
+    }
   } catch (error) {
     console.error(error);
     process.exitCode = 1;

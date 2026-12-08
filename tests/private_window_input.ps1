@@ -59,6 +59,34 @@ public static class BrowsrSmokeWindow {
         !PostMessage(window, 0x202, IntPtr.Zero, location))
       throw new InvalidOperationException("Could not click the private fixture window.");
   }
+  public static void Drag(IntPtr window, int process, int x, int y, int endX, int endY) {
+    uint target = ValidatePrivateWindow(window, process);
+    uint self = GetCurrentThreadId();
+    if (!AttachThreadInput(self,target,true)) throw new InvalidOperationException("Cannot attach fixture input.");
+    var saved = new byte[256];
+    bool captured = false;
+    try {
+      captured = GetKeyboardState(saved);
+      if (!captured) throw new InvalidOperationException("Cannot read fixture buttons.");
+      var down = (byte[])saved.Clone();
+      down[1] = 0x80;
+      for (int i = -1; i <= 21; ++i) {
+        int n = Math.Max(0, Math.Min(i, 20));
+        bool held = i >= 0 && i <= 20;
+        var point = new Point { x = x + (endX-x)*n/20, y = y + (endY-y)*n/20 };
+        IntPtr result;
+        if (!ScreenToClient(window, ref point) || !SetKeyboardState(held ? down : saved) ||
+            SendMessageTimeout(window, i == 0 ? 0x201u : i == 21 ? 0x202u : 0x200u,
+              held ? (IntPtr)1 : IntPtr.Zero, (IntPtr)((point.x & 65535) | (point.y << 16)),
+              2, 4000, out result) == IntPtr.Zero)
+          throw new InvalidOperationException("Fixture drag failed at step " + i);
+        System.Threading.Thread.Sleep(25);
+      }
+    } finally {
+      if (captured) SetKeyboardState(saved);
+      AttachThreadInput(self,target,false);
+    }
+  }
   public static void Dispatch(IntPtr window, int process, int key, bool pressed, bool alt, bool control, bool shift) {
     uint target = ValidatePrivateWindow(window, process);
     uint self = GetCurrentThreadId();
