@@ -8,7 +8,8 @@ const { spawn, execFileSync } = require('node:child_process');
 const [executable, evidence] = process.argv.slice(2);
 const firstPane = process.argv.includes('--first-pane');
 const pairClose = process.argv.includes('--pair-close');
-const membership = process.argv.includes('--space-drop') ? 'space' :
+const mixed = process.argv.includes('--mixed-drop');
+const membership = mixed ? 'grouped' : process.argv.includes('--space-drop') ? 'space' :
   process.argv.includes('--pinned-drop') ? 'pinned' :
   process.argv.includes('--grouped-drop') ? 'grouped' : null;
 const drop = membership || process.argv.includes('--drop');
@@ -387,7 +388,10 @@ async function checkDirection(base, direction, paneCount) {
                   else await chrome.tabs.group({tabIds:[tab.id]});
                 }
                 const {id,pinned,groupId} = await chrome.tabs.get(tab.id);
-                return {id,pinned,groupId};
+                const others = (await chrome.tabs.query({}))
+                  .filter(t => t.id !== id && !t.url.includes('browsr-empty.html'))
+                  .map(t => [t.id,t.pinned,t.groupId]).sort((a,b) => a[0]-b[0]);
+                return {id,pinned,groupId,others};
               })()`, awaitPromise:true, returnByValue:true
             });
             if (response.exceptionDetails) throw Error(JSON.stringify(response.exceptionDetails));
@@ -444,6 +448,82 @@ async function checkDirection(base, direction, paneCount) {
                 throw Error('Membership changed ' + JSON.stringify({expected,actual}));
               }
               console.log('PASS', membership, direction, count, actual);
+              if (mixed) {
+                // Keep the grouped page in the last slot while a Favorite
+                // replaces the first. The two middle pages stay in Today.
+                await source.send('Runtime.evaluate', {expression:"document.title = 'Grouped page'"});
+                choose('CloseFirst');
+                await delay(1100);
+                const newSlot = (await list()).find(t => t.url.includes('browsr-empty.html#split'));
+                if (!newSlot) throw Error('First slot did not clear');
+                const {targetId:favorite} = await browser.send('Target.createTarget',
+                  {url:base + '/favorite', background:true});
+                await delay(1000);
+                const result = await worker.send('Runtime.evaluate', {
+                  expression: `chrome.tabs.query({}).then(tabs => chrome.tabs.update(
+                    tabs.find(t => t.url === "${base}/favorite").id, {pinned:true}))`,
+                  awaitPromise:true, returnByValue:true
+                });
+                if (!result.result.value?.pinned) throw Error('Missing Favorite');
+                await delay(900);
+                const beforeMix = await inspectSource(false);
+                choose('DropFirst');
+                await delay(1200);
+                const afterMix = await inspectSource(false);
+                const live = await list();
+                if (JSON.stringify(beforeMix) !== JSON.stringify(afterMix) ||
+                    afterMix.groupId !== expected.groupId || live.length !== count ||
+                    !live.some(t => t.id === favorite) || (await Promise.all(live.map(dimensions))).some(d => d[0])) {
+                  throw Error('Mixed drop changed membership ' + JSON.stringify({beforeMix,afterMix}));
+                }
+                console.log('PASS mixed grid', afterMix);
+                return;
+              }
+              if (useProbe) {
+                const snapshot = async () => Promise.all((await list()).sort((a,b) => a.url.localeCompare(b.url))
+                  .map(async t => [t.url, ...await dimensions(t)]));
+                const previous = await snapshot();
+                input(process.pid, direction === 'Bottom' ? 'rows' : 'columns');
+                if (count > 2) input(process.pid, 'rows');
+                await delay(500);
+                const resized = await snapshot();
+                if (JSON.stringify(previous) === JSON.stringify(resized)) throw Error('Independent resize failed');
+                worker.ws.close();
+                source.ws.close();
+                await relaunch();
+                await delay(1500);
+                const restored = await snapshot();
+                if (JSON.stringify(restored) !== JSON.stringify(resized)) {
+                  throw Error('Independent restore changed layout ' + JSON.stringify({resized,restored}));
+                }
+                const restoredWorker = (await (await fetch(api + '/json/list')).json())
+                  .find(t => t.type === 'service_worker' && t.url.endsWith('/fixture.js'));
+                if (!restoredWorker) throw Error('No membership probe after restart');
+                worker = await connect(restoredWorker.webSocketDebuggerUrl);
+                const saved = await inspectSource(false);
+                if (saved.pinned !== expected.pinned || (saved.groupId >= 0) !== (expected.groupId >= 0) ||
+                    saved.others.some(([,pin,group]) => pin || group >= 0)) {
+                  throw Error('Restored membership changed ' + JSON.stringify(saved));
+                }
+                console.log('PASS independent resize and restart', membership, direction, count);
+                const pages = await list();
+                const reopened = pages.find(t => t.url === base + '/source');
+                const survivors = pages.filter(t => t.id !== reopened.id);
+                await closePane(reopened);
+                const vacant = (await list()).find(t => t.url.includes('browsr-empty.html#split'));
+                if (!vacant || (await dimensions(vacant))[0]) throw Error('Missing independent vacancy');
+                await closePane(vacant);
+                const remaining = await list();
+                // Closing a live favorite can leave its unloaded sidebar mirror.
+                // Check every surviving page by ID without waking that mirror.
+                const extra = remaining.filter(t => !survivors.some(p => p.id === t.id));
+                if (!survivors.every(p => remaining.some(t => t.id === p.id)) ||
+                    extra.length > 1 || extra.some(t => !expected.pinned || t.url !== reopened.url) ||
+                    (await Promise.all(survivors.map(dimensions))).some(d => d[0])) {
+                  throw Error('Independent close changed survivors ' + JSON.stringify(remaining.map(t => t.url)));
+                }
+                console.log('PASS independent close and reflow', membership, direction, count);
+              }
               return;
             }
             console.log('PASS live sidebar drop', direction, count);
@@ -604,17 +684,17 @@ async function checkDirection(base, direction, paneCount) {
 const server = http.createServer((request, response) => {
   const first = request.url === '/left';
   response.writeHead(200, { 'Content-Type': 'text/html' });
-  response.end('<title>' + (request.url === '/source' ? 'DragSource' : first ? 'left' : 'first-fallback') + '</title><style>html{background:' +
+  response.end('<title>' + (['/source','/favorite'].includes(request.url) ? 'DragSource' : first ? 'left' : 'first-fallback') + '</title><style>html{background:' +
     (first ? '#307888' : request.url === '/pane-3' ? '#5f50a0' :
       request.url === '/pane-4' ? '#4b9553' : '#b5794b') + '}</style>');
 });
 server.listen(0, '127.0.0.1', async () => {
   const base = 'http://127.0.0.1:' + server.address().port;
   try {
-    const directions = restart || rowMenu || pairClose || drop ? ['Right', 'Bottom'] :
+    const directions = mixed ? ['Right'] : restart || rowMenu || pairClose || drop ? ['Right', 'Bottom'] :
       grid || profileMove ? ['Right'] : ['Right', 'Left', 'Top', 'Bottom'];
     for (const direction of directions) {
-      const counts = membership ? (direction === 'Right' ? [2, 3, 4] : [2]) : [null];
+      const counts = mixed ? [4] : membership ? (direction === 'Right' ? [2, 3, 4] : [2]) : [null];
       for (const count of counts) await checkDirection(base, direction, count);
     }
   } catch (error) {

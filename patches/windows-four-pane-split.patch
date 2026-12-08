@@ -1,16 +1,73 @@
 diff --git a/chrome/browser/sessions/session_restore.cc b/chrome/browser/sessions/session_restore.cc
-index 9b73482..aacc6c0 100644
+index 9b73482..050a3af 100644
 --- a/chrome/browser/sessions/session_restore.cc
 +++ b/chrome/browser/sessions/session_restore.cc
-@@ -3,6 +3,7 @@
+@@ -2,7 +2,10 @@
+ // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
++#include "chrome/browser/ui/tabs/browsr_pane_layout.h"
++#include "base/strings/string_split.h"
  #include "chrome/browser/sessions/session_restore.h"
 +#include "chrome/browser/ui/tabs/browsr_split_rows.h"
  
  #include "base/auto_reset.h"
  #include "chrome/browser/sessions/restore_tab_indices.h"
-@@ -1185,9 +1186,17 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -1146,6 +1149,7 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+     base::AutoReset<RestoreTabIndices*> index_scope(&current_tab_index_batch,
+                                                     &indices);
+ 
++    std::map<std::string, browsr::PaneLayout::Ptr> independent;
+     // Capture all the splits and all tabs to split.
+     std::map<split_tabs::SplitTabId, std::vector<tabs::TabInterface*>>
+         tabs_by_split_id;
+@@ -1170,10 +1174,45 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+       // the existing ones. E.g. this happens in Win8 Metro where we merge
+       // windows or when launching a hosted app from the app launcher.
+       int tab_index = i + initial_tab_count;
++      const size_t before = restored_tabs.size();
+       RestoreTab(tab, browser, is_active_browser, restored_tabs, new_group_ids,
+                  &tabs_by_split_id, tab_index, is_selected_tab,
+                  last_active_time_ticks, tab.last_active_time,
+                  did_show_browser);
++      const auto entry = tab.extra_data.find(browsr::PaneLayout::kSessionKey);
++      if (restored_tabs.size() == before || tab.split_id || entry == tab.extra_data.end()) {
++        continue;
++      }
++      const auto parts = base::SplitString(entry->second, ",", base::KEEP_WHITESPACE,
++                                          base::SPLIT_WANT_ALL);
++      unsigned slot, size;
++      double ratio, rows;
++      if (parts.size() != 6 || parts[0].empty() ||
++          !base::StringToUint(parts[1], &slot) || !base::StringToUint(parts[2], &size) ||
++          size < 2 || size > 4 || slot >= size ||
++          !base::StringToDouble(parts[4], &ratio) || !(ratio > 0 && ratio < 1) ||
++          !base::StringToDouble(parts[5], &rows) || !(rows > 0 && rows < 1)) {
++        continue;
++      }
++      auto& layout = independent[parts[0]];
++      if (!layout) {
++        layout = std::make_shared<browsr::PaneLayout>();
++        layout->order.resize(size);
++        layout->visual = split_tabs::SplitTabVisualData(
++            parts[3] == "1" ? split_tabs::SplitTabLayout::kStacked
++                            : split_tabs::SplitTabLayout::kSideBySide, ratio);
++        layout->rows = rows;
++      }
++      if (layout->order.size() == size) {
++        auto* member = browser->GetTabStripModel()->GetTabForWebContents(
++            restored_tabs.back().contents());
++        if (member) {
++          layout->order[slot] = member->GetHandle();
++        }
++      }
++    }
++    for (const auto& [token, layout] : independent) {
++      browsr::PaneLayout::Attach(layout);
+     }
+ 
+     for (const auto& pair : tabs_by_split_id) {
+@@ -1185,9 +1224,17 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
              browser->GetTabStripModel()->GetIndexOfTab(tab));
        }
  
@@ -32,18 +89,32 @@ index 9b73482..aacc6c0 100644
              split_id, tab_index_list, split_tabs::SplitTabVisualData());
        }
 diff --git a/chrome/browser/sessions/session_service_base.cc b/chrome/browser/sessions/session_service_base.cc
-index ca120ba..2fe6dd9 100644
+index ca120ba..25178d7 100644
 --- a/chrome/browser/sessions/session_service_base.cc
 +++ b/chrome/browser/sessions/session_service_base.cc
-@@ -3,6 +3,7 @@
+@@ -2,7 +2,9 @@
+ // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
++#include "chrome/browser/ui/tabs/browsr_pane_layout.h"
  #include "chrome/browser/sessions/session_service_base.h"
 +#include "chrome/browser/ui/tabs/browsr_split_rows.h"
  
  #include "chrome/browser/sessions/stedding_session_rebuild.h"
  
-@@ -767,6 +768,15 @@ void SessionServiceBase::BuildCommandsForBrowser(
+@@ -621,6 +623,11 @@ void SessionServiceBase::BuildCommandsForTab(
+   const SessionID session_id(session_tab_helper->session_id());
+   command_storage_manager()->AppendRebuildCommand(
+       sessions::CreateSetTabWindowCommand(window_id, session_id));
++  if (auto layout = browsr::PaneLayout::Get(tabs::TabInterface::MaybeGetFromContents(tab))) {
++    command_storage_manager()->AppendRebuildCommand(
++        sessions::CreateAddTabExtraDataCommand(
++            session_id, browsr::PaneLayout::kSessionKey, layout->Encode(tab)));
++  }
+ 
+   const int current_index = tab->GetController().GetCurrentEntryIndex();
+   const int min_index =
+@@ -767,6 +774,15 @@ void SessionServiceBase::BuildCommandsForBrowser(
      command_storage_manager()->AppendRebuildCommand(
          sessions::CreateSplitTabDataUpdateCommand(
              split_id, tab_strip->GetSplitData(split_id)->visual_data()));
@@ -60,16 +131,36 @@ index ca120ba..2fe6dd9 100644
  
    if (base::FeatureList::IsEnabled(features::kTabGroupsFocusing) &&
 diff --git a/chrome/browser/ui/browser_commands.cc b/chrome/browser/ui/browser_commands.cc
-index b77e15b..33b7cf6 100644
+index b77e15b..b886acf 100644
 --- a/chrome/browser/ui/browser_commands.cc
 +++ b/chrome/browser/ui/browser_commands.cc
-@@ -658,8 +658,34 @@ void AddSplit(BrowserWindowInterface* browser,
+@@ -2,6 +2,7 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++#include "chrome/browser/ui/tabs/browsr_pane_layout.h"
+ #include "chrome/browser/ui/browser_commands.h"
+ #include "chrome/browser/ui/spaces/space_close_selection.h"
+ #include "chrome/browser/ui/browsr_directional_split.h"
+@@ -658,8 +659,46 @@ void AddSplit(BrowserWindowInterface* browser,
                SplitDirection direction,
                split_tabs::SplitTabCreatedSource source) {
    auto* model = browser->GetTabStripModel();
 -  if (!model || !model->GetActiveTab() || model->GetActiveTab()->IsSplit())
 +  if (!model || !model->GetActiveTab()) {
      return;
++  }
++  if (auto layout = PaneLayout::Get(model->GetActiveTab())) {
++    if (layout->order.size() < 4) {
++      const int before = model->count();
++      model->delegate()->AddTabAt(chrome::ChromeUINewTabURLAsGURL(), before, true);
++      if (model->count() == before + 1 && model->active_index() == before) {
++        layout->order.push_back(model->GetActiveTab()->GetHandle());
++        layout->visual.set_split_layout(split_tabs::SplitTabLayout::kSideBySide);
++        PaneLayout::Attach(layout);
++      }
++    }
++    return;
 +  }
 +  if (auto id = model->GetActiveTab()->GetSplit()) {
 +    const auto members = model->GetSplitData(*id)->ListTabs();
@@ -99,7 +190,20 @@ index b77e15b..33b7cf6 100644
    const bool stacked = direction == SplitDirection::kTop ||
                         direction == SplitDirection::kBottom;
    chrome::NewSplitTab(browser, stacked ? split_tabs::SplitTabLayout::kStacked
-@@ -1497,7 +1523,8 @@ void CloseTab(BrowserWindowInterface* browser) {
+@@ -1490,6 +1529,12 @@ void CloseTab(BrowserWindowInterface* browser) {
+     return;
+   }
+ 
++  if (browsr::PaneLayout::Get(active_tab)) {
++    browser->GetTabStripModel()->CloseWebContents(
++        active_tab->GetContents(), TabCloseTypes::CLOSE_USER_GESTURE |
++                                       TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
++    return;
++  }
+   if (spaces::CloseActiveSpaceTab(browser)) return;
+ 
+   // If the selection model consists of only the indices of a single split tab,
+@@ -1497,7 +1542,8 @@ void CloseTab(BrowserWindowInterface* browser) {
    // the split.
    const bool only_active_split_tab_selected =
        active_tab->IsSplit() &&
@@ -109,7 +213,7 @@ index b77e15b..33b7cf6 100644
  
    if (only_active_split_tab_selected) {
      RecordTabCloseCount(1);
-@@ -1781,11 +1808,6 @@ void DuplicateSplit(BrowserWindowInterface* browser,
+@@ -1781,11 +1827,6 @@ void DuplicateSplit(BrowserWindowInterface* browser,
    int active_index = split_tabs::GetIndexOfLastActiveTab(model, split) +
                       split_indices_range.length();
    model->ActivateTabAt(active_index);
@@ -178,6 +282,85 @@ index 0000000..fdb225f
 +}  // namespace browsr
 +
 +#endif  // CHROME_BROWSER_UI_TABS_BROWSR_EMPTY_PANE_H_
+diff --git a/chrome/browser/ui/tabs/browsr_pane_layout.h b/chrome/browser/ui/tabs/browsr_pane_layout.h
+new file mode 100644
+index 0000000..3395019
+--- /dev/null
++++ b/chrome/browser/ui/tabs/browsr_pane_layout.h
+@@ -0,0 +1,73 @@
++// Copyright 2026 The Browsr Authors
++// SPDX-License-Identifier: GPL-3.0-only
++#ifndef CHROME_BROWSER_UI_TABS_BROWSR_PANE_LAYOUT_H_
++#define CHROME_BROWSER_UI_TABS_BROWSR_PANE_LAYOUT_H_
++
++#include <memory>
++#include <vector>
++
++#include "base/supports_user_data.h"
++#include "components/split_tabs/split_tab_id.h"
++#include "components/split_tabs/split_tab_visual_data.h"
++#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/web_contents.h"
++
++namespace browsr {
++
++// A split spanning sidebar collections is presentation state only. Handles
++// follow tab reordering without making the panes a tab-strip selection.
++struct PaneLayout {
++  PaneLayout();
++  ~PaneLayout();
++  using Ptr = std::shared_ptr<PaneLayout>;
++  struct Link : base::SupportsUserData::Data {
++    explicit Link(Ptr value);
++    ~Link() override;
++    Ptr layout;
++  };
++  inline static const char key = 0;
++  static constexpr char kSessionKey[] = "browsr.independentPanes";
++  std::vector<tabs::TabHandle> order;
++  split_tabs::SplitTabVisualData visual;
++  double rows = 0.5;
++  split_tabs::SplitTabId id = split_tabs::SplitTabId::GenerateNew();
++
++  static Ptr Get(const tabs::TabInterface* tab) {
++    if (!tab || tab->IsSplit() || !tab->GetContents()) {
++      return nullptr;
++    }
++    auto* link = static_cast<Link*>(tab->GetContents()->GetUserData(&key));
++    if (!link) {
++      return nullptr;
++    }
++    for (auto handle : link->layout->order) {
++      auto* member = handle.Get();
++      if (!member || member->IsSplit() ||
++          member->GetBrowserWindowInterface() != tab->GetBrowserWindowInterface()) {
++        return nullptr;
++      }
++    }
++    return link->layout;
++  }
++
++  static bool Includes(const tabs::TabInterface* tab) {
++    return tab && (tab->IsSplit() || Get(tab));
++  }
++
++  std::vector<tabs::TabInterface*> Members() const {
++    std::vector<tabs::TabInterface*> result;
++    for (auto handle : order) {
++      result.push_back(handle.Get());
++    }
++    return result;
++  }
++
++  static void Attach(const Ptr& layout);
++  void Detach();
++  void Save() const;
++  void Show() const;
++  std::string Encode(const content::WebContents* page) const;
++};
++
++}  // namespace browsr
++#endif  // CHROME_BROWSER_UI_TABS_BROWSR_PANE_LAYOUT_H_
 diff --git a/chrome/browser/ui/tabs/browsr_split_rows.h b/chrome/browser/ui/tabs/browsr_split_rows.h
 new file mode 100644
 index 0000000..6e5cffa
@@ -377,11 +560,14 @@ index 6382385..61ecb82 100644
    const int last_active_index =
        GetIndexOfLastActiveTab(tab_strip_model, split_id);
 diff --git a/chrome/browser/ui/tabs/tab_strip_model.cc b/chrome/browser/ui/tabs/tab_strip_model.cc
-index 8922a02..55ee3f9 100644
+index 8922a02..e38ea8d 100644
 --- a/chrome/browser/ui/tabs/tab_strip_model.cc
 +++ b/chrome/browser/ui/tabs/tab_strip_model.cc
-@@ -4,6 +4,8 @@
+@@ -2,8 +2,11 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
  
++#include "chrome/browser/ui/tabs/browsr_pane_layout.h"
  #include "chrome/browser/ui/tabs/tab_strip_model.h"
  #include "chrome/browser/ui/tabs/browsr_close_target.h"
 +#include "chrome/browser/ui/tabs/browsr_empty_pane.h"
@@ -389,12 +575,50 @@ index 8922a02..55ee3f9 100644
  
  #include <algorithm>
  #include <cstddef>
-@@ -1437,7 +1439,75 @@ void TabStripModel::CloseWebContents(content::WebContents* contents,
+@@ -1437,7 +1440,113 @@ void TabStripModel::CloseWebContents(content::WebContents* contents,
  
    CHECK(contents);
    CHECK_NE(GetIndexOfWebContents(contents), kNoTab);
 -  CloseTabs({contents}, close_types);
 +  auto* closing = GetTabForWebContents(contents);
++  if (auto layout = browsr::PaneLayout::Get(closing);
++      layout && !closing_all_ && !browser_shutdown::HasShutdownStarted() &&
++      (close_types & (TabCloseTypes::CLOSE_USER_GESTURE |
++                      TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB))) {
++    const auto handle = closing->GetHandle();
++    const auto it = std::ranges::find(layout->order, handle);
++    const size_t slot = it - layout->order.begin();
++    const bool vacant = browsr::IsEmptyPane(contents->GetVisibleURL());
++    const bool active = closing == GetActiveTab();
++    auto next = layout->order[slot == 0 ? 1 : 0];
++    if (active) {
++      browsr::CloseTarget::Set(closing, next.Get(), false);
++    }
++    auto self = weak_factory_.GetWeakPtr();
++    layout->Detach();
++    CloseTabs({contents}, vacant ? TabCloseTypes::CLOSE_USER_GESTURE : close_types);
++    if (!self || closing_all_ || browser_shutdown::HasShutdownStarted()) {
++      return;
++    }
++    if (GetIndexOfTab(handle.Get()) != kNoTab) {
++      browsr::PaneLayout::Attach(layout);
++      return;
++    }
++    if (vacant) {
++      layout->order.erase(layout->order.begin() + slot);
++    } else {
++      const GURL url(profile()->IsOffTheRecord() ? browsr::kPrivateEmptyPane
++                                                 : browsr::kEmptyPane);
++      const int end = count();
++      delegate_->AddTabAt(url, end, active);
++      if (!self || count() != end + 1 || GetWebContentsAt(end)->GetVisibleURL() != url) {
++        return;
++      }
++      layout->order[slot] = GetTabAtIndex(end)->GetHandle();
++    }
++    browsr::PaneLayout::Attach(layout);
++    return;
++  }
 +  const auto split = closing->GetSplit();
 +  if (!split || closing_all_ || browser_shutdown::HasShutdownStarted() ||
 +      !(close_types & (TabCloseTypes::CLOSE_USER_GESTURE |
@@ -466,7 +690,7 @@ index 8922a02..55ee3f9 100644
  }
  
  void TabStripModel::CloseWebContentsAt(int index, uint32_t close_types) {
-@@ -1696,7 +1766,8 @@ void TabStripModel::DeselectTabAt(int index) {
+@@ -1696,7 +1805,8 @@ void TabStripModel::DeselectTabAt(int index) {
      // If the tab is already deselected, no need to do anything.
      return;
    } else if (selection_model_.size() == 1 ||
@@ -476,7 +700,7 @@ index 8922a02..55ee3f9 100644
      // One tab must be selected and this tab is currently selected so we can't
      // unselect it.
      return;
-@@ -2099,7 +2170,7 @@ split_tabs::SplitTabId TabStripModel::AddToNewSplit(
+@@ -2099,7 +2209,7 @@ split_tabs::SplitTabId TabStripModel::AddToNewSplit(
      split_tabs::SplitTabCreatedSource source) {
    ReentrancyCheck reentrancy_check(&reentrancy_guard_);
  
@@ -485,7 +709,7 @@ index 8922a02..55ee3f9 100644
        << "Invalid index count: " << indices.size();
  
    // If there is only one entry in `indices`, use the active index as the pivot
-@@ -2141,7 +2212,8 @@ void TabStripModel::RestoreSplit(split_tabs::SplitTabId split_id,
+@@ -2141,7 +2251,8 @@ void TabStripModel::RestoreSplit(split_tabs::SplitTabId split_id,
                                   split_tabs::SplitTabVisualData visual_data) {
    ReentrancyCheck reentrancy_check(&reentrancy_guard_);
    CHECK(std::ranges::is_sorted(indices));
@@ -496,24 +720,26 @@ index 8922a02..55ee3f9 100644
    // Ideally these are consecutive indices from the restore flow and the pivot
    // index does not matter. However, given there are numerous steps in restore
 diff --git a/chrome/browser/ui/views/commandbar/command_bar_view.cc b/chrome/browser/ui/views/commandbar/command_bar_view.cc
-index d0a08ab..a4d7ed3 100644
+index d0a08ab..b38c36f 100644
 --- a/chrome/browser/ui/views/commandbar/command_bar_view.cc
 +++ b/chrome/browser/ui/views/commandbar/command_bar_view.cc
-@@ -3,6 +3,7 @@
+@@ -2,7 +2,9 @@
+ // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
++#include "chrome/browser/ui/tabs/browsr_pane_layout.h"
  #include "chrome/browser/ui/views/commandbar/command_bar_view.h"
 +#include "chrome/browser/ui/tabs/browsr_empty_pane.h"
  #include "components/url_formatter/url_formatter.h"
  #include "chrome/browser/autocomplete/in_memory_url_index_factory.h"
  #include "components/omnibox/browser/in_memory_url_index.h"
-@@ -267,7 +268,12 @@ void CommandBarView::Show(BrowserWindowInterface* browser, bool edit_location) {
+@@ -267,7 +269,12 @@ void CommandBarView::Show(BrowserWindowInterface* browser, bool edit_location) {
    if (!browser_view) {
      return;
    }
 -  if (spaces::SpaceModel::IsEmptySpaceSurface(browser->GetTabStripModel()->GetActiveTab())) {
 +  auto* current = browser->GetTabStripModel()->GetActiveTab();
-+  const bool fill_pane = current && current->IsSplit() &&
++  const bool fill_pane = browsr::PaneLayout::Includes(current) &&
 +      browsr::IsEmptyPane(current->GetContents()->GetVisibleURL());
 +  if (fill_pane) {
 +    edit_location = true;
@@ -521,7 +747,7 @@ index d0a08ab..a4d7ed3 100644
      // There is no displayed address to edit. Submission creates a real tab
      // and Escape leaves the Space as it was.
      edit_location = false;
-@@ -282,7 +288,7 @@ void CommandBarView::Show(BrowserWindowInterface* browser, bool edit_location) {
+@@ -282,7 +289,7 @@ void CommandBarView::Show(BrowserWindowInterface* browser, bool edit_location) {
    }
    auto* bar = browser_view->AddChildView(std::make_unique<CommandBarView>(browser));
    bar->edit_location_ = edit_location;
@@ -530,7 +756,7 @@ index d0a08ab..a4d7ed3 100644
      if (auto* contents = browser->GetTabStripModel()->GetActiveWebContents()) {
        const std::u16string url = url_formatter::FormatUrl(
            contents->GetVisibleURL(), url_formatter::kFormatUrlOmitUsernamePassword,
-@@ -457,7 +463,8 @@ void CommandBarView::FindTabs(const std::u16string& query) {
+@@ -457,7 +464,8 @@ void CommandBarView::FindTabs(const std::u16string& query) {
    auto consider = [&](tabs::TabInterface* tab) {
      const GURL& url = tab->GetContents()->GetVisibleURL();
      shown_urls_.insert(url);
@@ -541,10 +767,22 @@ index d0a08ab..a4d7ed3 100644
      const std::u16string title(tab->GetTitle());
      if (!Matches(title, folded_query)) {
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index 3175f95..7b6f9bf 100644
+index 3175f95..f9c6906 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
-@@ -2080,8 +2080,9 @@ void BrowserView::OnActiveTabChanged(content::WebContents* old_contents,
+@@ -2,6 +2,11 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++#include "chrome/browser/sessions/session_service.h"
++#include "chrome/browser/sessions/session_service_factory.h"
++#include "components/sessions/content/session_tab_helper.h"
++#include "base/strings/string_number_conversions.h"
++#include "chrome/browser/ui/tabs/browsr_pane_layout.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
+ 
+ #include <stdint.h>
+@@ -2080,8 +2085,9 @@ void BrowserView::OnActiveTabChanged(content::WebContents* old_contents,
        GetWidget()->GetFocusManager()->ClearFocus();
      }
  
@@ -556,7 +794,45 @@ index 3175f95..7b6f9bf 100644
    }
  
    // Do this before updating InfoBarContainer as the InfoBarContainer may
-@@ -4415,6 +4416,9 @@ void BrowserView::ShowSplitView(bool focus_active_view) {
+@@ -2127,7 +2133,7 @@ void BrowserView::OnActiveTabChanged(content::WebContents* old_contents,
+ 
+     const tabs::TabInterface* active_tab =
+         tabs::TabInterface::GetFromContents(new_contents);
+-    if (active_tab->IsSplit()) {
++    if (browsr::PaneLayout::Includes(active_tab)) {
+       ShowSplitView(/*focus_active_view=*/false);
+     } else {
+       if (multi_contents_view_->IsInSplitView()) {
+@@ -2385,7 +2391,7 @@ void BrowserView::FullscreenStateChanged() {
+     // Reshow the split view after completing the toolbar sizing.
+     const tabs::TabInterface* active_tab =
+         browser_->GetTabStripModel()->GetActiveTab();
+-    if (!IsFullscreen() && active_tab && active_tab->IsSplit()) {
++    if (!IsFullscreen() && browsr::PaneLayout::Includes(active_tab)) {
+       ShowSplitView(GetActiveContentsWebView()->HasFocus() ||
+                     !GetFocusManager()->GetFocusedView());
+     }
+@@ -3384,7 +3390,7 @@ void BrowserView::PreHandleDragUpdate(const content::DropData& drop_data,
+     // full screen it may not be rendering a split, even though the active tab
+     // is in a split.
+     const bool is_in_split_view =
+-        browser_->GetTabStripModel()->GetActiveTab()->IsSplit();
++        browsr::PaneLayout::Includes(browser_->GetTabStripModel()->GetActiveTab());
+     const gfx::Point point_in_multi_contents_view =
+         views::View::ConvertPointToTarget(GetActiveContentsContainerView(),
+                                           multi_contents_view_,
+@@ -4404,6 +4410,10 @@ void BrowserView::UpdateTabSearchBubbleHost() {
+ }
+ 
+ void BrowserView::ShowSplitView(bool focus_active_view) {
++  if (auto layout = browsr::PaneLayout::Get(browser_->GetTabStripModel()->GetActiveTab())) {
++    layout->Show();
++    return;
++  }
+   const int active_index = browser_->GetTabStripModel()->active_index();
+ 
+   std::optional<split_tabs::SplitTabId> split_tab_id =
+@@ -4415,6 +4425,9 @@ void BrowserView::ShowSplitView(bool focus_active_view) {
  
    std::vector<tabs::TabInterface*> split_tabs = split_data->ListTabs();
  
@@ -566,7 +842,18 @@ index 3175f95..7b6f9bf 100644
    for (size_t i = 0; tabs::TabInterface* tab : split_tabs) {
      multi_contents_view_->SetWebContentsAtIndex(tab->GetContents(), i++);
    }
-@@ -4464,7 +4468,11 @@ void BrowserView::UpdateActiveTabInSplitView() {
+@@ -4445,6 +4458,10 @@ void BrowserView::HideSplitView() {
+ 
+ void BrowserView::UpdateActiveTabInSplitView() {
+   CHECK(multi_contents_view_->IsInSplitView());
++  if (auto layout = browsr::PaneLayout::Get(browser_->GetTabStripModel()->GetActiveTab())) {
++    layout->Show();
++    return;
++  }
+   const int active_index = browser_->GetTabStripModel()->active_index();
+ 
+   std::optional<split_tabs::SplitTabId> split_tab_id =
+@@ -4464,7 +4481,11 @@ void BrowserView::UpdateActiveTabInSplitView() {
    // However, there are cases where inactive tab can be activated without a
    // focus change e.g. using tab shortcuts and in these cases update focus.
    if (GetWidget()->IsActive() &&
@@ -579,7 +866,7 @@ index 3175f95..7b6f9bf 100644
      multi_contents_view_->GetActiveContentsView()->RequestFocus();
    }
  }
-@@ -4474,8 +4482,12 @@ bool BrowserView::IsTabChangeInSplitView(content::WebContents* old_contents,
+@@ -4474,8 +4495,12 @@ bool BrowserView::IsTabChangeInSplitView(content::WebContents* old_contents,
    return multi_contents_view_->IsInSplitView() &&
           multi_contents_view_->GetActiveContentsView()->web_contents() ==
               old_contents &&
@@ -594,7 +881,7 @@ index 3175f95..7b6f9bf 100644
  }
  
  void BrowserView::UpdateTabModalDialogHost() {
-@@ -4523,10 +4535,10 @@ void BrowserView::MaybeUpdateStoredFocusForWebContents(
+@@ -4523,10 +4548,10 @@ void BrowserView::MaybeUpdateStoredFocusForWebContents(
  std::vector<ContentsWebView*> BrowserView::GetAllVisibleContentsWebViews() {
    std::vector<ContentsWebView*> contents_views;
    contents_views.push_back(multi_contents_view_->GetActiveContentsView());
@@ -609,6 +896,155 @@ index 3175f95..7b6f9bf 100644
    }
    return contents_views;
  }
+@@ -5512,12 +5537,16 @@ bool BrowserView::MaybeUpdateSplitView(content::WebContents* contents) {
+   const tabs::TabInterface* const new_tab =
+       contents ? tabs::TabInterface::GetFromContents(contents) : nullptr;
+   const bool updated_state =
+-      new_tab && new_tab->IsSplit() &&
++      browsr::PaneLayout::Includes(new_tab) &&
+       !exclusive_access_context_->GetExclusiveAccessManager()
+            ->fullscreen_controller()
+            ->IsTabFullscreen();
+ 
+   if (updated_state) {
++    if (auto layout = browsr::PaneLayout::Get(new_tab)) {
++      multi_contents_view_->ShowSplitView(layout->visual);
++      return true;
++    }
+     split_tabs::SplitTabData* split_data =
+         browser_->GetTabStripModel()->GetSplitData(new_tab->GetSplit().value());
+     multi_contents_view_->ShowSplitView(*split_data->visual_data());
+@@ -5539,7 +5568,12 @@ bool BrowserView::MaybeUpdateDevtools(content::WebContents* contents) {
+   }
+ 
+   bool devtools_layout_updated = false;
+-  if (IsInSplitView()) {
++  if (auto layout = browsr::PaneLayout::Get(new_tab)) {
++    for (auto* member : layout->Members()) {
++      devtools_layout_updated |=
++          devtools_ui_controller->UpdateDevtools(member->GetContents(), false);
++    }
++  } else if (IsInSplitView() && new_tab && new_tab->IsSplit()) {
+     std::optional<split_tabs::SplitTabId> split_tab_id = new_tab->GetSplit();
+     CHECK(split_tab_id.has_value());
+     split_tabs::SplitTabData* split_data =
+@@ -5655,7 +5689,7 @@ void BrowserView::PrepareFullscreen(bool fullscreen) {
+     // to reshow the split view after toolbar sizing.
+     const tabs::TabInterface* active_tab =
+         browser_->GetTabStripModel()->GetActiveTab();
+-    if (!IsInSplitView() && active_tab && active_tab->IsSplit()) {
++    if (!IsInSplitView() && browsr::PaneLayout::Includes(active_tab)) {
+       multi_contents_view_->GetActiveContentsView()->SetWebContents(nullptr);
+     }
+   }
+@@ -5700,7 +5734,7 @@ void BrowserView::ProcessFullscreen(bool fullscreen, const int64_t display_id) {
+   // Reshow the split view after completing the toolbar sizing.
+   const tabs::TabInterface* active_tab =
+       browser_->GetTabStripModel()->GetActiveTab();
+-  if (!fullscreen && active_tab && active_tab->IsSplit()) {
++  if (!fullscreen && browsr::PaneLayout::Includes(active_tab)) {
+     ShowSplitView(GetActiveContentsWebView()->HasFocus() ||
+                   !GetFocusManager()->GetFocusedView());
+   }
+@@ -6311,3 +6345,98 @@ ADD_READONLY_PROPERTY_METADATA(bool, IsWebAppType)
+ ADD_READONLY_PROPERTY_METADATA(bool, TopControlsSlideBehaviorEnabled)
+ ADD_READONLY_PROPERTY_METADATA(float, TopControlsSlideBehaviorShownRatio)
+ END_METADATA
++
++namespace browsr {
++
++PaneLayout::PaneLayout() = default;
++PaneLayout::~PaneLayout() = default;
++PaneLayout::Link::Link(Ptr value) : layout(std::move(value)) {}
++PaneLayout::Link::~Link() = default;
++
++std::string PaneLayout::Encode(const content::WebContents* page) const {
++  for (size_t i = 0; i < order.size(); ++i) {
++    if (order[i].Get() && order[i].Get()->GetContents() == page) {
++      return id.ToString() + "," + base::NumberToString(i) + "," +
++             base::NumberToString(order.size()) + "," +
++             (visual.split_layout() == split_tabs::SplitTabLayout::kStacked ? "1" : "0") +
++             "," + base::NumberToString(visual.split_ratio()) + "," +
++             base::NumberToString(rows);
++    }
++  }
++  return {};
++}
++
++void PaneLayout::Save() const {
++  for (auto handle : order) {
++    auto* member = handle.Get();
++    auto* window = member ? member->GetBrowserWindowInterface() : nullptr;
++    if (!window) {
++      continue;
++    }
++    if (auto* service = SessionServiceFactory::GetForProfile(window->GetProfile())) {
++      auto* page = member->GetContents();
++      service->AddTabExtraData(window->GetSessionID(),
++          sessions::SessionTabHelper::IdForTab(page), kSessionKey,
++          Get(member).get() == this ? Encode(page) : std::string());
++    }
++  }
++}
++
++void PaneLayout::Attach(const Ptr& layout) {
++  if (layout->order.size() < 2 || layout->order.size() > 4) {
++    return;
++  }
++  for (auto handle : layout->order) {
++    if (!handle.Get() || handle.Get()->IsSplit()) {
++      return;
++    }
++  }
++  for (auto handle : layout->order) {
++    handle.Get()->GetContents()->SetUserData(&key, std::make_unique<Link>(layout));
++  }
++  layout->Save();
++  layout->Show();
++}
++
++void PaneLayout::Detach() {
++  for (auto handle : order) {
++    if (auto* member = handle.Get()) {
++      member->GetContents()->RemoveUserData(&key);
++    }
++  }
++  Save();
++  auto* first = order.front().Get();
++  auto* window = first ? first->GetBrowserWindowInterface() : nullptr;
++  if (window && std::ranges::contains(Members(), window->GetTabStripModel()->GetActiveTab())) {
++    if (auto* view = BrowserView::GetBrowserViewForBrowser(window)) {
++      view->multi_contents_view()->CloseSplitView();
++    }
++  }
++}
++
++void PaneLayout::Show() const {
++  auto* first = order.front().Get();
++  auto* window = first ? first->GetBrowserWindowInterface() : nullptr;
++  if (!window || Get(first).get() != this) {
++    return;
++  }
++  auto* view = BrowserView::GetBrowserViewForBrowser(window);
++  auto* active = window->GetTabStripModel()->GetActiveTab();
++  if (!view || !view->multi_contents_view() || Get(active).get() != this) {
++    return;
++  }
++  auto* panes = view->multi_contents_view();
++  panes->ShowSplitView(visual);
++  int selected = 0;
++  for (size_t i = 0; i < order.size(); ++i) {
++    auto* tab = order[i].Get();
++    if (tab == active) {
++      selected = static_cast<int>(i);
++    }
++    tab->GetContents()->GetController().LoadIfNecessary();
++    panes->SetWebContentsAtIndex(tab->GetContents(), static_cast<int>(i));
++  }
++  panes->SetActiveIndex(selected);
++}
++
++}  // namespace browsr
 diff --git a/chrome/browser/ui/views/frame/multi_contents_resize_area.cc b/chrome/browser/ui/views/frame/multi_contents_resize_area.cc
 index 37a68df..5350596 100644
 --- a/chrome/browser/ui/views/frame/multi_contents_resize_area.cc
@@ -699,18 +1135,20 @@ index 460c40a..bfafa29 100644
    raw_ptr<MultiContentsResizeHandle> resize_handle_;
  
 diff --git a/chrome/browser/ui/views/frame/multi_contents_view.cc b/chrome/browser/ui/views/frame/multi_contents_view.cc
-index 3927e35..b00bd65 100644
+index 3927e35..71cbe76 100644
 --- a/chrome/browser/ui/views/frame/multi_contents_view.cc
 +++ b/chrome/browser/ui/views/frame/multi_contents_view.cc
-@@ -3,6 +3,7 @@
+@@ -2,7 +2,9 @@
+ // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
++#include "chrome/browser/ui/tabs/browsr_pane_layout.h"
  #include "chrome/browser/ui/views/frame/multi_contents_view.h"
 +#include "chrome/browser/ui/tabs/browsr_split_rows.h"
  #include "ui/native_theme/native_theme.h"
  #include "ui/views/widget/widget.h"
  
-@@ -120,6 +121,22 @@ MultiContentsView::MultiContentsView(
+@@ -120,6 +122,22 @@ MultiContentsView::MultiContentsView(
    contents_container_views_.push_back(
        AddChildView(std::make_unique<BrowsrContentsContainerView>(browser_view_)));
    contents_container_views_[1]->SetVisible(false);
@@ -733,7 +1171,7 @@ index 3927e35..b00bd65 100644
  
    drop_target_view_ =
        AddChildView(std::make_unique<MultiContentsDropTargetView>());
-@@ -222,6 +239,8 @@ MultiContentsView::~MultiContentsView() {
+@@ -222,6 +240,8 @@ MultiContentsView::~MultiContentsView() {
    }
    drop_target_view_ = nullptr;
    lens_overlay_view_ = nullptr;
@@ -742,7 +1180,7 @@ index 3927e35..b00bd65 100644
    resize_area_ = nullptr;
    contents_separators_.Reset();
    background_view_ = nullptr;
-@@ -292,10 +311,15 @@ bool MultiContentsView::IsInSplitView() const {
+@@ -292,10 +312,15 @@ bool MultiContentsView::IsInSplitView() const {
  void MultiContentsView::SetWebContentsAtIndex(
      content::WebContents* web_contents,
      int index) {
@@ -759,7 +1197,7 @@ index 3927e35..b00bd65 100644
    if (index == 1 && !contents_container_views_[1]->GetVisible()) {
      contents_container_views_[1]->SetVisible(true);
      resize_area_->SetVisible(true);
-@@ -330,11 +354,17 @@ void MultiContentsView::CloseSplitView() {
+@@ -330,11 +355,17 @@ void MultiContentsView::CloseSplitView() {
      return;
    }
  
@@ -779,7 +1217,7 @@ index 3927e35..b00bd65 100644
    resize_area_->SetVisible(false);
    UpdateContentsBorderAndOverlay();
  
-@@ -349,13 +379,14 @@ void MultiContentsView::SwapContentsInSplitView() {
+@@ -349,13 +380,14 @@ void MultiContentsView::SwapContentsInSplitView() {
    // Reorder the child views so that focus order will be consistent with
    // contents_container_views_.
    ContentsContainerView* start_view = contents_container_views_[0];
@@ -796,7 +1234,7 @@ index 3927e35..b00bd65 100644
  
    active_index_ = active_index_ == 0 ? 1 : 0;
  }
-@@ -363,12 +394,14 @@ void MultiContentsView::SwapContentsInSplitView() {
+@@ -363,12 +395,14 @@ void MultiContentsView::SwapContentsInSplitView() {
  void MultiContentsView::SetActiveIndex(int index) {
    // Index should never be less than 0 or equal to or greater than the total
    // number of contents views.
@@ -814,7 +1252,7 @@ index 3927e35..b00bd65 100644
    UpdateContentsBorderAndOverlay();
  }
  
-@@ -401,7 +434,9 @@ void MultiContentsView::ExecuteOnEachVisibleContentsView(
+@@ -401,7 +435,9 @@ void MultiContentsView::ExecuteOnEachVisibleContentsView(
  
  void MultiContentsView::OnSwap() {
    CHECK(IsInSplitView());
@@ -825,7 +1263,7 @@ index 3927e35..b00bd65 100644
  }
  
  void MultiContentsView::SetTargetContentBounds(
-@@ -425,6 +460,9 @@ void MultiContentsView::SetIsAnimatingContent(bool is_animating,
+@@ -425,6 +461,9 @@ void MultiContentsView::SetIsAnimatingContent(bool is_animating,
  std::vector<views::View*> MultiContentsView::GetAccessiblePanes() {
    std::vector<views::View*> accessible_panes;
    for (auto& contents_container_view : contents_container_views_) {
@@ -835,7 +1273,7 @@ index 3927e35..b00bd65 100644
      auto contents_accessible_panes =
          contents_container_view->GetAccessiblePanes();
      accessible_panes.insert(accessible_panes.end(),
-@@ -434,6 +472,50 @@ std::vector<views::View*> MultiContentsView::GetAccessiblePanes() {
+@@ -434,6 +473,60 @@ std::vector<views::View*> MultiContentsView::GetAccessiblePanes() {
    return accessible_panes;
  }
  
@@ -850,6 +1288,9 @@ index 3927e35..b00bd65 100644
 +double MultiContentsView::GridRowRatio() const {
 +  auto* page = contents_container_views_[0]->contents_view()->web_contents();
 +  auto* tab = page ? tabs::TabInterface::MaybeGetFromContents(page) : nullptr;
++  if (auto layout = browsr::PaneLayout::Get(tab)) {
++    return layout->rows;
++  }
 +  if (tab && tab->IsSplit()) {
 +    if (auto* rows = browsr::SplitRows::Get(page, *tab->GetSplit())) {
 +      return rows->ratio;
@@ -871,7 +1312,14 @@ index 3927e35..b00bd65 100644
 +  }
 +  auto* page = contents_container_views_[0]->contents_view()->web_contents();
 +  auto* tab = page ? tabs::TabInterface::MaybeGetFromContents(page) : nullptr;
-+  if (tab && tab->IsSplit()) {
++  if (auto layout = browsr::PaneLayout::Get(tab)) {
++    const double ratio = CalculateRatioWithSnapPoints(start + amount, total);
++    layout->rows = static_cast<double>(GridExtent(total, ratio)) / total;
++    InvalidateLayout();
++    if (done) {
++      layout->Save();
++    }
++  } else if (tab && tab->IsSplit()) {
 +    const double ratio = CalculateRatioWithSnapPoints(start + amount, total);
 +    browsr::SplitRows::Set(page, *tab->GetSplit(),
 +                           static_cast<double>(GridExtent(total, ratio)) / total);
@@ -886,7 +1334,7 @@ index 3927e35..b00bd65 100644
  void MultiContentsView::OnResize(int resize_amount, bool done_resizing) {
    if (!initial_start_size_on_resize_.has_value()) {
      initial_start_size_on_resize_ = std::make_optional(
-@@ -446,8 +528,13 @@ void MultiContentsView::OnResize(int resize_amount, bool done_resizing) {
+@@ -446,8 +539,13 @@ void MultiContentsView::OnResize(int resize_amount, bool done_resizing) {
  
    // If new_start_size is within the snap point sizes, update to the snap
    // point.
@@ -902,7 +1350,7 @@ index 3927e35..b00bd65 100644
  
    if (done_resizing) {
      initial_start_size_on_resize_ = std::nullopt;
-@@ -479,7 +566,7 @@ void MultiContentsView::OnWebContentsFocused(views::WebView* web_view) {
+@@ -479,7 +577,7 @@ void MultiContentsView::OnWebContentsFocused(views::WebView* web_view) {
    if (IsInSplitView()) {
      // Check whether the widget is visible as otherwise during browser hide,
      // inactive web contents gets focus. See crbug.com/419335827
@@ -911,7 +1359,7 @@ index 3927e35..b00bd65 100644
          GetWidget()->IsVisible()) {
        delegate_->WebContentsFocused(web_view->web_contents());
      }
-@@ -491,10 +578,10 @@ void MultiContentsView::OnActorOverlayFocused(views::WebView* web_view) {
+@@ -491,10 +589,10 @@ void MultiContentsView::OnActorOverlayFocused(views::WebView* web_view) {
      for (auto& contents_container_view : contents_container_views_) {
        if (contents_container_view->actor_overlay_web_view() &&
            contents_container_view->actor_overlay_web_view() == web_view &&
@@ -924,7 +1372,7 @@ index 3927e35..b00bd65 100644
        }
      }
    }
-@@ -505,10 +592,10 @@ void MultiContentsView::OnNtpFooterFocused(views::WebView* web_view) {
+@@ -505,10 +603,10 @@ void MultiContentsView::OnNtpFooterFocused(views::WebView* web_view) {
      for (auto& contents_container_view : contents_container_views_) {
        if (contents_container_view->new_tab_footer_view() &&
            contents_container_view->new_tab_footer_view() == web_view &&
@@ -937,7 +1385,7 @@ index 3927e35..b00bd65 100644
        }
      }
    }
-@@ -518,7 +605,7 @@ void MultiContentsView::OnReadAnythingOverlayFocused(
+@@ -518,7 +616,7 @@ void MultiContentsView::OnReadAnythingOverlayFocused(
      ContentsContainerView* container,
      views::WebView* web_view) {
    if (IsInSplitView() && GetWidget()->IsVisible()) {
@@ -946,7 +1394,7 @@ index 3927e35..b00bd65 100644
        delegate_->WebContentsFocused(container->contents_view()->web_contents());
      }
    }
-@@ -575,6 +662,39 @@ views::ProposedLayout MultiContentsView::CalculateProposedLayout(
+@@ -575,6 +673,39 @@ views::ProposedLayout MultiContentsView::CalculateProposedLayout(
      }
  #endif
    }
@@ -986,7 +1434,7 @@ index 3927e35..b00bd65 100644
    ViewSizes sizes = GetViewSizes(available_space);
  
    gfx::Rect start_rect, resize_rect, end_rect;
-@@ -611,7 +731,7 @@ views::ProposedLayout MultiContentsView::CalculateProposedLayout(
+@@ -611,7 +742,7 @@ views::ProposedLayout MultiContentsView::CalculateProposedLayout(
  }
  
  void MultiContentsView::BeforeApplyLayout(const views::ProposedLayout& layout) {
@@ -1031,18 +1479,62 @@ index e39f000..5f28d3d 100644
    // The views that are shown for entering split view. E.g., this is shown when
    // the user drags a link to the edge of the contents view.
 diff --git a/chrome/browser/ui/views/frame/multi_contents_view_delegate.cc b/chrome/browser/ui/views/frame/multi_contents_view_delegate.cc
-index f0eff4a..4f9a6f5 100644
+index f0eff4a..09f2713 100644
 --- a/chrome/browser/ui/views/frame/multi_contents_view_delegate.cc
 +++ b/chrome/browser/ui/views/frame/multi_contents_view_delegate.cc
-@@ -3,6 +3,7 @@
+@@ -2,7 +2,9 @@
+ // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
++#include "chrome/browser/ui/tabs/browsr_pane_layout.h"
  #include "chrome/browser/ui/views/frame/multi_contents_view_delegate.h"
 +#include "chrome/browser/ui/tabs/browsr_split_rows.h"
  
  #include "chrome/browser/sessions/session_service.h"
  #include "chrome/browser/sessions/session_service_factory.h"
-@@ -81,10 +82,17 @@ void MultiContentsViewDelegateImpl::ResizeWebContents(double start_ratio,
+@@ -33,6 +35,13 @@ void MultiContentsViewDelegateImpl::WebContentsFocused(
+     content::WebContents* web_contents) {
+   const tabs::TabInterface* tab =
+       tabs::TabInterface::MaybeGetFromContents(web_contents);
++  if (auto layout = browsr::PaneLayout::Get(tab)) {
++    auto* active = tab_strip_model_->GetActiveTab();
++    if (active != tab && browsr::PaneLayout::Get(active) == layout) {
++      tab_strip_model_->ActivateTabAt(tab_strip_model_->GetIndexOfTab(tab));
++    }
++    return;
++  }
+   if (!tab || !tab->IsSplit()) {
+     return;
+   }
+@@ -52,6 +61,12 @@ void MultiContentsViewDelegateImpl::WebContentsFocused(
+ }
+ 
+ void MultiContentsViewDelegateImpl::ReverseWebContents() {
++  if (auto layout = browsr::PaneLayout::Get(tab_strip_model_->GetActiveTab())) {
++    layout->Detach();
++    std::ranges::reverse(layout->order);
++    browsr::PaneLayout::Attach(layout);
++    return;
++  }
+   const int active_index = tab_strip_model_->active_index();
+ 
+   const std::optional<split_tabs::SplitTabId> split_tab_id =
+@@ -63,6 +78,14 @@ void MultiContentsViewDelegateImpl::ReverseWebContents() {
+ 
+ void MultiContentsViewDelegateImpl::ResizeWebContents(double start_ratio,
+                                                       bool done_resizing) {
++  if (auto layout = browsr::PaneLayout::Get(tab_strip_model_->GetActiveTab())) {
++    layout->visual.set_split_ratio(start_ratio);
++    layout->Show();
++    if (done_resizing) {
++      layout->Save();
++    }
++    return;
++  }
+   const std::optional<split_tabs::SplitTabId> split_tab_id =
+       tab_strip_model_->GetActiveTab()->GetSplit();
+ 
+@@ -81,10 +104,17 @@ void MultiContentsViewDelegateImpl::ResizeWebContents(double start_ratio,
        return;
      }
  
@@ -1153,10 +1645,18 @@ index 4385980..0f10be5 100644
             static_cast<int>(
                 GetLayoutConstant(LayoutConstant::kVerticalTabMinWidth) *
 diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
-index 8e25bfd..dbff806 100644
+index 8e25bfd..72d213c 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
-@@ -47,6 +47,17 @@
+@@ -2,6 +2,7 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++#include "chrome/browser/ui/tabs/browsr_pane_layout.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_view.h"
+ 
+ #include "base/base64.h"
+@@ -47,6 +48,17 @@
  #include "chrome/browser/ui/tabs/tab_data.h"
  #include "chrome/browser/ui/tabs/tab_enums.h"
  #include "chrome/browser/ui/tabs/tab_muted_utils.h"
@@ -1174,7 +1674,7 @@ index 8e25bfd..dbff806 100644
  #include "chrome/browser/ui/tabs/tab_strip_model.h"
  #include "chrome/browser/ui/tabs/tab_style.h"
  #include "chrome/browser/ui/tabs/vertical_tab_strip_state.h"
-@@ -118,7 +129,140 @@
+@@ -118,7 +130,123 @@
  #include "ui/views/view_class_properties.h"
  #include "ui/views/view_utils.h"
  
@@ -1205,15 +1705,17 @@ index 8e25bfd..dbff806 100644
 +    return;
 +  }
 +  auto* model = view->browser()->GetTabStripModel();
-+  if (!model->GetActiveTab() || model->GetActiveTab()->GetSplit() != id ||
-+      source->IsSplit() || IsVacancy(source)) {
++  auto* active = model->GetActiveTab();
++  auto linked = browsr::PaneLayout::Get(active);
++  if (!active || (linked ? linked->id != id : active->GetSplit() != id) ||
++      browsr::PaneLayout::Includes(source) || IsVacancy(source)) {
 +    return;
 +  }
-+  const auto* data = model->GetSplitData(id);
-+  const auto members = data->ListTabs();
-+  const auto visual = *data->visual_data();
++  const auto* data = linked ? nullptr : model->GetSplitData(id);
++  const auto members = linked ? linked->Members() : data->ListTabs();
++  const auto visual = linked ? linked->visual : *data->visual_data();
 +  const auto* rows = browsr::SplitRows::Get(members.front()->GetContents(), id);
-+  const double height = rows ? rows->ratio : 0.5;
++  const double height = linked ? linked->rows : (rows ? rows->ratio : 0.5);
 +  for (auto* empty : members) {
 +    auto* pane = view->multi_contents_view()->GetContentsContainerViewFor(
 +        empty->GetContents());
@@ -1227,20 +1729,21 @@ index 8e25bfd..dbff806 100644
 +    if (from == TabStripModel::kNoTab || slot == TabStripModel::kNoTab) {
 +      return;
 +    }
-+    const int offset = slot - model->GetIndexOfTab(members.front());
-+    // A native split has one parent. Keep an organized source in its
-+    // existing collection, including when it is the group's only member.
-+    const bool keep_source = source->IsPinned() || source->GetGroup().has_value();
-+    const auto* owner = keep_source ? source : empty;
-+    const auto group = owner->GetGroup();
-+    const bool pinned = owner->IsPinned();
++    const bool independent = linked || source->IsPinned() != empty->IsPinned() ||
++                             source->GetGroup() != empty->GetGroup();
++    const int first = model->GetIndexOfTab(members.front()) - (from < slot);
++    const auto group = empty->GetGroup();
 +    auto incoming = model->GetTabAtIndex(from)->GetHandle();
 +    std::vector<tabs::TabHandle> order;
 +    for (auto* member : members) {
 +      order.push_back(member == empty ? incoming : member->GetHandle());
 +    }
 +    auto vacancy = empty->GetHandle();
-+    model->RemoveSplit(id);
++    if (linked) {
++      linked->Detach();
++    } else {
++      model->RemoveSplit(id);
++    }
 +    if (!vacancy.Get() || model->GetIndexOfTab(vacancy.Get()) != slot ||
 +        !IsVacancy(vacancy.Get())) {
 +      return;
@@ -1255,43 +1758,23 @@ index 8e25bfd..dbff806 100644
 +    if (model->GetIndexOfTab(vacancy.Get()) != TabStripModel::kNoTab) {
 +      return;
 +    }
-+    if (keep_source) {
-+      std::vector<int> siblings;
-+      for (auto handle : order) {
-+        if (handle == incoming) {
-+          continue;
-+        }
-+        const int index = model->GetIndexOfTab(handle.Get());
-+        if (index == TabStripModel::kNoTab) {
-+          return;
-+        }
-+        if (pinned && !handle.Get()->IsPinned()) {
-+          model->SetTabPinned(index, true);
-+        } else if (group && handle.Get()->GetGroup() != group) {
-+          siblings.push_back(index);
-+        }
-+      }
-+      if (!siblings.empty()) {
-+        model->AddToExistingGroup(siblings, *group, /*add_to_end=*/true);
-+      }
-+    }
-+
-+    int index = model->GetIndexOfTab(incoming.Get());
++    const int index = model->GetIndexOfTab(incoming.Get());
 +    if (index == TabStripModel::kNoTab) {
 +      return;
 +    }
-+    if (incoming.Get()->IsPinned() != pinned) {
-+      index = model->SetTabPinned(index, pinned);
-+    }
-+    // Pinning and grouping can move the entire run. Resolve its current
-+    // position by identity before inserting the source at the vacant offset.
-+    const int start = model->GetIndexOfTab(order[offset == 0 ? 1 : 0].Get());
-+    if (start == TabStripModel::kNoTab) {
++    if (independent) {
++      // Native splits require a shared sidebar parent. Keep every tab in
++      // place and bind only the content views across collection boundaries.
++      auto layout = std::make_shared<browsr::PaneLayout>();
++      layout->order = std::move(order);
++      layout->visual = visual;
++      layout->rows = height;
++      model->ActivateTabAt(index);
++      browsr::PaneLayout::Attach(layout);
 +      return;
 +    }
-+    const int first = start - (index < start);
-+    const int destination = first + offset;
-+    if (index != destination || incoming.Get()->GetGroup() != group) {
++    const int destination = slot - (from < slot);
++    if (index != destination) {
 +      model->MoveWebContentsAt(index, destination, true, group);
 +    }
 +    std::vector<int> indices;
@@ -1315,7 +1798,7 @@ index 8e25bfd..dbff806 100644
  constexpr int kFocusRingInset = 0.0f;
  
  class TabHighlightPathGenerator : public views::HighlightPathGenerator {
-@@ -703,6 +847,22 @@ bool TabView::OnMousePressed(const ui::MouseEvent& event) {
+@@ -703,6 +831,24 @@ bool TabView::OnMousePressed(const ui::MouseEvent& event) {
    RecordMousePressedInTab();
    UpdateHoverCard(nullptr, HoverCardUpdateType::kEvent);
  
@@ -1323,11 +1806,13 @@ index 8e25bfd..dbff806 100644
 +  if (orientation_ == TabStripOrientation::kVertical && !selected_ &&
 +      event.IsOnlyLeftMouseButton() && !event.IsShiftDown() &&
 +      !IsSelectionModifierDown(event) && !event.IsAltDown() &&
-+      !GetTabInterface()->IsSplit()) {
++      !browsr::PaneLayout::Includes(GetTabInterface())) {
 +    auto* model = GetTabInterface()->GetBrowserWindowInterface()->GetTabStripModel();
-+    if (auto* active = model->GetActiveTab(); active && active->IsSplit()) {
-+      const auto id = *active->GetSplit();
-+      if (std::ranges::any_of(model->GetSplitData(id)->ListTabs(), IsVacancy)) {
++    if (auto* active = model->GetActiveTab(); browsr::PaneLayout::Includes(active)) {
++      auto linked = browsr::PaneLayout::Get(active);
++      const auto id = linked ? linked->id : *active->GetSplit();
++      const auto members = linked ? linked->Members() : model->GetSplitData(id)->ListTabs();
++      if (std::ranges::any_of(members, IsVacancy)) {
 +        SetProperty(kPanePress, std::make_unique<BrowsrPanePress>(
 +                                    BrowsrPanePress{event, id}));
 +        return true;
@@ -1338,7 +1823,7 @@ index 8e25bfd..dbff806 100644
    // Capture the selection model before selection changes.
    const ui::ListSelectionModel original_selection_model =
        controller->GetSelectionModel();
-@@ -747,6 +907,21 @@ bool TabView::OnMousePressed(const ui::MouseEvent& event) {
+@@ -747,6 +893,21 @@ bool TabView::OnMousePressed(const ui::MouseEvent& event) {
  }
  
  void TabView::OnMouseReleased(const ui::MouseEvent& event) {
@@ -1360,7 +1845,7 @@ index 8e25bfd..dbff806 100644
    CHECK(collection_node_);
  
    auto* controller = collection_node_->GetController();
-@@ -829,6 +1004,37 @@ void TabView::OnMouseExited(const ui::MouseEvent& event) {
+@@ -829,6 +990,37 @@ void TabView::OnMouseExited(const ui::MouseEvent& event) {
  }
  
  bool TabView::OnMouseDragged(const ui::MouseEvent& event) {
@@ -1448,10 +1933,18 @@ index 05f5ffe..e8ab986 100644
  
    if (const std::optional<tab_groups::TabGroupId> group = tab->GetGroup()) {
 diff --git a/chrome/browser/ui/views/toolbar/split_tabs_button.cc b/chrome/browser/ui/views/toolbar/split_tabs_button.cc
-index a15b160..029051d 100644
+index a15b160..347823e 100644
 --- a/chrome/browser/ui/views/toolbar/split_tabs_button.cc
 +++ b/chrome/browser/ui/views/toolbar/split_tabs_button.cc
-@@ -86,9 +86,6 @@ SplitTabsToolbarButton::SplitTabsToolbarButton(BrowserWindowInterface* browser)
+@@ -2,6 +2,7 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++#include "chrome/browser/ui/tabs/browsr_pane_layout.h"
+ #include "chrome/browser/ui/views/toolbar/split_tabs_button.h"
+ 
+ #include <memory>
+@@ -86,9 +87,6 @@ SplitTabsToolbarButton::SplitTabsToolbarButton(BrowserWindowInterface* browser)
    status_indicator_->SetColorId(kColorToolbarActionItemEngaged,
                                  kColorToolbarButtonIconInactive);
    UpdateButtonVisibility();
@@ -1461,7 +1954,17 @@ index a15b160..029051d 100644
    browser->GetTabStripModel()->AddObserver(this);
  }
  
-@@ -178,6 +175,9 @@ void SplitTabsToolbarButton::ButtonPressed(const ui::Event& event) {
+@@ -160,7 +158,8 @@ bool SplitTabsToolbarButton::IsActiveTabInSplit() {
+ }
+ 
+ void SplitTabsToolbarButton::ButtonPressed(const ui::Event& event) {
+-  if (IsActiveTabInSplit()) {
++  auto layout = browsr::PaneLayout::Get(browser_->GetTabStripModel()->GetActiveTab());
++  if (IsActiveTabInSplit() && !layout) {
+     if (menu_runner_ && menu_runner_->IsRunning()) {
+       menu_runner_->Cancel();
+       return;
+@@ -178,6 +177,9 @@ void SplitTabsToolbarButton::ButtonPressed(const ui::Event& event) {
      menu_runner_.reset();
      menu_model_adapter_.reset();
  
@@ -1471,7 +1974,50 @@ index a15b160..029051d 100644
      menu_model_adapter_ =
          std::make_unique<views::MenuModelAdapter>(split_tab_menu_.get());
      std::unique_ptr<views::MenuItemView> root =
-@@ -307,6 +307,11 @@ void SplitTabsToolbarButton::UpdateAccessibilityLabel(bool is_enabled) {
+@@ -200,14 +202,21 @@ void SplitTabsToolbarButton::ButtonPressed(const ui::Event& event) {
+     menu_model_adapter_.reset();
+     add_split_menu_ = std::make_unique<ui::SimpleMenuModel>(this);
+     add_split_menu_->AddTitle(u"Split View Controls Menu");
+-    add_split_menu_->AddItemWithIcon(0, u"Add Right Split", ui::ImageModel::FromVectorIcon(kBrowsrSplitAddRightIcon, ui::kColorMenuIcon, 16));
+-    add_split_menu_->AddItemWithIcon(1, u"Add Left Split", ui::ImageModel::FromVectorIcon(kBrowsrSplitAddLeftIcon, ui::kColorMenuIcon, 16));
+-    add_split_menu_->AddItemWithIcon(2, u"Add Top Split", ui::ImageModel::FromVectorIcon(kBrowsrSplitAddTopIcon, ui::kColorMenuIcon, 16));
+-    add_split_menu_->AddItemWithIcon(3, u"Add Bottom Split", ui::ImageModel::FromVectorIcon(kBrowsrSplitAddBottomIcon, ui::kColorMenuIcon, 16));
+-    add_split_menu_->SetElementIdentifierAt(1, kAddRightSplit);
+-    add_split_menu_->SetElementIdentifierAt(2, kAddLeftSplit);
+-    add_split_menu_->SetElementIdentifierAt(3, kAddTopSplit);
+-    add_split_menu_->SetElementIdentifierAt(4, kAddBottomSplit);
++    if (layout) {
++      if (layout->order.size() < 4) {
++        add_split_menu_->AddItem(0, u"Add pane");
++      }
++      add_split_menu_->AddItem(4, u"Separate tabs");
++    } else {
++      add_split_menu_->AddItemWithIcon(0, u"Add Right Split", ui::ImageModel::FromVectorIcon(kBrowsrSplitAddRightIcon, ui::kColorMenuIcon, 16));
++      add_split_menu_->AddItemWithIcon(1, u"Add Left Split", ui::ImageModel::FromVectorIcon(kBrowsrSplitAddLeftIcon, ui::kColorMenuIcon, 16));
++      add_split_menu_->AddItemWithIcon(2, u"Add Top Split", ui::ImageModel::FromVectorIcon(kBrowsrSplitAddTopIcon, ui::kColorMenuIcon, 16));
++      add_split_menu_->AddItemWithIcon(3, u"Add Bottom Split", ui::ImageModel::FromVectorIcon(kBrowsrSplitAddBottomIcon, ui::kColorMenuIcon, 16));
++      add_split_menu_->SetElementIdentifierAt(1, kAddRightSplit);
++      add_split_menu_->SetElementIdentifierAt(2, kAddLeftSplit);
++      add_split_menu_->SetElementIdentifierAt(3, kAddTopSplit);
++      add_split_menu_->SetElementIdentifierAt(4, kAddBottomSplit);
++    }
+     menu_model_adapter_ = std::make_unique<views::MenuModelAdapter>(add_split_menu_.get());
+     auto root = menu_model_adapter_->CreateMenu();
+     root->SetSubmenuId(menu_identifier());
+@@ -224,6 +233,12 @@ void SplitTabsToolbarButton::ButtonPressed(const ui::Event& event) {
+ }
+ 
+ void SplitTabsToolbarButton::ExecuteCommand(int command_id, int event_flags) {
++  if (command_id == 4) {
++    if (auto layout = browsr::PaneLayout::Get(browser_->GetTabStripModel()->GetActiveTab())) {
++      layout->Detach();
++    }
++    return;
++  }
+   if (command_id >= 0 && command_id < 4) {
+     browsr::AddSplit(browser_, static_cast<browsr::SplitDirection>(command_id),
+                      split_tabs::SplitTabCreatedSource::kToolbarButton);
+@@ -307,6 +322,11 @@ void SplitTabsToolbarButton::UpdateAccessibilityLabel(bool is_enabled) {
      CHECK(active_tab);
      std::optional<split_tabs::SplitTabId> split_tab_id = active_tab->GetSplit();
      CHECK(split_tab_id.has_value());
