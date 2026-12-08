@@ -65,7 +65,9 @@ execFileSync('python',['-m','tools.arc_transfer', src, profile]);
 async function validateSession(importing) {
   const proc = spawn(path.resolve(browserExe), ['--user-data-dir=' + profile, '--remote-debugging-port=0',
     ...(privateSplit ? ['--enable-features=NetworkServiceInProcess2'] : []),
-    '--no-first-run','--no-default-browser-check',
+    '--no-first-run',
+      '--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding',
+      '--no-default-browser-check',
     ...(importing ? ['--browsr-import-workspace','--browsr-import-launcher','about:blank'] : [])], {stdio:'ignore'});
   const closed = once(proc,'exit');
   let socket;

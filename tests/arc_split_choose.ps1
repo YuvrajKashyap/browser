@@ -64,6 +64,8 @@ if ($ViaPalette) {
     [Windows.Forms.SendKeys]::SendWait('{ENTER}')
     return
 }
+. (Join-Path $PSScriptRoot 'focus_fixture_window.ps1')
+if (![BrowsrFixtureFocus]::Select($handle,$BrowserProcessId)) { throw 'Split fixture lost focus' }
 function items { return $window.FindAll($scope,[System.Windows.Automation.Condition]::TrueCondition) }
 $button=$null
 for($i=0;$i -lt 30 -and !$button;$i++){ $button=items | Where-Object {$_.Current.Name -eq 'Open tab in split view'} | Select-Object -First 1; if(!$button){Start-Sleep -Milliseconds 500} }

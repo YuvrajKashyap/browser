@@ -124,6 +124,11 @@ $value=$uia::FocusedElement.GetCurrentPattern([System.Windows.Automation.ValuePa
 if ($value -notmatch '/AnchorHome$') { throw 'Ctrl+L did not prefill the current address' }
 Tap 27
 Expect-Page 'AnchorHome'
+[void](Wait-Until {
+    $focused = $uia::FocusedElement
+    $focused -and $focused.Current.ProcessId -eq $BrowserProcessId -and
+        $focused.Current.ControlType -ne $types::Edit
+} 'Escape did not return focus from the address editor')
 Chord 84
 [void](Wait-Until { $uia::FocusedElement.Current.ControlType -eq $types::Edit } 'Ctrl+T did not focus the command field')
 $fieldBox=$uia::FocusedElement.Current.BoundingRectangle

@@ -20,7 +20,9 @@ async function connect(url) {
 const server=http.createServer((request,response)=>{response.writeHead(200,{'content-type':'text/html'});response.end('<title>Everyday shortcut fixture</title><p>needleword</p>');});
 server.listen(0,'127.0.0.1',async()=>{
  const base='http://127.0.0.1:'+server.address().port, profile=fs.mkdtempSync(path.join(scratch,'browsr-everyday-'));
- const child=spawn(exe,['--user-data-dir='+profile,'--no-first-run','--no-default-browser-check','--force-renderer-accessibility','--remote-debugging-port=0',base],{stdio:'ignore'});
+ const child=spawn(exe,['--user-data-dir='+profile,'--no-first-run',
+   '--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding',
+   '--no-default-browser-check','--force-renderer-accessibility','--remote-debugging-port=0',base],{stdio:'ignore'});
  let browser,page;
  const act=action=>execFileSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File','tests/arc_everyday_keys_input.ps1','-BrowserProcessId',String(child.pid),'-Action',action],{stdio:'inherit',timeout:20000});
  try {

@@ -64,6 +64,7 @@ def main():
                             ("Restore", ["--restore-last-session"])):
             process = subprocess.Popen([str(args.executable), "--user-data-dir=" + str(profile),
                                         "--remote-debugging-port=0", "--force-renderer-accessibility", "--no-first-run",
+                                          "--disable-features=CalculateNativeWinOcclusion", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
                                         "--disable-background-mode", "--no-default-browser-check", *flags])
             try:
                 subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",

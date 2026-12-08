@@ -54,7 +54,9 @@ function archivedItems(value, url) {
 
 async function seedDestination(profile, base) {
   const child = spawn(executable, ['--user-data-dir=' + profile, '--profile-directory=Profile 1',
-    '--no-first-run','--no-default-browser-check','--disable-background-mode','--disable-background-networking',
+    '--disable-background-timer-throttling','--no-first-run',
+      '--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding',
+      '--no-default-browser-check','--disable-background-mode','--disable-background-networking',
     '--disable-component-update','--remote-debugging-port=0','--headless',base + '/seed'],
     {stdio:'ignore'});
   let browser, page;
@@ -97,7 +99,8 @@ async function seedDestination(profile, base) {
 async function checkDirection(base, direction) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'browsr-direction-'));
   const destination = profileMove ? await seedDestination(profile,base) : null;
-  const process = spawn(executable, ['--user-data-dir=' + profile, '--no-first-run',
+  const process = spawn(executable, ['--user-data-dir=' + profile, '--disable-background-timer-throttling','--no-first-run',
+    '--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding',
     ...(profileMove ? ['--profile-directory=Default'] : []),
     ...(privateMenu ? ['--enable-features=NetworkServiceInProcess2'] : []),
     '--no-default-browser-check', '--remote-debugging-port=0', '--start-maximized',

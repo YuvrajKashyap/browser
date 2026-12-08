@@ -131,6 +131,8 @@ def main():
         proc = subprocess.Popen([str(args.executable), "--user-data-dir="+str(root),
                                  *(["--enable-features=NetworkServiceInProcess2"] if args.private_mru else []),
                                  "--force-renderer-accessibility", "--no-first-run", "--no-default-browser-check",
+                                 "--disable-features=CalculateNativeWinOcclusion",
+                                 "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
                                  "--disable-background-mode", "--disable-background-networking",
                                  "--browsr-import-workspace", "--browsr-import-launcher", "about:blank"])
         try:

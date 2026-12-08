@@ -69,7 +69,9 @@ const child = spawn(path.resolve(exe), ['--user-data-dir=' + profile, '--remote-
   ...(privateDesktop ? ['--enable-features=NetworkServiceInProcess2'] : []),
   ...(highContrast ? ['--force-high-contrast'] : []),
   ...(redirectsOnly ? ['--headless'] : []),
-  '--no-first-run', '--disable-background-mode', '--no-default-browser-check', '--force-renderer-accessibility', '--browsr-import-workspace', '--browsr-import-launcher', 'about:blank'],
+  '--disable-background-timer-throttling','--window-size=1500,850','--no-first-run',
+    '--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding',
+    '--disable-background-mode', '--no-default-browser-check', '--force-renderer-accessibility', '--browsr-import-workspace', '--browsr-import-launcher', 'about:blank'],
   {stdio: trace ? ['ignore', 'ignore', 'inherit'] : 'ignore', env: process.env});
 const closed = once(child, 'exit');
 const sockets = [];
