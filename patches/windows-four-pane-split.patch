@@ -1152,6 +1152,213 @@ index 4385980..0f10be5 100644
         size_bounds.width().value() >=
             static_cast<int>(
                 GetLayoutConstant(LayoutConstant::kVerticalTabMinWidth) *
+diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
+index 8e25bfd..95a4abf 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
+@@ -47,6 +47,16 @@
+ #include "chrome/browser/ui/tabs/tab_data.h"
+ #include "chrome/browser/ui/tabs/tab_enums.h"
+ #include "chrome/browser/ui/tabs/tab_muted_utils.h"
++#include "chrome/browser/ui/tabs/browsr_empty_pane.h"
++#include "chrome/browser/ui/tabs/browsr_split_rows.h"
++#include "chrome/browser/ui/tabs/tab_enums.h"
++#include "chrome/browser/ui/views/frame/browser_view.h"
++#include "chrome/browser/ui/views/frame/contents_container_view.h"
++#include "chrome/browser/ui/views/frame/multi_contents_view.h"
++#include "components/tabs/public/split_tab_data.h"
++#include "ui/base/class_property.h"
++#include "ui/base/cursor/cursor.h"
++#include "ui/base/cursor/mojom/cursor_type.mojom-shared.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/tabs/tab_style.h"
+ #include "chrome/browser/ui/tabs/vertical_tab_strip_state.h"
+@@ -118,7 +128,102 @@
+ #include "ui/views/view_class_properties.h"
+ #include "ui/views/view_utils.h"
+ 
++// Keep the current split on screen until the gesture resolves to a click,
++// a normal strip drag, or a drop into one of its empty panes.
++struct BrowsrPanePress {
++  ui::MouseEvent press;
++  split_tabs::SplitTabId split;
++  bool dragging = false;
++};
++
++DEFINE_UI_CLASS_PROPERTY_TYPE(BrowsrPanePress*)
++
+ namespace {
++
++DEFINE_OWNED_UI_CLASS_PROPERTY_KEY(BrowsrPanePress, kPanePress)
++
++bool IsVacancy(const tabs::TabInterface* tab) {
++  return browsr::IsEmptyPane(tab->GetContents()->GetVisibleURL());
++}
++
++void DropIntoPane(const tabs::TabInterface* source,
++                  split_tabs::SplitTabId id,
++                  const gfx::Point& screen) {
++  auto* window = source->GetBrowserWindowInterface();
++  auto* view = BrowserView::GetBrowserViewForBrowser(window);
++  if (!view || !view->multi_contents_view()) {
++    return;
++  }
++  auto* model = view->browser()->GetTabStripModel();
++  if (!model->GetActiveTab() || model->GetActiveTab()->GetSplit() != id ||
++      source->IsSplit() || IsVacancy(source)) {
++    return;
++  }
++  const auto* data = model->GetSplitData(id);
++  const auto members = data->ListTabs();
++  const auto visual = *data->visual_data();
++  const auto* rows = browsr::SplitRows::Get(members.front()->GetContents(), id);
++  const double height = rows ? rows->ratio : 0.5;
++  for (auto* empty : members) {
++    auto* pane = view->multi_contents_view()->GetContentsContainerViewFor(
++        empty->GetContents());
++    if (!IsVacancy(empty) || !pane || !pane->IsDrawn() ||
++        !pane->GetBoundsInScreen().Contains(screen)) {
++      continue;
++    }
++    // Move the live tab, preserving its renderer, navigation stack and state.
++    const int from = model->GetIndexOfTab(source);
++    const int slot = model->GetIndexOfTab(empty);
++    if (from == TabStripModel::kNoTab || slot == TabStripModel::kNoTab) {
++      return;
++    }
++    const int first = model->GetIndexOfTab(members.front()) - (from < slot);
++    const auto group = empty->GetGroup();
++    const bool pinned = empty->IsPinned();
++    auto incoming = model->GetTabAtIndex(from)->GetHandle();
++    std::vector<tabs::TabHandle> order;
++    for (auto* member : members) {
++      order.push_back(member == empty ? incoming : member->GetHandle());
++    }
++    auto vacancy = empty->GetHandle();
++    model->RemoveSplit(id);
++    if (!vacancy.Get() || model->GetIndexOfTab(vacancy.Get()) != slot ||
++        !IsVacancy(vacancy.Get())) {
++      return;
++    }
++    model->CloseWebContentsAt(slot, TabCloseTypes::CLOSE_USER_GESTURE);
++    if (model->GetIndexOfTab(vacancy.Get()) != TabStripModel::kNoTab) {
++      return;
++    }
++    int index = model->GetIndexOfTab(incoming.Get());
++    if (index == TabStripModel::kNoTab) {
++      return;
++    }
++    if (incoming.Get()->IsPinned() != pinned) {
++      index = model->SetTabPinned(index, pinned);
++    }
++    const int destination = slot - (from < slot);
++    if (index != destination || incoming.Get()->GetGroup() != group) {
++      model->MoveWebContentsAt(index, destination, true, group);
++    }
++    std::vector<int> indices;
++    for (auto handle : order) {
++      const int next = first + static_cast<int>(indices.size());
++      if (!handle.Get() || model->GetIndexOfTab(handle.Get()) != next) {
++        return;
++      }
++      indices.push_back(next);
++    }
++    if (indices.size() > 2) {
++      browsr::SplitRows::Set(model->GetWebContentsAt(first), id, height);
++    }
++    model->RestoreSplit(id, indices, visual);
++    model->ActivateTabAt(destination);
++    return;
++  }
++}
++
++
+ constexpr int kFocusRingInset = 0.0f;
+ 
+ class TabHighlightPathGenerator : public views::HighlightPathGenerator {
+@@ -703,6 +808,22 @@ bool TabView::OnMousePressed(const ui::MouseEvent& event) {
+   RecordMousePressedInTab();
+   UpdateHoverCard(nullptr, HoverCardUpdateType::kEvent);
+ 
++  ClearProperty(kPanePress);
++  if (orientation_ == TabStripOrientation::kVertical && !selected_ &&
++      event.IsOnlyLeftMouseButton() && !event.IsShiftDown() &&
++      !IsSelectionModifierDown(event) && !event.IsAltDown() &&
++      !GetTabInterface()->IsSplit()) {
++    auto* model = GetTabInterface()->GetBrowserWindowInterface()->GetTabStripModel();
++    if (auto* active = model->GetActiveTab(); active && active->IsSplit()) {
++      const auto id = *active->GetSplit();
++      if (std::ranges::any_of(model->GetSplitData(id)->ListTabs(), IsVacancy)) {
++        SetProperty(kPanePress, std::make_unique<BrowsrPanePress>(
++                                    BrowsrPanePress{event, id}));
++        return true;
++      }
++    }
++  }
++
+   // Capture the selection model before selection changes.
+   const ui::ListSelectionModel original_selection_model =
+       controller->GetSelectionModel();
+@@ -747,6 +868,21 @@ bool TabView::OnMousePressed(const ui::MouseEvent& event) {
+ }
+ 
+ void TabView::OnMouseReleased(const ui::MouseEvent& event) {
++  if (auto* pending = GetProperty(kPanePress)) {
++    const auto id = pending->split;
++    // A fast release can arrive without an intermediate drag event.
++    const bool dragging = pending->dragging ||
++        ExceededDragThreshold(event.location() - pending->press.location());
++    ClearProperty(kPanePress);
++    if (dragging) {
++      pressed_pin_icon_ = false;
++      if (event.IsOnlyLeftMouseButton() && GetTabInterface()) {
++        DropIntoPane(GetTabInterface(), id, GetBoundsInScreen().origin() +
++                                               event.location().OffsetFromOrigin());
++      }
++      return;
++    }
++  }
+   CHECK(collection_node_);
+ 
+   auto* controller = collection_node_->GetController();
+@@ -829,6 +965,37 @@ void TabView::OnMouseExited(const ui::MouseEvent& event) {
+ }
+ 
+ bool TabView::OnMouseDragged(const ui::MouseEvent& event) {
++  if (auto* pending = GetProperty(kPanePress); pending && collection_node_) {
++    const auto delta = event.location() - pending->press.location();
++    if (pending->dragging) {
++      GetWidget()->SetCursor(ui::Cursor(ui::mojom::CursorType::kGrabbing));
++      return true;
++    }
++    if (!ExceededDragThreshold(delta)) {
++      return true;
++    }
++    if (std::abs(delta.x()) * 2 >= std::abs(delta.y()) &&
++        (base::i18n::IsRTL() ? delta.x() < 0 : delta.x() > 0)) {
++      pending->dragging = true;
++      GetWidget()->SetCursor(ui::Cursor(ui::mojom::CursorType::kGrabbing));
++      return true;
++    }
++    // Vertical gestures keep the usual tab strip reorder behavior.
++    ui::MouseEvent press(pending->press);
++    ClearProperty(kPanePress);
++    auto* controller = collection_node_->GetController();
++    const auto selection = controller->GetSelectionModel();
++    auto self = weak_ptr_factory_.GetWeakPtr();
++    controller->SelectTab(GetTabInterface(), GetGestureDetail(press));
++    if (!self || !collection_node_) {
++      return true;
++    }
++    collection_node_->GetController()->GetDragHandler().InitializeDrag(
++        *collection_node_, selection, press);
++    if (!self) {
++      return true;
++    }
++  }
+   // Protect against key presses when the tab is animating out. Drag events may
+   // call this function after the node has been deleted.
+   if (!collection_node_) {
 diff --git a/chrome/browser/ui/views/tabs/tab.cc b/chrome/browser/ui/views/tabs/tab.cc
 index ab27182..39eec43 100644
 --- a/chrome/browser/ui/views/tabs/tab.cc

@@ -243,3 +243,7 @@ Run `python -m tests.private_desktop node tests/arc_split_smoke.cjs BROWSER EVID
 Windows build b565554f4765d032 passed all eight clean restart checks. The installed executable passed --vacancy --private-menu with Space artwork, refill, restart and successive four-to-three and three-to-two reflows. The build also passed --first-pane --private-menu for inactive top-left close, address entry and Ctrl+W. Private windows use a plain blank page.
 
 Installed Windows build 17a61712d22aaea9 passed --pair-close --private-menu for resized side-by-side and stacked pairs and --vacancy --private-menu from four panes through restart to one full-size tab. The fixture clicks the close button directly to exclude matching tooltip labels. Accessibility invocation alone was inconclusive.
+
+Drag a standalone tab from the same window's sidebar into an empty pane. Browsr moves the live tab into that slot, preserves the divider positions and focuses the dropped page. Dropping on an occupied pane leaves the split alone. The moved tab adopts the split's pin and group settings.
+
+Installed Windows build afc98a349939fae8 passed --drop --private-menu in tests/arc_split_smoke.cjs on a private fixture desktop. The test checked live JavaScript state, target IDs, unchanged pane sizes, occupied-pane rejection and subsequent two-step closes for four, three, side-by-side and stacked layouts. Pinned and grouped sources, touch and cross-window drags were not tested.

@@ -8,7 +8,8 @@ const { spawn, execFileSync } = require('node:child_process');
 const [executable, evidence] = process.argv.slice(2);
 const firstPane = process.argv.includes('--first-pane');
 const pairClose = process.argv.includes('--pair-close');
-const vacancy = pairClose || firstPane || process.argv.includes('--vacancy');
+const drop = process.argv.includes('--drop');
+const vacancy = drop || pairClose || firstPane || process.argv.includes('--vacancy');
 const grid = vacancy || process.argv.includes('--grid');
 const restart = process.argv.includes('--restart');
 const windowed = grid || restart || process.argv.includes('--windowed');
@@ -203,7 +204,8 @@ async function checkDirection(base, direction) {
         await checkRestart(2);
         if (direction === 'Bottom') return;
       }
-      for (const count of pairClose ? [] : [3, 4]) {
+      const onlyPair = pairClose || (drop && direction === 'Bottom');
+      for (const count of onlyPair ? [] : [3, 4]) {
         if (vacancy && privateMenu) input(process.pid, 'columns');
         choose('Grow');
         await delay(1200);
@@ -269,8 +271,9 @@ async function checkDirection(base, direction) {
         choose('Limit');
       }
       const list = async () => (await (await fetch(api + '/json/list')).json()).filter(t => t.type === 'page');
+      const dropFirst = drop && direction === 'Bottom';
       const closePane = async page => {
-        if (privateMenu) choose('ClosePane');
+        if (privateMenu) choose(dropFirst ? 'CloseTop' : 'ClosePane');
         else await browser.send('Target.closeTarget', {targetId:page.id});
         await delay(1200);
       };
@@ -282,7 +285,7 @@ async function checkDirection(base, direction) {
           })).result.value;
         } finally { client.ws.close(); }
       }
-      if (pairClose) {
+      if (onlyPair) {
         input(process.pid, direction === 'Bottom' ? 'rows' : 'columns');
       } else if (vacancy) {
         input(process.pid, 'columns');
@@ -321,9 +324,10 @@ async function checkDirection(base, direction) {
         console.log('PASS inactive first pane, address refill, Ctrl+W and reflow');
         return;
       }
-      for (const count of pairClose ? [2] : [4, 3, 2]) {
+      for (const count of onlyPair ? [2] : [4, 3, 2]) {
         const before = await list();
-        const closing = before.find(p => p.url === base + (count === 2 ? '/first-fallback' : '/pane-' + count));
+        const pathToClose = dropFirst ? '/left' : count === 2 ? '/first-fallback' : '/pane-' + count;
+        const closing = before.find(p => p.url === base + pathToClose);
         const sizes = await Promise.all(before.map(dimensions));
         await closePane(closing);
         let held = await list();
@@ -335,7 +339,42 @@ async function checkDirection(base, direction) {
             throw Error('First close changed a pane: ' + page.url);
           }
         }
-        if (vacancy && count === 4) {
+        if (drop) {
+          const {targetId} = await browser.send('Target.createTarget', {url:base+'/source', background:true});
+          await delay(1200);
+          const source = await connect((await list()).find(t => t.id === targetId).webSocketDebuggerUrl);
+          try {
+            await source.send('Runtime.evaluate', {expression:'window.dragMarker = 42'});
+            if (count === 4) {
+              choose('DropFirst');
+              await delay(500);
+              const unchanged = await list();
+              if (unchanged.length !== count + 1 || !held.every(t => unchanged.some(u => u.id === t.id)) ||
+                  (await dimensions(blank))[0]) {
+                throw Error('Drop on a filled pane disturbed the split');
+              }
+              console.log('PASS occupied pane rejected drop');
+            }
+            choose(dropFirst ? 'DropTop' : 'Drop');
+            await delay(1300);
+            held = await list();
+            const marker = await source.send('Runtime.evaluate', {expression:'window.dragMarker'});
+            if (marker.result.value !== 42 || held.length !== count || held.some(t => t.id === blank.id)) {
+              throw Error('Drop did not move live tab ' + JSON.stringify(await Promise.all(held.map(async t => [t.url, await dimensions(t)]))));
+            }
+            for (const [i,old] of before.entries()) {
+              const page = held.find(t => t.id === (old.id === closing.id ? targetId : old.id));
+              if (!page || JSON.stringify(await dimensions(page)) !== JSON.stringify(sizes[i])) {
+                throw Error('Drop changed split geometry or tab identity');
+              }
+            }
+            console.log('PASS live sidebar drop', direction, count);
+            await closePane(held.find(t => t.id === targetId));
+            held = await list();
+            blank = held.find(t => t.url.includes('browsr-empty.html'));
+          } finally { source.ws.close(); }
+        }
+        if (vacancy && !drop && count === 4) {
           const client = await connect(blank.webSocketDebuggerUrl);
           try {
             const background = await client.send('Runtime.evaluate', {
@@ -487,14 +526,14 @@ async function checkDirection(base, direction) {
 const server = http.createServer((request, response) => {
   const first = request.url === '/left';
   response.writeHead(200, { 'Content-Type': 'text/html' });
-  response.end('<title>' + (first ? 'left' : 'first-fallback') + '</title><style>html{background:' +
+  response.end('<title>' + (request.url === '/source' ? 'DragSource' : first ? 'left' : 'first-fallback') + '</title><style>html{background:' +
     (first ? '#307888' : request.url === '/pane-3' ? '#5f50a0' :
       request.url === '/pane-4' ? '#4b9553' : '#b5794b') + '}</style>');
 });
 server.listen(0, '127.0.0.1', async () => {
   const base = 'http://127.0.0.1:' + server.address().port;
   try {
-    const directions = restart || rowMenu || pairClose ? ['Right', 'Bottom'] :
+    const directions = restart || rowMenu || pairClose || drop ? ['Right', 'Bottom'] :
       grid || profileMove ? ['Right'] : ['Right', 'Left', 'Top', 'Bottom'];
     for (const direction of directions) await checkDirection(base, direction);
   } catch (error) {

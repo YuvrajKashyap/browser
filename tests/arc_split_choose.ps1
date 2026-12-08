@@ -55,7 +55,8 @@ if ($PrivateMenu) {
         Key 0x0D $false
         return
     }
-    if ($Direction -eq 'ClosePane' -or $Direction -eq 'CloseFirst') {
+    $topPane = $Direction -in 'CloseTop','DropTop'
+    if ($topPane -or $Direction -in 'Drop','DropFirst' -or $Direction -eq 'ClosePane' -or $Direction -eq 'CloseFirst') {
         $named=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,'Close this view')
         $buttons = foreach ($hwnd in [BrowsrSmokeWindow]::OwnedWindows($BrowserProcessId)) {
             $surface=[Windows.Automation.AutomationElement]::FromHandle($hwnd)
@@ -63,9 +64,26 @@ if ($PrivateMenu) {
                 !$_.Current.IsOffscreen -and $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button
             } | ForEach-Object { @{item=$_;hwnd=$hwnd} }
         }
-        $button = $buttons | Sort-Object { $_.item.Current.BoundingRectangle.Right + $_.item.Current.BoundingRectangle.Bottom } -Descending:($Direction -eq 'ClosePane') | Select-Object -First 1
+        if ($topPane) {
+            # Stacked panes share a right edge. Exclude inactive toolbar controls.
+            $right = ($buttons | ForEach-Object { $_.item.Current.BoundingRectangle.Right } | Measure-Object -Maximum).Maximum
+            $buttons = $buttons | Where-Object { $_.item.Current.BoundingRectangle.Right -ge $right - 3 }
+        }
+        $button = $buttons | Sort-Object { $_.item.Current.BoundingRectangle.Right + $_.item.Current.BoundingRectangle.Bottom } -Descending:($Direction -notin 'CloseFirst','DropFirst','CloseTop','DropTop') | Select-Object -First 1
         if (!$button) { throw 'Missing split close button' }
-        Write-Output "Close pane at $($button.item.Current.BoundingRectangle)"
+        Write-Output "$Direction at $($button.item.Current.BoundingRectangle)"
+        if ($Direction -in 'Drop','DropFirst','DropTop') {
+            $surface=[Windows.Automation.AutomationElement]::FromHandle($button.hwnd)
+            $tabType=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::TabItem)
+            $tabs=$surface.FindAll($scope,$tabType)
+            $source=$tabs | Where-Object { $_.Current.Name -like '*DragSource*' } | Select-Object -First 1
+            if (!$source) { throw "Missing source tab $($tabs | ForEach-Object { $_.Current.Name })" }
+            $r=$source.Current.BoundingRectangle
+            Write-Output "Source $r $($source.Current.Name)"
+            $dest=$button.item.Current.BoundingRectangle
+            [BrowsrSmokeWindow]::Drag($button.hwnd,$BrowserProcessId,[int]($r.Left+$r.Width/2),[int]($r.Top+$r.Height/2),[int]($dest.Left-160),[int]($dest.Top-160))
+            return
+        }
         Click-OwnedControl $button
         return
     }
