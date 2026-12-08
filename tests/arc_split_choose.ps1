@@ -31,7 +31,7 @@ if ($PrivateMenu) {
         [BrowsrSmokeWindow]::Click($result.hwnd,$BrowserProcessId,
             [int]($rect.Left+$rect.Width/2),[int]($rect.Top+$rect.Height/2))
     }
-    if ($Direction -eq 'CloseKey' -or $Direction -like 'Fill:*') {
+    if ($Direction -in 'CloseKey','SpacePin' -or $Direction -like 'Fill:*') {
         $window = [BrowsrSmokeWindow]::OwnedWindows($BrowserProcessId) | Where-Object {
             [Windows.Automation.AutomationElement]::FromHandle($_).Current.Name -like '* - Browsr'
         } | Select-Object -First 1
@@ -40,6 +40,7 @@ if ($PrivateMenu) {
                 [BrowsrSmokeWindow]::Dispatch($window,$BrowserProcessId,$key,$down,$false,$control,$false)
             }
         }
+        if ($Direction -eq 'SpacePin') { Key 0x44 $true; return }
         if ($Direction -eq 'CloseKey') { Key 0x57 $true; return }
         Key 0x4C $true
         Start-Sleep -Milliseconds 500

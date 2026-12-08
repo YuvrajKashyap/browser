@@ -1153,13 +1153,14 @@ index 4385980..0f10be5 100644
             static_cast<int>(
                 GetLayoutConstant(LayoutConstant::kVerticalTabMinWidth) *
 diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
-index 8e25bfd..95a4abf 100644
+index 8e25bfd..dbff806 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
-@@ -47,6 +47,16 @@
+@@ -47,6 +47,17 @@
  #include "chrome/browser/ui/tabs/tab_data.h"
  #include "chrome/browser/ui/tabs/tab_enums.h"
  #include "chrome/browser/ui/tabs/tab_muted_utils.h"
++#include "chrome/browser/ui/tabs/browsr_close_target.h"
 +#include "chrome/browser/ui/tabs/browsr_empty_pane.h"
 +#include "chrome/browser/ui/tabs/browsr_split_rows.h"
 +#include "chrome/browser/ui/tabs/tab_enums.h"
@@ -1173,7 +1174,7 @@ index 8e25bfd..95a4abf 100644
  #include "chrome/browser/ui/tabs/tab_strip_model.h"
  #include "chrome/browser/ui/tabs/tab_style.h"
  #include "chrome/browser/ui/tabs/vertical_tab_strip_state.h"
-@@ -118,7 +128,102 @@
+@@ -118,7 +129,140 @@
  #include "ui/views/view_class_properties.h"
  #include "ui/views/view_utils.h"
  
@@ -1226,9 +1227,13 @@ index 8e25bfd..95a4abf 100644
 +    if (from == TabStripModel::kNoTab || slot == TabStripModel::kNoTab) {
 +      return;
 +    }
-+    const int first = model->GetIndexOfTab(members.front()) - (from < slot);
-+    const auto group = empty->GetGroup();
-+    const bool pinned = empty->IsPinned();
++    const int offset = slot - model->GetIndexOfTab(members.front());
++    // A native split has one parent. Keep an organized source in its
++    // existing collection, including when it is the group's only member.
++    const bool keep_source = source->IsPinned() || source->GetGroup().has_value();
++    const auto* owner = keep_source ? source : empty;
++    const auto group = owner->GetGroup();
++    const bool pinned = owner->IsPinned();
 +    auto incoming = model->GetTabAtIndex(from)->GetHandle();
 +    std::vector<tabs::TabHandle> order;
 +    for (auto* member : members) {
@@ -1240,10 +1245,37 @@ index 8e25bfd..95a4abf 100644
 +        !IsVacancy(vacancy.Get())) {
 +      return;
 +    }
++    if (!incoming.Get() || model->GetIndexOfTab(incoming.Get()) == TabStripModel::kNoTab) {
++      return;
++    }
++    // The incoming tab is the intentional selection. Suppress the deferred
++    // Space fallback that normally skips pinned tabs after a close.
++    browsr::CloseTarget::Set(vacancy.Get(), incoming.Get(), /*empty=*/false);
 +    model->CloseWebContentsAt(slot, TabCloseTypes::CLOSE_USER_GESTURE);
 +    if (model->GetIndexOfTab(vacancy.Get()) != TabStripModel::kNoTab) {
 +      return;
 +    }
++    if (keep_source) {
++      std::vector<int> siblings;
++      for (auto handle : order) {
++        if (handle == incoming) {
++          continue;
++        }
++        const int index = model->GetIndexOfTab(handle.Get());
++        if (index == TabStripModel::kNoTab) {
++          return;
++        }
++        if (pinned && !handle.Get()->IsPinned()) {
++          model->SetTabPinned(index, true);
++        } else if (group && handle.Get()->GetGroup() != group) {
++          siblings.push_back(index);
++        }
++      }
++      if (!siblings.empty()) {
++        model->AddToExistingGroup(siblings, *group, /*add_to_end=*/true);
++      }
++    }
++
 +    int index = model->GetIndexOfTab(incoming.Get());
 +    if (index == TabStripModel::kNoTab) {
 +      return;
@@ -1251,7 +1283,14 @@ index 8e25bfd..95a4abf 100644
 +    if (incoming.Get()->IsPinned() != pinned) {
 +      index = model->SetTabPinned(index, pinned);
 +    }
-+    const int destination = slot - (from < slot);
++    // Pinning and grouping can move the entire run. Resolve its current
++    // position by identity before inserting the source at the vacant offset.
++    const int start = model->GetIndexOfTab(order[offset == 0 ? 1 : 0].Get());
++    if (start == TabStripModel::kNoTab) {
++      return;
++    }
++    const int first = start - (index < start);
++    const int destination = first + offset;
 +    if (index != destination || incoming.Get()->GetGroup() != group) {
 +      model->MoveWebContentsAt(index, destination, true, group);
 +    }
@@ -1276,7 +1315,7 @@ index 8e25bfd..95a4abf 100644
  constexpr int kFocusRingInset = 0.0f;
  
  class TabHighlightPathGenerator : public views::HighlightPathGenerator {
-@@ -703,6 +808,22 @@ bool TabView::OnMousePressed(const ui::MouseEvent& event) {
+@@ -703,6 +847,22 @@ bool TabView::OnMousePressed(const ui::MouseEvent& event) {
    RecordMousePressedInTab();
    UpdateHoverCard(nullptr, HoverCardUpdateType::kEvent);
  
@@ -1299,7 +1338,7 @@ index 8e25bfd..95a4abf 100644
    // Capture the selection model before selection changes.
    const ui::ListSelectionModel original_selection_model =
        controller->GetSelectionModel();
-@@ -747,6 +868,21 @@ bool TabView::OnMousePressed(const ui::MouseEvent& event) {
+@@ -747,6 +907,21 @@ bool TabView::OnMousePressed(const ui::MouseEvent& event) {
  }
  
  void TabView::OnMouseReleased(const ui::MouseEvent& event) {
@@ -1321,7 +1360,7 @@ index 8e25bfd..95a4abf 100644
    CHECK(collection_node_);
  
    auto* controller = collection_node_->GetController();
-@@ -829,6 +965,37 @@ void TabView::OnMouseExited(const ui::MouseEvent& event) {
+@@ -829,6 +1004,37 @@ void TabView::OnMouseExited(const ui::MouseEvent& event) {
  }
  
  bool TabView::OnMouseDragged(const ui::MouseEvent& event) {

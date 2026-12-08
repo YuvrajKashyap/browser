@@ -8,7 +8,10 @@ const { spawn, execFileSync } = require('node:child_process');
 const [executable, evidence] = process.argv.slice(2);
 const firstPane = process.argv.includes('--first-pane');
 const pairClose = process.argv.includes('--pair-close');
-const drop = process.argv.includes('--drop');
+const membership = process.argv.includes('--space-drop') ? 'space' :
+  process.argv.includes('--pinned-drop') ? 'pinned' :
+  process.argv.includes('--grouped-drop') ? 'grouped' : null;
+const drop = membership || process.argv.includes('--drop');
 const vacancy = drop || pairClose || firstPane || process.argv.includes('--vacancy');
 const grid = vacancy || process.argv.includes('--grid');
 const restart = process.argv.includes('--restart');
@@ -101,10 +104,22 @@ async function seedDestination(profile, base) {
   }
 }
 
-async function checkDirection(base, direction) {
+async function checkDirection(base, direction, paneCount) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'browsr-direction-'));
   const destination = profileMove ? await seedDestination(profile,base) : null;
-  const launch = urls => spawn(executable, ['--user-data-dir=' + profile, '--no-first-run',
+  const probe = path.join(profile, 'probe');
+  const useProbe = membership && membership !== 'space';
+  if (useProbe) {
+    fs.mkdirSync(probe);
+    fs.writeFileSync(path.join(probe, 'manifest.json'), JSON.stringify({
+      manifest_version: 3, name: 'Split membership fixture', version: '1',
+      permissions: ['tabs', 'tabGroups'], background: {service_worker: 'fixture.js'},
+    }));
+    fs.writeFileSync(path.join(probe, 'fixture.js'), 'setInterval(() => chrome.runtime.getPlatformInfo(), 10000);');
+  }
+  const launch = urls => spawn(executable, [
+    ...(useProbe ? ['--load-extension=' + probe, '--disable-extensions-except=' + probe] : []),
+    '--user-data-dir=' + profile, '--no-first-run',
     ...(profileMove ? ['--profile-directory=Default'] : []),
     ...(privateMenu ? ['--enable-features=NetworkServiceInProcess2'] : []),
     '--no-default-browser-check', '--remote-debugging-port=0',
@@ -204,8 +219,8 @@ async function checkDirection(base, direction) {
         await checkRestart(2);
         if (direction === 'Bottom') return;
       }
-      const onlyPair = pairClose || (drop && direction === 'Bottom');
-      for (const count of onlyPair ? [] : [3, 4]) {
+      const onlyPair = paneCount === 2 || pairClose || (drop && direction === 'Bottom');
+      for (const count of onlyPair ? [] : paneCount === 3 ? [3] : [3, 4]) {
         if (vacancy && privateMenu) input(process.pid, 'columns');
         choose('Grow');
         await delay(1200);
@@ -324,7 +339,7 @@ async function checkDirection(base, direction) {
         console.log('PASS inactive first pane, address refill, Ctrl+W and reflow');
         return;
       }
-      for (const count of onlyPair ? [2] : [4, 3, 2]) {
+      for (const count of membership ? [paneCount] : onlyPair ? [2] : [4, 3, 2]) {
         const before = await list();
         const pathToClose = dropFirst ? '/left' : count === 2 ? '/first-fallback' : '/pane-' + count;
         const closing = before.find(p => p.url === base + pathToClose);
@@ -342,6 +357,53 @@ async function checkDirection(base, direction) {
         if (drop) {
           const {targetId} = await browser.send('Target.createTarget', {url:base+'/source', background:true});
           await delay(1200);
+          let worker, expected;
+          async function inspectSource(prepare) {
+            if (membership === 'space') {
+              if (prepare) {
+                await browser.send('Target.activateTarget', {targetId});
+                await delay(500);
+                choose('SpacePin');
+                await delay(500);
+                await browser.send('Target.activateTarget', {targetId:blank.id});
+              }
+              // The pin catalog is written asynchronously to the profile.
+              for (let attempt = 0; attempt < 30; attempt++) {
+                await delay(500);
+                const prefs = JSON.parse(fs.readFileSync(path.join(profile, 'Default', 'Preferences'), 'utf8'));
+                const records = prefs.browsr?.pins?.catalog?.records || {};
+                const entry = Object.entries(records).find(([,pin]) => pin.home === base + '/source');
+                if (entry && !entry[1].favorite) {
+                  return {key:entry[0], home:entry[1].home, space:entry[1].space};
+                }
+              }
+              throw Error('Missing Space pin');
+            }
+            const response = await worker.send('Runtime.evaluate', {
+              expression: `(async () => {
+                const tab = (await chrome.tabs.query({})).find(t => t.url === "${base}/source");
+                if (${prepare}) {
+                  if ("${membership}" === "pinned") await chrome.tabs.update(tab.id, {pinned:true});
+                  else await chrome.tabs.group({tabIds:[tab.id]});
+                }
+                const {id,pinned,groupId} = await chrome.tabs.get(tab.id);
+                return {id,pinned,groupId};
+              })()`, awaitPromise:true, returnByValue:true
+            });
+            if (response.exceptionDetails) throw Error(JSON.stringify(response.exceptionDetails));
+            return response.result.value;
+          }
+          if (useProbe) {
+            const probeTarget = (await (await fetch(api + '/json/list')).json())
+              .find(t => t.type === 'service_worker' && t.url.endsWith('/fixture.js'));
+            if (!probeTarget) throw Error('Missing membership probe');
+            worker = await connect(probeTarget.webSocketDebuggerUrl);
+          }
+          if (membership) {
+            expected = await inspectSource(true);
+            if (useProbe && (membership === 'pinned' ? !expected.pinned : expected.groupId < 0)) throw Error('Setup failed');
+            await delay(1000);
+          }
           const source = await connect((await list()).find(t => t.id === targetId).webSocketDebuggerUrl);
           try {
             await source.send('Runtime.evaluate', {expression:'window.dragMarker = 42'});
@@ -368,11 +430,27 @@ async function checkDirection(base, direction) {
                 throw Error('Drop changed split geometry or tab identity');
               }
             }
+            if (membership) {
+              if (membership === 'space') {
+                // Flush preferences so a stale pre-drop record cannot pass.
+                await browser.send('Browser.close');
+                browser.ws.close();
+                browser = null;
+                for (let i = 0; i < 150 && process.exitCode === null; i++) await delay(100);
+                if (process.exitCode !== 0) throw Error('Space pin fixture did not exit cleanly');
+              }
+              const actual = await inspectSource(false);
+              if (JSON.stringify(expected) !== JSON.stringify(actual)) {
+                throw Error('Membership changed ' + JSON.stringify({expected,actual}));
+              }
+              console.log('PASS', membership, direction, count, actual);
+              return;
+            }
             console.log('PASS live sidebar drop', direction, count);
             await closePane(held.find(t => t.id === targetId));
             held = await list();
             blank = held.find(t => t.url.includes('browsr-empty.html'));
-          } finally { source.ws.close(); }
+          } finally { worker?.ws.close(); source.ws.close(); }
         }
         if (vacancy && !drop && count === 4) {
           const client = await connect(blank.webSocketDebuggerUrl);
@@ -535,7 +613,10 @@ server.listen(0, '127.0.0.1', async () => {
   try {
     const directions = restart || rowMenu || pairClose || drop ? ['Right', 'Bottom'] :
       grid || profileMove ? ['Right'] : ['Right', 'Left', 'Top', 'Bottom'];
-    for (const direction of directions) await checkDirection(base, direction);
+    for (const direction of directions) {
+      const counts = membership ? (direction === 'Right' ? [2, 3, 4] : [2]) : [null];
+      for (const count of counts) await checkDirection(base, direction, count);
+    }
   } catch (error) {
     console.error(error);
     process.exitCode = 1;
