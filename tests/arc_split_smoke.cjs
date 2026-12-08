@@ -6,7 +6,9 @@ const http = require('node:http');
 const { spawn, execFileSync } = require('node:child_process');
 
 const [executable, evidence] = process.argv.slice(2);
-const grid = process.argv.includes('--grid');
+const firstPane = process.argv.includes('--first-pane');
+const vacancy = firstPane || process.argv.includes('--vacancy');
+const grid = vacancy || process.argv.includes('--grid');
 const restart = process.argv.includes('--restart');
 const windowed = grid || restart || process.argv.includes('--windowed');
 const viaPalette = process.argv.includes('--palette');
@@ -143,6 +145,15 @@ async function checkDirection(base, direction) {
       const choose = action => execFileSync('powershell.exe', ['-NoProfile', '-File',
         'tests/arc_split_choose.ps1', '-BrowserProcessId', String(process.pid),
         '-Direction', action, '-EvidenceDirectory', evidence, ...(privateMenu ? ['-PrivateMenu'] : [])], {stdio:'inherit', timeout:30000});
+      async function relaunch() {
+        await browser.send('Browser.close');
+        browser.ws.close();
+        for (let i=0; i<150 && process.exitCode === null; i++) await delay(100);
+        if (process.exitCode !== 0) throw Error('Browser did not shut down cleanly');
+        fs.rmSync(path.join(profile, 'DevToolsActivePort'), {force:true});
+        process = launch([]);
+        api = await attach();
+      }
       async function checkRestart(count) {
         const pages = async () => (await (await fetch(api + '/json/list')).json())
           .filter(t => t.type === 'page').sort((a,b) => a.url.localeCompare(b.url));
@@ -173,13 +184,7 @@ async function checkDirection(base, direction) {
         newPage?.ws.close();
         // A second launch without touching the dividers also exercises session rebuilds.
         for (let pass = 1; pass <= 2; pass++) {
-          await browser.send('Browser.close');
-          browser.ws.close();
-          for (let i=0; i<150 && process.exitCode === null; i++) await delay(100);
-          if (process.exitCode !== 0) throw Error('Browser did not shut down cleanly');
-          fs.rmSync(path.join(profile, 'DevToolsActivePort'), {force:true});
-          process = launch([]);
-          api = await attach();
+          await relaunch();
           let restored;
           for (let i=0; i<25; i++) {
             restored = await sizes();
@@ -198,6 +203,7 @@ async function checkDirection(base, direction) {
         if (direction === 'Bottom') return;
       }
       for (const count of [3, 4]) {
+        if (vacancy && privateMenu) input(process.pid, 'columns');
         choose('Grow');
         await delay(1200);
         const pages = (await (await fetch(api + '/json/list')).json()).filter(t => t.type === 'page');
@@ -208,6 +214,7 @@ async function checkDirection(base, direction) {
         pane.ws.close();
         await delay(1000);
         targets = pages;
+        if (vacancy) continue;
         if (restart) {
           await checkRestart(count);
           continue;
@@ -247,24 +254,123 @@ async function checkDirection(base, direction) {
         }
       }
       if (restart) return;
-      for (const page of targets) {
-        await browser.send('Target.activateTarget', {targetId:page.id});
-        await delay(300);
+      if (!vacancy) {
+        for (const page of targets) {
+          await browser.send('Target.activateTarget', {targetId:page.id});
+          await delay(300);
+          const client = await connect(page.webSocketDebuggerUrl);
+          try {
+            await client.send('Runtime.evaluate', {expression:'window.focus()'});
+            const focused = await client.send('Runtime.evaluate', {expression:'document.hasFocus()'});
+            if (!focused.result.value) throw Error('Pane did not receive focus ' + page.id);
+          } finally { client.ws.close(); }
+        }
+        choose('Limit');
+      }
+      const list = async () => (await (await fetch(api + '/json/list')).json()).filter(t => t.type === 'page');
+      const closePane = async page => {
+        if (privateMenu) choose('ClosePane');
+        else await browser.send('Target.closeTarget', {targetId:page.id});
+        await delay(1200);
+      };
+      async function dimensions(page) {
         const client = await connect(page.webSocketDebuggerUrl);
         try {
-          await client.send('Runtime.evaluate', {expression:'window.focus()'});
-          const focused = await client.send('Runtime.evaluate', {expression:'document.hasFocus()'});
-          if (!focused.result.value) throw Error('Pane did not receive focus ' + page.id);
+          return (await client.send('Runtime.evaluate', {
+            expression:'[document.hidden, innerWidth, innerHeight]', returnByValue:true
+          })).result.value;
         } finally { client.ws.close(); }
       }
-      choose('Limit');
-      await browser.send('Target.closeTarget', {targetId:targets[0].id});
-      await delay(1000);
-      const remaining = (await (await fetch(api + '/json/list')).json()).filter(t => t.type === 'page');
-      if (remaining.length !== 3 || !targets.slice(1).every(p => remaining.some(t => t.id === p.id))) {
-        throw Error('Closing one pane disturbed another tab');
+      if (vacancy) {
+        input(process.pid, 'columns');
+        input(process.pid, 'rows');
       }
-      console.log('PASS grid, focus, four-pane limit and close');
+      if (firstPane) {
+        const initial = await list();
+        const first = initial.find(p => p.url === base + '/left');
+        const originalSize = await dimensions(first);
+        choose('CloseFirst');
+        await delay(1200);
+        const empty = (await list()).find(p => p.url.includes('browsr-empty.html'));
+        if (!empty || JSON.stringify(await dimensions(empty)) !== JSON.stringify(originalSize)) {
+          throw Error('Closing the first pane lost its position or size');
+        }
+        await browser.send('Target.activateTarget', {targetId:empty.id});
+        await delay(500);
+        choose('Fill:' + base + '/filled');
+        await delay(1500);
+        const filled = await list();
+        if (filled.length !== 4 || !filled.some(p => p.id === empty.id && p.url === base + '/filled')) {
+          throw Error('Address bar did not refill the first pane ' + JSON.stringify(filled.map(p=>p.url)));
+        }
+        choose('CloseKey');
+        await delay(1200);
+        const held = await list();
+        if (held.length !== 4 || !held.some(p => p.url.includes('browsr-empty.html'))) {
+          throw Error('Ctrl+W failed to preserve the grid');
+        }
+        choose('CloseFirst');
+        await delay(1200);
+        const remaining = await list();
+        if (remaining.length !== 3 || !initial.filter(p => p.id !== first.id).every(p => remaining.some(t => t.id === p.id))) {
+          throw Error('Closing the first slot lost another tab');
+        }
+        console.log('PASS inactive first pane, address refill, Ctrl+W and reflow');
+        return;
+      }
+      for (const count of [4, 3]) {
+        const before = await list();
+        const closing = before.find(p => p.url === base + '/pane-' + count);
+        const sizes = await Promise.all(before.map(dimensions));
+        await closePane(closing);
+        let held = await list();
+        let blank = held.find(p => p.url.includes('browsr-empty.html'));
+        if (!blank || held.length !== count) throw Error('Lost empty pane: ' + JSON.stringify(held.map(t=>t.url)));
+        for (const [i,page] of before.entries()) {
+          const next = page.id === closing.id ? blank : held.find(t => t.id === page.id);
+          if (!next || JSON.stringify(await dimensions(next)) !== JSON.stringify(sizes[i])) {
+            throw Error('First close changed a pane: ' + page.url);
+          }
+        }
+        if (vacancy && count === 4) {
+          const client = await connect(blank.webSocketDebuggerUrl);
+          try {
+            const background = await client.send('Runtime.evaluate', {
+              expression:'getComputedStyle(document.documentElement).backgroundImage', returnByValue:true
+            });
+            if (!background.result.value?.includes('gradient')) throw Error('Missing Space artwork');
+            await client.send('Page.navigate', {url:base + '/refilled'});
+          } finally { client.ws.close(); }
+          await delay(1100);
+          const filled = (await list()).find(p => p.id === blank.id && p.url === base + '/refilled');
+          if (!filled) throw Error('Could not refill the vacant pane');
+          await closePane(filled);
+          const snapshot = async () => Promise.all((await list()).sort((a,b) => a.url.localeCompare(b.url))
+            .map(async p => [p.url, ...await dimensions(p)]));
+          const expected = await snapshot();
+          await relaunch();
+          const restored = await snapshot();
+          if (JSON.stringify(restored) !== JSON.stringify(expected)) {
+            throw Error('Vacant grid changed after restart ' + JSON.stringify({expected, restored}));
+          }
+          held = await list();
+          blank = held.find(p => p.url.includes('browsr-empty.html'));
+          if (!blank) throw Error('Refilled page did not leave a fresh vacancy');
+          console.log('PASS Space artwork, refill, close and restart');
+        }
+        await closePane(blank);
+        const after = await list();
+        if (after.length !== count - 1 || !held.filter(t => t.id !== blank.id).every(p => after.some(t => t.id === p.id))) {
+          throw Error('Second close disturbed another tab');
+        }
+        const layout = await Promise.all(after.map(dimensions));
+        const heights = layout.map(v => v[2]).sort((a,b) => a-b);
+        const reflowed = count === 4
+          ? heights[2] > heights[1] && heights[0] + heights[1] <= heights[2]
+          : heights[0] === heights[1] && heights[0] > Math.min(...sizes.map(v => v[2]));
+        if (layout.some(v => v[0]) || !reflowed) throw Error('Lost split ' + JSON.stringify(layout));
+        console.log('PASS close, hold and reflow', count, layout);
+      }
       return;
     }
     if (profileMove) {

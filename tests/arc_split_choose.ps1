@@ -31,14 +31,55 @@ if ($PrivateMenu) {
         [BrowsrSmokeWindow]::Click($result.hwnd,$BrowserProcessId,
             [int]($rect.Left+$rect.Width/2),[int]($rect.Top+$rect.Height/2))
     }
+    if ($Direction -eq 'CloseKey' -or $Direction -like 'Fill:*') {
+        $window = [BrowsrSmokeWindow]::OwnedWindows($BrowserProcessId) | Where-Object {
+            [Windows.Automation.AutomationElement]::FromHandle($_).Current.Name -like '* - Browsr'
+        } | Select-Object -First 1
+        function Key([int]$key,[bool]$control) {
+            foreach ($down in @($true,$false)) {
+                [BrowsrSmokeWindow]::Dispatch($window,$BrowserProcessId,$key,$down,$false,$control,$false)
+            }
+        }
+        if ($Direction -eq 'CloseKey') { Key 0x57 $true; return }
+        Key 0x4C $true
+        Start-Sleep -Milliseconds 500
+        $surface=[Windows.Automation.AutomationElement]::FromHandle($window)
+        $bar = Await-OwnedControl 'Command bar'
+        $condition=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Edit)
+        $edit=$bar.item.FindFirst($scope,$condition)
+        if (!$edit -or $edit.Current.ControlType -ne [Windows.Automation.ControlType]::Edit) { throw 'Address input not focused' }
+        $value=$edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+        if ($value.Current.Value) { throw 'Empty pane exposed an internal address' }
+        $value.SetValue($Direction.Substring(5))
+        Start-Sleep -Milliseconds 400
+        Key 0x0D $false
+        return
+    }
+    if ($Direction -eq 'ClosePane' -or $Direction -eq 'CloseFirst') {
+        $named=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,'Close this view')
+        $buttons = foreach ($hwnd in [BrowsrSmokeWindow]::OwnedWindows($BrowserProcessId)) {
+            $surface=[Windows.Automation.AutomationElement]::FromHandle($hwnd)
+            $surface.FindAll($scope,$named) | Where-Object { !$_.Current.IsOffscreen }
+        }
+        $button = $buttons | Sort-Object { $_.Current.BoundingRectangle.Right + $_.Current.BoundingRectangle.Bottom } -Descending:($Direction -eq 'ClosePane') | Select-Object -First 1
+        if (!$button) { throw 'Missing split close button' }
+        Write-Output "Close pane at $($button.Current.BoundingRectangle)"
+        $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        return
+    }
     if ($Direction -eq 'Grow') {
         $button = Find-OwnedControl 'Arrange split view'
         foreach ($side in 'right','left','top','bottom') {
             if (!$button) { $button = Find-OwnedControl "Arrange split view - $side view active" }
         }
         if (!$button) { throw 'Missing split controls' }
-        Click-OwnedControl $button
-        $choice = Await-OwnedControl 'Add pane'
+        for ($attempt=0; $attempt -lt 3; $attempt++) {
+            Click-OwnedControl $button
+            Start-Sleep -Milliseconds 700
+            $choice = Find-OwnedControl 'Add pane'
+            if ($choice) { break }
+        }
+        if (!$choice) { throw 'Missing Add pane after opening split controls' }
     } else {
         Click-OwnedControl (Await-OwnedControl 'Open tab in split view')
         foreach ($side in 'Right','Left','Top','Bottom') {

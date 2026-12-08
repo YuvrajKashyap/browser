@@ -60,7 +60,7 @@ index ca120ba..2fe6dd9 100644
  
    if (base::FeatureList::IsEnabled(features::kTabGroupsFocusing) &&
 diff --git a/chrome/browser/ui/browser_commands.cc b/chrome/browser/ui/browser_commands.cc
-index b77e15b..7e505ae 100644
+index b77e15b..33b7cf6 100644
 --- a/chrome/browser/ui/browser_commands.cc
 +++ b/chrome/browser/ui/browser_commands.cc
 @@ -658,8 +658,34 @@ void AddSplit(BrowserWindowInterface* browser,
@@ -99,7 +99,17 @@ index b77e15b..7e505ae 100644
    const bool stacked = direction == SplitDirection::kTop ||
                         direction == SplitDirection::kBottom;
    chrome::NewSplitTab(browser, stacked ? split_tabs::SplitTabLayout::kStacked
-@@ -1781,11 +1807,6 @@ void DuplicateSplit(BrowserWindowInterface* browser,
+@@ -1497,7 +1523,8 @@ void CloseTab(BrowserWindowInterface* browser) {
+   // the split.
+   const bool only_active_split_tab_selected =
+       active_tab->IsSplit() &&
+-      browser->GetTabStripModel()->selection_model().size() == 2;
++      browser->GetTabStripModel()->selection_model().size() ==
++          browser->GetTabStripModel()->GetSplitData(*active_tab->GetSplit())->ListTabs().size();
+ 
+   if (only_active_split_tab_selected) {
+     RecordTabCloseCount(1);
+@@ -1781,11 +1808,6 @@ void DuplicateSplit(BrowserWindowInterface* browser,
    int active_index = split_tabs::GetIndexOfLastActiveTab(model, split) +
                       split_indices_range.length();
    model->ActivateTabAt(active_index);
@@ -141,6 +151,33 @@ index 18329ef..2e0c281 100644
  }
  
  SessionServiceBase* SessionServiceBrowserHelper::GetSessionService() {
+diff --git a/chrome/browser/ui/tabs/browsr_empty_pane.h b/chrome/browser/ui/tabs/browsr_empty_pane.h
+new file mode 100644
+index 0000000..fdb225f
+--- /dev/null
++++ b/chrome/browser/ui/tabs/browsr_empty_pane.h
+@@ -0,0 +1,21 @@
++// Copyright 2026 The Browsr Authors
++// SPDX-License-Identifier: GPL-3.0-only
++
++#ifndef CHROME_BROWSER_UI_TABS_BROWSR_EMPTY_PANE_H_
++#define CHROME_BROWSER_UI_TABS_BROWSR_EMPTY_PANE_H_
++
++#include "url/gurl.h"
++
++namespace browsr {
++// Use the existing Space artwork, but distinguish this slot from the hidden
++// backing tab used when an entire Space has no selection.
++inline constexpr char kEmptyPane[] =
++    "chrome://new-tab-page/browsr-empty.html#split";
++inline constexpr char kPrivateEmptyPane[] = "about:blank#browsr-split";
++
++inline bool IsEmptyPane(const GURL& url) {
++  return url == kEmptyPane || url == kPrivateEmptyPane;
++}
++}  // namespace browsr
++
++#endif  // CHROME_BROWSER_UI_TABS_BROWSR_EMPTY_PANE_H_
 diff --git a/chrome/browser/ui/tabs/browsr_split_rows.h b/chrome/browser/ui/tabs/browsr_split_rows.h
 new file mode 100644
 index 0000000..6e5cffa
@@ -340,19 +377,105 @@ index 6382385..61ecb82 100644
    const int last_active_index =
        GetIndexOfLastActiveTab(tab_strip_model, split_id);
 diff --git a/chrome/browser/ui/tabs/tab_strip_model.cc b/chrome/browser/ui/tabs/tab_strip_model.cc
-index 8922a02..6eab2ed 100644
+index 8922a02..7671d72 100644
 --- a/chrome/browser/ui/tabs/tab_strip_model.cc
 +++ b/chrome/browser/ui/tabs/tab_strip_model.cc
-@@ -827,7 +827,7 @@ TabStripModelChange::Remove TabStripModel::ProcessTabsForDetach(
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/tabs/browsr_close_target.h"
++#include "chrome/browser/ui/tabs/browsr_empty_pane.h"
++#include "chrome/browser/ui/tabs/browsr_split_rows.h"
+ 
+ #include <algorithm>
+ #include <cstddef>
+@@ -827,7 +829,7 @@ TabStripModelChange::Remove TabStripModel::ProcessTabsForDetach(
        tab->WillBecomeHidden(base::PassKey<TabStripModel>());
      }
  
 -    // Tell the tab it’s being detached (inserted into another window).
-+    // Tell the tab itâ€™s being detached (inserted into another window).
++    // Tell the tab itÃ¢â‚¬â„¢s being detached (inserted into another window).
      tab->WillDetach(base::PassKey<TabStripModel>(),
                      tabs::TabInterface::DetachReason::kInsertIntoOtherWindow);
  
-@@ -1696,7 +1696,8 @@ void TabStripModel::DeselectTabAt(int index) {
+@@ -1437,7 +1439,75 @@ void TabStripModel::CloseWebContents(content::WebContents* contents,
+ 
+   CHECK(contents);
+   CHECK_NE(GetIndexOfWebContents(contents), kNoTab);
+-  CloseTabs({contents}, close_types);
++  auto* closing = GetTabForWebContents(contents);
++  const auto split = closing->GetSplit();
++  if (!split || closing_all_ || browser_shutdown::HasShutdownStarted() ||
++      !(close_types & (TabCloseTypes::CLOSE_USER_GESTURE |
++                       TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB)) ||
++      GetSplitData(*split)->ListTabs().size() < 3) {
++    CloseTabs({contents}, close_types);
++    return;
++  }
++
++  // Run the normal close path first. Only reconstruct the grid after a
++  // successful detach, never while a beforeunload prompt is pending.
++  const auto* data = GetSplitData(*split);
++  const auto members = data->ListTabs();
++  const auto visual = *data->visual_data();
++  const int first = GetIndexOfTab(members.front());
++  const int slot = GetIndexOfTab(closing) - first;
++  const bool was_active = closing == GetActiveTab();
++  const bool vacant = browsr::IsEmptyPane(contents->GetVisibleURL());
++  const auto* rows = browsr::SplitRows::Get(members.front()->GetContents(), *split);
++  const double height = rows ? rows->ratio : 0.5;
++  std::vector<tabs::TabHandle> survivors;
++  for (auto* member : members) {
++    if (member != closing) {
++      survivors.push_back(member->GetHandle());
++    }
++  }
++
++  auto self = weak_factory_.GetWeakPtr();
++  CloseTabs({contents}, vacant ? TabCloseTypes::CLOSE_USER_GESTURE : close_types);
++  if (!self || closing_all_ || ContainsSplit(*split) ||
++      browser_shutdown::HasShutdownStarted()) {
++    return;
++  }
++  // An observer may have moved or closed another tab during notification.
++  // Never claim a neighbouring tab just because it occupies an old index.
++  for (size_t i = 0; i < survivors.size(); ++i) {
++    auto* tab = survivors[i].Get();
++    if (!tab || tab->IsSplit() || GetIndexOfTab(tab) != first + static_cast<int>(i)) {
++      return;
++    }
++  }
++  if (!vacant) {
++    auto* anchor = survivors.front().Get();
++    const int previous_count = count();
++    const GURL url(profile()->IsOffTheRecord() ? browsr::kPrivateEmptyPane
++                                               : browsr::kEmptyPane);
++    delegate_->AddTabAt(url, first + slot, was_active, anchor->GetGroup(),
++                        anchor->IsPinned());
++    if (!self || count() != previous_count + 1 ||
++        GetWebContentsAt(first + slot)->GetVisibleURL() != url) {
++      return;
++    }
++    survivors.insert(survivors.begin() + slot, GetTabAtIndex(first + slot)->GetHandle());
++  }
++
++  std::vector<int> indices;
++  for (auto handle : survivors) {
++    auto* tab = handle.Get();
++    const int index = first + static_cast<int>(indices.size());
++    if (!tab || tab->IsSplit() || GetIndexOfTab(tab) != index) {
++      return;
++    }
++    indices.push_back(index);
++  }
++  if (indices.size() > 2) {
++    browsr::SplitRows::Set(GetWebContentsAt(first), *split, height);
++  }
++  RestoreSplit(*split, indices, visual);
+ }
+ 
+ void TabStripModel::CloseWebContentsAt(int index, uint32_t close_types) {
+@@ -1696,7 +1766,8 @@ void TabStripModel::DeselectTabAt(int index) {
      // If the tab is already deselected, no need to do anything.
      return;
    } else if (selection_model_.size() == 1 ||
@@ -362,7 +485,7 @@ index 8922a02..6eab2ed 100644
      // One tab must be selected and this tab is currently selected so we can't
      // unselect it.
      return;
-@@ -2099,7 +2100,7 @@ split_tabs::SplitTabId TabStripModel::AddToNewSplit(
+@@ -2099,7 +2170,7 @@ split_tabs::SplitTabId TabStripModel::AddToNewSplit(
      split_tabs::SplitTabCreatedSource source) {
    ReentrancyCheck reentrancy_check(&reentrancy_guard_);
  
@@ -371,7 +494,7 @@ index 8922a02..6eab2ed 100644
        << "Invalid index count: " << indices.size();
  
    // If there is only one entry in `indices`, use the active index as the pivot
-@@ -2141,7 +2142,8 @@ void TabStripModel::RestoreSplit(split_tabs::SplitTabId split_id,
+@@ -2141,7 +2212,8 @@ void TabStripModel::RestoreSplit(split_tabs::SplitTabId split_id,
                                   split_tabs::SplitTabVisualData visual_data) {
    ReentrancyCheck reentrancy_check(&reentrancy_guard_);
    CHECK(std::ranges::is_sorted(indices));
@@ -381,6 +504,51 @@ index 8922a02..6eab2ed 100644
  
    // Ideally these are consecutive indices from the restore flow and the pivot
    // index does not matter. However, given there are numerous steps in restore
+diff --git a/chrome/browser/ui/views/commandbar/command_bar_view.cc b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+index d0a08ab..a4d7ed3 100644
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.cc
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/ui/views/commandbar/command_bar_view.h"
++#include "chrome/browser/ui/tabs/browsr_empty_pane.h"
+ #include "components/url_formatter/url_formatter.h"
+ #include "chrome/browser/autocomplete/in_memory_url_index_factory.h"
+ #include "components/omnibox/browser/in_memory_url_index.h"
+@@ -267,7 +268,12 @@ void CommandBarView::Show(BrowserWindowInterface* browser, bool edit_location) {
+   if (!browser_view) {
+     return;
+   }
+-  if (spaces::SpaceModel::IsEmptySpaceSurface(browser->GetTabStripModel()->GetActiveTab())) {
++  auto* current = browser->GetTabStripModel()->GetActiveTab();
++  const bool fill_pane = current && current->IsSplit() &&
++      browsr::IsEmptyPane(current->GetContents()->GetVisibleURL());
++  if (fill_pane) {
++    edit_location = true;
++  } else if (spaces::SpaceModel::IsEmptySpaceSurface(current)) {
+     // There is no displayed address to edit. Submission creates a real tab
+     // and Escape leaves the Space as it was.
+     edit_location = false;
+@@ -282,7 +288,7 @@ void CommandBarView::Show(BrowserWindowInterface* browser, bool edit_location) {
+   }
+   auto* bar = browser_view->AddChildView(std::make_unique<CommandBarView>(browser));
+   bar->edit_location_ = edit_location;
+-  if (edit_location) {
++  if (edit_location && !fill_pane) {
+     if (auto* contents = browser->GetTabStripModel()->GetActiveWebContents()) {
+       const std::u16string url = url_formatter::FormatUrl(
+           contents->GetVisibleURL(), url_formatter::kFormatUrlOmitUsernamePassword,
+@@ -457,7 +463,8 @@ void CommandBarView::FindTabs(const std::u16string& query) {
+   auto consider = [&](tabs::TabInterface* tab) {
+     const GURL& url = tab->GetContents()->GetVisibleURL();
+     shown_urls_.insert(url);
+-    if (results_.size() >= limit || spaces::SpaceModel::IsEmptySpaceSurface(tab))
++    if (results_.size() >= limit || browsr::IsEmptyPane(url) ||
++        spaces::SpaceModel::IsEmptySpaceSurface(tab))
+       return;
+     const std::u16string title(tab->GetTitle());
+     if (!Matches(title, folded_query)) {
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
 index 3175f95..7b6f9bf 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
@@ -904,6 +1072,27 @@ index f0eff4a..4f9a6f5 100644
    }
  }
  
+diff --git a/chrome/browser/ui/views/frame/multi_contents_view_mini_toolbar.cc b/chrome/browser/ui/views/frame/multi_contents_view_mini_toolbar.cc
+index 48a702d..2dcb8f1 100644
+--- a/chrome/browser/ui/views/frame/multi_contents_view_mini_toolbar.cc
++++ b/chrome/browser/ui/views/frame/multi_contents_view_mini_toolbar.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/ui/views/frame/multi_contents_view_mini_toolbar.h"
++#include "chrome/browser/ui/tabs/browsr_empty_pane.h"
+ 
+ #include <optional>
+ 
+@@ -180,7 +181,7 @@ void MultiContentsViewMiniToolbar::UpdateContents() {
+ 
+   // Create the formatted domain, this will match the hover card domain.
+   std::u16string domain;
+-  if (IsNTP(domain_url)) {
++  if (IsNTP(domain_url) || browsr::IsEmptyPane(domain_url)) {
+     domain = u"";
+   } else if (domain_url.SchemeIsFile()) {
+     domain = l10n_util::GetStringUTF16(IDS_HOVER_CARD_FILE_URL_SOURCE);
 diff --git a/chrome/browser/ui/views/frame/tab_modal_dialog_host.cc b/chrome/browser/ui/views/frame/tab_modal_dialog_host.cc
 index 7ad0e2b..a545bb9 100644
 --- a/chrome/browser/ui/views/frame/tab_modal_dialog_host.cc
