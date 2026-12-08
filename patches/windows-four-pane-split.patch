@@ -1,8 +1,16 @@
 diff --git a/chrome/browser/sessions/session_restore.cc b/chrome/browser/sessions/session_restore.cc
-index 9b73482..d0ccb17 100644
+index 9b73482..aacc6c0 100644
 --- a/chrome/browser/sessions/session_restore.cc
 +++ b/chrome/browser/sessions/session_restore.cc
-@@ -1185,9 +1185,7 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/sessions/session_restore.h"
++#include "chrome/browser/ui/tabs/browsr_split_rows.h"
+ 
+ #include "base/auto_reset.h"
+ #include "chrome/browser/sessions/restore_tab_indices.h"
+@@ -1185,9 +1186,17 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
              browser->GetTabStripModel()->GetIndexOfTab(tab));
        }
  
@@ -10,9 +18,47 @@ index 9b73482..d0ccb17 100644
 -      // more than this to future proof it.
 -      if (tab_contents_list.size() == 2) {
 +      if (tab_contents_list.size() >= 2 && tab_contents_list.size() <= 4) {
++        // Seed the row height before RestoreSplit notifies the visible view.
++        if (tab_contents_list.size() > 2) {
++          auto it = window.extra_data.find(browsr::SplitRows::Key(split_id));
++          double ratio;
++          if (it != window.extra_data.end() &&
++              base::StringToDouble(it->second, &ratio)) {
++            browsr::SplitRows::Set(tab_contents_list.front()->GetContents(),
++                                   split_id, ratio);
++          }
++        }
          browser->GetTabStripModel()->RestoreSplit(
              split_id, tab_index_list, split_tabs::SplitTabVisualData());
        }
+diff --git a/chrome/browser/sessions/session_service_base.cc b/chrome/browser/sessions/session_service_base.cc
+index ca120ba..2fe6dd9 100644
+--- a/chrome/browser/sessions/session_service_base.cc
++++ b/chrome/browser/sessions/session_service_base.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/sessions/session_service_base.h"
++#include "chrome/browser/ui/tabs/browsr_split_rows.h"
+ 
+ #include "chrome/browser/sessions/stedding_session_rebuild.h"
+ 
+@@ -767,6 +768,15 @@ void SessionServiceBase::BuildCommandsForBrowser(
+     command_storage_manager()->AppendRebuildCommand(
+         sessions::CreateSplitTabDataUpdateCommand(
+             split_id, tab_strip->GetSplitData(split_id)->visual_data()));
++    const auto tabs = tab_strip->GetSplitData(split_id)->ListTabs();
++    if (tabs.size() > 2) {
++      if (auto* rows = browsr::SplitRows::Get(tabs.front()->GetContents(), split_id)) {
++        command_storage_manager()->AppendRebuildCommand(
++            sessions::CreateAddWindowExtraDataCommand(
++                browser->GetSessionID(), browsr::SplitRows::Key(split_id),
++                base::NumberToString(rows->ratio)));
++      }
++    }
+   }
+ 
+   if (base::FeatureList::IsEnabled(features::kTabGroupsFocusing) &&
 diff --git a/chrome/browser/ui/browser_commands.cc b/chrome/browser/ui/browser_commands.cc
 index b77e15b..7e505ae 100644
 --- a/chrome/browser/ui/browser_commands.cc
@@ -65,6 +111,88 @@ index b77e15b..7e505ae 100644
    model->AddToNewSplit(duplicated_tab_indices,
                         split_tabs::SplitTabVisualData(
                             *(model->GetSplitData(split)->visual_data())),
+diff --git a/chrome/browser/ui/sessions/session_service_browser_helper.cc b/chrome/browser/ui/sessions/session_service_browser_helper.cc
+index 18329ef..2e0c281 100644
+--- a/chrome/browser/ui/sessions/session_service_browser_helper.cc
++++ b/chrome/browser/ui/sessions/session_service_browser_helper.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/ui/sessions/session_service_browser_helper.h"
++#include "chrome/browser/ui/tabs/browsr_split_rows.h"
+ 
+ #include "base/check_deref.h"
+ #include "base/time/time.h"
+@@ -412,6 +413,17 @@ void SessionServiceBrowserHelper::UpdateSplitTabSessionVisualData(
+   const split_tabs::SplitTabVisualData* visual_data =
+       tab_strip_model_->GetSplitData(split_id)->visual_data();
+   session_service->SetSplitTabData(session_id_, split_id, visual_data);
++
++  // Restored splits are recorded as new additions in the next session log,
++  // even if the user never moves either divider again.
++  const auto tabs = tab_strip_model_->GetSplitData(split_id)->ListTabs();
++  if (tabs.size() > 2) {
++    if (auto* rows = browsr::SplitRows::Get(tabs.front()->GetContents(), split_id)) {
++      session_service->AddWindowExtraData(
++          session_id_, browsr::SplitRows::Key(split_id).c_str(),
++          base::NumberToString(rows->ratio));
++    }
++  }
+ }
+ 
+ SessionServiceBase* SessionServiceBrowserHelper::GetSessionService() {
+diff --git a/chrome/browser/ui/tabs/browsr_split_rows.h b/chrome/browser/ui/tabs/browsr_split_rows.h
+new file mode 100644
+index 0000000..6e5cffa
+--- /dev/null
++++ b/chrome/browser/ui/tabs/browsr_split_rows.h
+@@ -0,0 +1,46 @@
++// Copyright 2026 The Browsr Authors
++// SPDX-License-Identifier: GPL-3.0-only
++
++#ifndef CHROME_BROWSER_UI_TABS_BROWSR_SPLIT_ROWS_H_
++#define CHROME_BROWSER_UI_TABS_BROWSR_SPLIT_ROWS_H_
++
++#include <string>
++
++#include "base/strings/string_number_conversions.h"
++#include "base/supports_user_data.h"
++#include "components/split_tabs/split_tab_id.h"
++#include "content/public/browser/web_contents.h"
++
++namespace browsr {
++
++// Chromium stores the primary ratio in SplitTabVisualData. Store the second
++// axis in window session data, keyed by the same stable split ID.
++struct SplitRows : base::SupportsUserData::Data {
++  SplitRows(split_tabs::SplitTabId id, double ratio) : id(id), ratio(ratio) {}
++
++  static std::string Key(split_tabs::SplitTabId id) {
++    return "browsr.split.rows." + id.ToString();
++  }
++
++  static const SplitRows* Get(content::WebContents* page,
++                              split_tabs::SplitTabId id) {
++    auto* rows = static_cast<const SplitRows*>(page->GetUserData(&key));
++    return rows && rows->id == id ? rows : nullptr;
++  }
++
++  static void Set(content::WebContents* page,
++                  split_tabs::SplitTabId id,
++                  double ratio) {
++    if (ratio > 0 && ratio < 1) {
++      page->SetUserData(&key, std::make_unique<SplitRows>(id, ratio));
++    }
++  }
++
++  inline static const char key = 0;
++  split_tabs::SplitTabId id;
++  double ratio;
++};
++
++}  // namespace browsr
++
++#endif  // CHROME_BROWSER_UI_TABS_BROWSR_SPLIT_ROWS_H_
 diff --git a/chrome/browser/ui/tabs/split_tab_menu_model.cc b/chrome/browser/ui/tabs/split_tab_menu_model.cc
 index dec4bf8..dfa5241 100644
 --- a/chrome/browser/ui/tabs/split_tab_menu_model.cc
@@ -412,44 +540,18 @@ index 460c40a..bfafa29 100644
    raw_ptr<MultiContentsResizeHandle> resize_handle_;
  
 diff --git a/chrome/browser/ui/views/frame/multi_contents_view.cc b/chrome/browser/ui/views/frame/multi_contents_view.cc
-index 3927e35..bba32b8 100644
+index 3927e35..b00bd65 100644
 --- a/chrome/browser/ui/views/frame/multi_contents_view.cc
 +++ b/chrome/browser/ui/views/frame/multi_contents_view.cc
-@@ -60,6 +60,33 @@
- namespace {
- constexpr int kSnapDistance = 15;
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
  
-+// Keep row sizing with the first live page across tab switches. A new split
-+// containing the same page starts centered, even if its predecessor was resized.
-+struct GridRows : base::SupportsUserData::Data {
-+  explicit GridRows(split_tabs::SplitTabId split) : id(split) {}
-+  split_tabs::SplitTabId id;
-+  double ratio = 0.5;
-+};
-+
-+GridRows* RowsFor(content::WebContents* contents, bool create) {
-+  static const char key = 0;
-+  auto* tab = contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
-+  const auto split = tab ? tab->GetSplit() : std::nullopt;
-+  if (!split) {
-+    return nullptr;
-+  }
-+  auto* rows = static_cast<GridRows*>(contents->GetUserData(&key));
-+  if (!rows || rows->id != *split) {
-+    if (!create) {
-+      return nullptr;
-+    }
-+    auto data = std::make_unique<GridRows>(*split);
-+    rows = data.get();
-+    contents->SetUserData(&key, std::move(data));
-+  }
-+  return rows;
-+}
-+
- // Keep each page visually lifted from the themed window surface.
- class BrowsrContentsContainerView : public ContentsContainerView {
-   METADATA_HEADER(BrowsrContentsContainerView, ContentsContainerView)
-@@ -120,6 +147,22 @@ MultiContentsView::MultiContentsView(
+ #include "chrome/browser/ui/views/frame/multi_contents_view.h"
++#include "chrome/browser/ui/tabs/browsr_split_rows.h"
+ #include "ui/native_theme/native_theme.h"
+ #include "ui/views/widget/widget.h"
+ 
+@@ -120,6 +121,22 @@ MultiContentsView::MultiContentsView(
    contents_container_views_.push_back(
        AddChildView(std::make_unique<BrowsrContentsContainerView>(browser_view_)));
    contents_container_views_[1]->SetVisible(false);
@@ -472,7 +574,7 @@ index 3927e35..bba32b8 100644
  
    drop_target_view_ =
        AddChildView(std::make_unique<MultiContentsDropTargetView>());
-@@ -222,6 +265,8 @@ MultiContentsView::~MultiContentsView() {
+@@ -222,6 +239,8 @@ MultiContentsView::~MultiContentsView() {
    }
    drop_target_view_ = nullptr;
    lens_overlay_view_ = nullptr;
@@ -481,7 +583,7 @@ index 3927e35..bba32b8 100644
    resize_area_ = nullptr;
    contents_separators_.Reset();
    background_view_ = nullptr;
-@@ -292,10 +337,15 @@ bool MultiContentsView::IsInSplitView() const {
+@@ -292,10 +311,15 @@ bool MultiContentsView::IsInSplitView() const {
  void MultiContentsView::SetWebContentsAtIndex(
      content::WebContents* web_contents,
      int index) {
@@ -498,7 +600,7 @@ index 3927e35..bba32b8 100644
    if (index == 1 && !contents_container_views_[1]->GetVisible()) {
      contents_container_views_[1]->SetVisible(true);
      resize_area_->SetVisible(true);
-@@ -330,11 +380,17 @@ void MultiContentsView::CloseSplitView() {
+@@ -330,11 +354,17 @@ void MultiContentsView::CloseSplitView() {
      return;
    }
  
@@ -518,7 +620,7 @@ index 3927e35..bba32b8 100644
    resize_area_->SetVisible(false);
    UpdateContentsBorderAndOverlay();
  
-@@ -349,13 +405,14 @@ void MultiContentsView::SwapContentsInSplitView() {
+@@ -349,13 +379,14 @@ void MultiContentsView::SwapContentsInSplitView() {
    // Reorder the child views so that focus order will be consistent with
    // contents_container_views_.
    ContentsContainerView* start_view = contents_container_views_[0];
@@ -535,7 +637,7 @@ index 3927e35..bba32b8 100644
  
    active_index_ = active_index_ == 0 ? 1 : 0;
  }
-@@ -363,12 +420,14 @@ void MultiContentsView::SwapContentsInSplitView() {
+@@ -363,12 +394,14 @@ void MultiContentsView::SwapContentsInSplitView() {
  void MultiContentsView::SetActiveIndex(int index) {
    // Index should never be less than 0 or equal to or greater than the total
    // number of contents views.
@@ -553,7 +655,7 @@ index 3927e35..bba32b8 100644
    UpdateContentsBorderAndOverlay();
  }
  
-@@ -401,7 +460,9 @@ void MultiContentsView::ExecuteOnEachVisibleContentsView(
+@@ -401,7 +434,9 @@ void MultiContentsView::ExecuteOnEachVisibleContentsView(
  
  void MultiContentsView::OnSwap() {
    CHECK(IsInSplitView());
@@ -564,7 +666,7 @@ index 3927e35..bba32b8 100644
  }
  
  void MultiContentsView::SetTargetContentBounds(
-@@ -425,6 +486,9 @@ void MultiContentsView::SetIsAnimatingContent(bool is_animating,
+@@ -425,6 +460,9 @@ void MultiContentsView::SetIsAnimatingContent(bool is_animating,
  std::vector<views::View*> MultiContentsView::GetAccessiblePanes() {
    std::vector<views::View*> accessible_panes;
    for (auto& contents_container_view : contents_container_views_) {
@@ -574,7 +676,7 @@ index 3927e35..bba32b8 100644
      auto contents_accessible_panes =
          contents_container_view->GetAccessiblePanes();
      accessible_panes.insert(accessible_panes.end(),
-@@ -434,6 +498,39 @@ std::vector<views::View*> MultiContentsView::GetAccessiblePanes() {
+@@ -434,6 +472,50 @@ std::vector<views::View*> MultiContentsView::GetAccessiblePanes() {
    return accessible_panes;
  }
  
@@ -587,9 +689,14 @@ index 3927e35..bba32b8 100644
 +}
 +
 +double MultiContentsView::GridRowRatio() const {
-+  auto* rows = RowsFor(contents_container_views_[0]->contents_view()->web_contents(),
-+                       /*create=*/false);
-+  return rows ? rows->ratio : 0.5;
++  auto* page = contents_container_views_[0]->contents_view()->web_contents();
++  auto* tab = page ? tabs::TabInterface::MaybeGetFromContents(page) : nullptr;
++  if (tab && tab->IsSplit()) {
++    if (auto* rows = browsr::SplitRows::Get(page, *tab->GetSplit())) {
++      return rows->ratio;
++    }
++  }
++  return 0.5;
 +}
 +
 +void MultiContentsView::ResizeGridRows(int amount, bool done) {
@@ -603,18 +710,24 @@ index 3927e35..bba32b8 100644
 +  if (total <= 1) {
 +    return;
 +  }
-+  if (auto* rows = RowsFor(contents_container_views_[0]->contents_view()->web_contents(),
-+                           /*create=*/true)) {
++  auto* page = contents_container_views_[0]->contents_view()->web_contents();
++  auto* tab = page ? tabs::TabInterface::MaybeGetFromContents(page) : nullptr;
++  if (tab && tab->IsSplit()) {
 +    const double ratio = CalculateRatioWithSnapPoints(start + amount, total);
-+    rows->ratio = static_cast<double>(GridExtent(total, ratio)) / total;
++    browsr::SplitRows::Set(page, *tab->GetSplit(),
++                           static_cast<double>(GridExtent(total, ratio)) / total);
 +    InvalidateLayout();
++    if (done) {
++      // Commit both axes through the same session path as a column drag.
++      delegate_->ResizeWebContents(GetSplitRatio(), true);
++    }
 +  }
 +}
 +
  void MultiContentsView::OnResize(int resize_amount, bool done_resizing) {
    if (!initial_start_size_on_resize_.has_value()) {
      initial_start_size_on_resize_ = std::make_optional(
-@@ -446,8 +543,13 @@ void MultiContentsView::OnResize(int resize_amount, bool done_resizing) {
+@@ -446,8 +528,13 @@ void MultiContentsView::OnResize(int resize_amount, bool done_resizing) {
  
    // If new_start_size is within the snap point sizes, update to the snap
    // point.
@@ -630,7 +743,7 @@ index 3927e35..bba32b8 100644
  
    if (done_resizing) {
      initial_start_size_on_resize_ = std::nullopt;
-@@ -479,7 +581,7 @@ void MultiContentsView::OnWebContentsFocused(views::WebView* web_view) {
+@@ -479,7 +566,7 @@ void MultiContentsView::OnWebContentsFocused(views::WebView* web_view) {
    if (IsInSplitView()) {
      // Check whether the widget is visible as otherwise during browser hide,
      // inactive web contents gets focus. See crbug.com/419335827
@@ -639,7 +752,7 @@ index 3927e35..bba32b8 100644
          GetWidget()->IsVisible()) {
        delegate_->WebContentsFocused(web_view->web_contents());
      }
-@@ -491,10 +593,10 @@ void MultiContentsView::OnActorOverlayFocused(views::WebView* web_view) {
+@@ -491,10 +578,10 @@ void MultiContentsView::OnActorOverlayFocused(views::WebView* web_view) {
      for (auto& contents_container_view : contents_container_views_) {
        if (contents_container_view->actor_overlay_web_view() &&
            contents_container_view->actor_overlay_web_view() == web_view &&
@@ -652,7 +765,7 @@ index 3927e35..bba32b8 100644
        }
      }
    }
-@@ -505,10 +607,10 @@ void MultiContentsView::OnNtpFooterFocused(views::WebView* web_view) {
+@@ -505,10 +592,10 @@ void MultiContentsView::OnNtpFooterFocused(views::WebView* web_view) {
      for (auto& contents_container_view : contents_container_views_) {
        if (contents_container_view->new_tab_footer_view() &&
            contents_container_view->new_tab_footer_view() == web_view &&
@@ -665,7 +778,7 @@ index 3927e35..bba32b8 100644
        }
      }
    }
-@@ -518,7 +620,7 @@ void MultiContentsView::OnReadAnythingOverlayFocused(
+@@ -518,7 +605,7 @@ void MultiContentsView::OnReadAnythingOverlayFocused(
      ContentsContainerView* container,
      views::WebView* web_view) {
    if (IsInSplitView() && GetWidget()->IsVisible()) {
@@ -674,7 +787,7 @@ index 3927e35..bba32b8 100644
        delegate_->WebContentsFocused(container->contents_view()->web_contents());
      }
    }
-@@ -575,6 +677,39 @@ views::ProposedLayout MultiContentsView::CalculateProposedLayout(
+@@ -575,6 +662,39 @@ views::ProposedLayout MultiContentsView::CalculateProposedLayout(
      }
  #endif
    }
@@ -714,7 +827,7 @@ index 3927e35..bba32b8 100644
    ViewSizes sizes = GetViewSizes(available_space);
  
    gfx::Rect start_rect, resize_rect, end_rect;
-@@ -611,7 +746,7 @@ views::ProposedLayout MultiContentsView::CalculateProposedLayout(
+@@ -611,7 +731,7 @@ views::ProposedLayout MultiContentsView::CalculateProposedLayout(
  }
  
  void MultiContentsView::BeforeApplyLayout(const views::ProposedLayout& layout) {
@@ -758,6 +871,39 @@ index e39f000..5f28d3d 100644
  
    // The views that are shown for entering split view. E.g., this is shown when
    // the user drags a link to the edge of the contents view.
+diff --git a/chrome/browser/ui/views/frame/multi_contents_view_delegate.cc b/chrome/browser/ui/views/frame/multi_contents_view_delegate.cc
+index f0eff4a..4f9a6f5 100644
+--- a/chrome/browser/ui/views/frame/multi_contents_view_delegate.cc
++++ b/chrome/browser/ui/views/frame/multi_contents_view_delegate.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/ui/views/frame/multi_contents_view_delegate.h"
++#include "chrome/browser/ui/tabs/browsr_split_rows.h"
+ 
+ #include "chrome/browser/sessions/session_service.h"
+ #include "chrome/browser/sessions/session_service_factory.h"
+@@ -81,10 +82,17 @@ void MultiContentsViewDelegateImpl::ResizeWebContents(double start_ratio,
+       return;
+     }
+ 
+-    const split_tabs::SplitTabVisualData* visual_data =
+-        tab_strip_model_->GetSplitData(split_id)->visual_data();
++    const auto* split = tab_strip_model_->GetSplitData(split_id);
+     session_service->SetSplitTabData(browser_->GetSessionID(), split_id,
+-                                     visual_data);
++                                     split->visual_data());
++    const auto tabs = split->ListTabs();
++    if (tabs.size() > 2) {
++      if (auto* rows = browsr::SplitRows::Get(tabs.front()->GetContents(), split_id)) {
++        session_service->AddWindowExtraData(
++            browser_->GetSessionID(), browsr::SplitRows::Key(split_id).c_str(),
++            base::NumberToString(rows->ratio));
++      }
++    }
+   }
+ }
+ 
 diff --git a/chrome/browser/ui/views/frame/tab_modal_dialog_host.cc b/chrome/browser/ui/views/frame/tab_modal_dialog_host.cc
 index 7ad0e2b..a545bb9 100644
 --- a/chrome/browser/ui/views/frame/tab_modal_dialog_host.cc

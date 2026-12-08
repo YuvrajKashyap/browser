@@ -1,4 +1,4 @@
-param([int]$BrowserProcessId,[ValidateSet('left','right','drag','close','columns','rows','columnsBack','rowsBack','rowsRight','rowsRightBack')][string]$Action)
+param([int]$BrowserProcessId,[ValidateSet('left','right','drag','close','columns','rows','columnsBack','rowsBack','rowsRight','rowsRightBack')][string]$Action,[switch]$PrivateMenu)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'focus_fixture_window.ps1')
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
@@ -15,7 +15,13 @@ public static class SplitInput {
 "@
 [SplitInput]::SetThreadDpiAwarenessContext([IntPtr](-4))|Out-Null
 $handle=(Get-Process -Id $BrowserProcessId).MainWindowHandle
-if (-not [BrowsrFixtureFocus]::Select($handle, $BrowserProcessId)) { throw 'Split fixture lost foreground' }
+if ($PrivateMenu) {
+ if ($Action -notin @('columns','rows')) { throw 'Private restart fixture expects a forward resize' }
+ . (Join-Path $PSScriptRoot 'private_window_input.ps1')
+ $handle = [BrowsrSmokeWindow]::OwnedWindows($BrowserProcessId) | Where-Object {
+   [Windows.Automation.AutomationElement]::FromHandle($_).Current.Name -like '* - Browsr'
+ } | Select-Object -First 1
+} elseif (-not [BrowsrFixtureFocus]::Select($handle, $BrowserProcessId)) { throw 'Split fixture lost foreground' }
 $window=[System.Windows.Automation.AutomationElement]::FromHandle($handle)
 $all=$window.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
 $grid = $Action -match '^(columns|rows)'
@@ -37,6 +43,14 @@ if($Action -eq 'drag' -or $grid) {
  if ($grid) {
    $step=if ($Action -match 'Back$') { -12 } else { 12 }
    if ($rows) { $dx=0; $dy=$step } else { $dx=$step }
+ }
+ if ($PrivateMenu) {
+   $slider.SetFocus()
+   $key=if ($rows) { 0x28 } else { 0x27 }
+   [BrowsrSmokeWindow]::Dispatch($handle,$BrowserProcessId,$key,$true,$false,$false,$false)
+   [BrowsrSmokeWindow]::Dispatch($handle,$BrowserProcessId,$key,$false,$false,$false,$false)
+   Start-Sleep -Milliseconds 800
+   return
  }
  [SplitInput]::SetCursorPos($x,$y)|Out-Null; Start-Sleep -Milliseconds 300
  $hit=[System.Windows.Automation.AutomationElement]::FromPoint([System.Windows.Point]::new($x,$y))

@@ -31,10 +31,20 @@ if ($PrivateMenu) {
         [BrowsrSmokeWindow]::Click($result.hwnd,$BrowserProcessId,
             [int]($rect.Left+$rect.Width/2),[int]($rect.Top+$rect.Height/2))
     }
-    Click-OwnedControl (Await-OwnedControl 'Open tab in split view')
-    foreach ($side in 'Right','Left','Top','Bottom') {
-        $item=Await-OwnedControl "Add $side Split"
-        if ($side -eq $Direction) { $choice=$item }
+    if ($Direction -eq 'Grow') {
+        $button = Find-OwnedControl 'Arrange split view'
+        foreach ($side in 'right','left','top','bottom') {
+            if (!$button) { $button = Find-OwnedControl "Arrange split view - $side view active" }
+        }
+        if (!$button) { throw 'Missing split controls' }
+        Click-OwnedControl $button
+        $choice = Await-OwnedControl 'Add pane'
+    } else {
+        Click-OwnedControl (Await-OwnedControl 'Open tab in split view')
+        foreach ($side in 'Right','Left','Top','Bottom') {
+            $item=Await-OwnedControl "Add $side Split"
+            if ($side -eq $Direction) { $choice=$item }
+        }
     }
     $invoke=$null
     if ($choice.item.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern,[ref]$invoke)) {

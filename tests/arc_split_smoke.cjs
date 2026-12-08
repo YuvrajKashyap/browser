@@ -7,7 +7,8 @@ const { spawn, execFileSync } = require('node:child_process');
 
 const [executable, evidence] = process.argv.slice(2);
 const grid = process.argv.includes('--grid');
-const windowed = grid || process.argv.includes('--windowed');
+const restart = process.argv.includes('--restart');
+const windowed = grid || restart || process.argv.includes('--windowed');
 const viaPalette = process.argv.includes('--palette');
 const profileMove = process.argv.includes('--profile-move');
 const rowMenu = process.argv.includes('--row-menu');
@@ -42,7 +43,7 @@ async function connect(url) {
 
 function input(pid, action) {
   execFileSync('powershell.exe', ['-NoProfile', '-File', 'tests/arc_split_drag_input.ps1',
-    '-BrowserProcessId', String(pid), '-Action', action], { stdio: 'inherit', timeout: 30000 });
+    '-BrowserProcessId', String(pid), '-Action', action, ...(privateMenu ? ['-PrivateMenu'] : [])], { stdio: 'inherit', timeout: 30000 });
 }
 function capture(pid, direction, filename) {
   return execFileSync('python', ['-m', 'tests.arc_split_direction_frame', String(pid), direction,
@@ -99,15 +100,16 @@ async function seedDestination(profile, base) {
 async function checkDirection(base, direction) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'browsr-direction-'));
   const destination = profileMove ? await seedDestination(profile,base) : null;
-  const process = spawn(executable, ['--user-data-dir=' + profile, '--no-first-run',
+  const launch = urls => spawn(executable, ['--user-data-dir=' + profile, '--no-first-run',
     ...(profileMove ? ['--profile-directory=Default'] : []),
     ...(privateMenu ? ['--enable-features=NetworkServiceInProcess2'] : []),
     '--no-default-browser-check', '--remote-debugging-port=0',
     ...(windowed
       ? ['--window-position=80,100', '--window-size=1380,900'] : ['--start-maximized']),
-    '--force-renderer-accessibility', base + '/left'], { stdio: 'ignore' });
+    '--force-renderer-accessibility', ...urls], { stdio: 'ignore' });
+  let process = launch([base + '/left']);
   let browser, newPage, original;
-  try {
+  async function attach() {
     let port;
     for (let i = 0; i < 150 && !port; i++) {
       try { port = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]; }
@@ -118,6 +120,10 @@ async function checkDirection(base, direction) {
     const version = await (await fetch(api + '/json/version')).json();
     browser = await connect(version.webSocketDebuggerUrl);
     await delay(3000);
+    return api;
+  }
+  try {
+    let api = await attach();
     execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
       'tests/arc_split_choose.ps1', '-BrowserProcessId', String(process.pid), '-Direction', direction,
       '-EvidenceDirectory', evidence, ...(viaPalette ? ['-ViaPalette'] : []), ...(privateMenu ? ['-PrivateMenu'] : [])],
@@ -133,10 +139,64 @@ async function checkDirection(base, direction) {
     newPage = await connect(second.webSocketDebuggerUrl);
     await newPage.send('Page.navigate', { url: base + '/first-fallback' });
     await delay(1300);
-    if (grid) {
+    if (grid || restart) {
       const choose = action => execFileSync('powershell.exe', ['-NoProfile', '-File',
         'tests/arc_split_choose.ps1', '-BrowserProcessId', String(process.pid),
-        '-Direction', action, '-EvidenceDirectory', evidence], {stdio:'inherit', timeout:30000});
+        '-Direction', action, '-EvidenceDirectory', evidence, ...(privateMenu ? ['-PrivateMenu'] : [])], {stdio:'inherit', timeout:30000});
+      async function checkRestart(count) {
+        const pages = async () => (await (await fetch(api + '/json/list')).json())
+          .filter(t => t.type === 'page').sort((a,b) => a.url.localeCompare(b.url));
+        async function sizes() {
+          const tabs = await pages();
+          return Promise.all(tabs.map(async tab => {
+            const client = await connect(tab.webSocketDebuggerUrl);
+            try {
+              return (await client.send('Runtime.evaluate', {
+                expression:'[location.href, document.hidden, innerWidth, innerHeight]', returnByValue:true
+              })).result.value;
+            } finally { client.ws.close(); }
+          }));
+        }
+        const initial = await sizes();
+        input(process.pid, direction === 'Bottom' ? 'rows' : 'columns');
+        if (count > 2) input(process.pid, 'rows');
+        const expected = await sizes();
+        const changed = axis => expected.filter((v,i) => v[axis] !== initial[i][axis]).length;
+        const stacked = direction === 'Bottom';
+        const resizedRows = count === 3 ? 2 : count;
+        if (expected.length !== count || expected.some(v => v[1]) ||
+            changed(2) !== (stacked ? 0 : count) ||
+            changed(3) !== (stacked || count > 2 ? resizedRows : 0)) {
+          throw Error('Resize failed ' + JSON.stringify({initial, expected}));
+        }
+        console.log('Before restart', direction, expected);
+        newPage?.ws.close();
+        // A second launch without touching the dividers also exercises session rebuilds.
+        for (let pass = 1; pass <= 2; pass++) {
+          await browser.send('Browser.close');
+          browser.ws.close();
+          for (let i=0; i<150 && process.exitCode === null; i++) await delay(100);
+          if (process.exitCode !== 0) throw Error('Browser did not shut down cleanly');
+          fs.rmSync(path.join(profile, 'DevToolsActivePort'), {force:true});
+          process = launch([]);
+          api = await attach();
+          let restored;
+          for (let i=0; i<25; i++) {
+            restored = await sizes();
+            if (JSON.stringify(expected) === JSON.stringify(restored)) break;
+            await delay(200);
+          }
+          if (JSON.stringify(expected) !== JSON.stringify(restored)) {
+            throw Error('Restored sizes differ: ' + JSON.stringify(restored));
+          }
+          console.log('PASS restored', direction, count, 'restart', pass);
+        }
+        targets = await pages();
+      }
+      if (restart) {
+        await checkRestart(2);
+        if (direction === 'Bottom') return;
+      }
       for (const count of [3, 4]) {
         choose('Grow');
         await delay(1200);
@@ -148,6 +208,10 @@ async function checkDirection(base, direction) {
         pane.ws.close();
         await delay(1000);
         targets = pages;
+        if (restart) {
+          await checkRestart(count);
+          continue;
+        }
         const measure = () => Promise.all(pages.map(async page => {
           const client = await connect(page.webSocketDebuggerUrl);
           try {
@@ -182,6 +246,7 @@ async function checkDirection(base, direction) {
           }
         }
       }
+      if (restart) return;
       for (const page of targets) {
         await browser.send('Target.activateTarget', {targetId:page.id});
         await delay(300);
@@ -317,7 +382,9 @@ const server = http.createServer((request, response) => {
 server.listen(0, '127.0.0.1', async () => {
   const base = 'http://127.0.0.1:' + server.address().port;
   try {
-    for (const direction of grid || profileMove ? ['Right'] : rowMenu ? ['Right', 'Bottom'] : ['Right', 'Left', 'Top', 'Bottom']) await checkDirection(base, direction);
+    const directions = restart || rowMenu ? ['Right', 'Bottom'] :
+      grid || profileMove ? ['Right'] : ['Right', 'Left', 'Top', 'Bottom'];
+    for (const direction of directions) await checkDirection(base, direction);
   } catch (error) {
     console.error(error);
     process.exitCode = 1;
