@@ -16,7 +16,7 @@ public static class SplitInput {
 [SplitInput]::SetThreadDpiAwarenessContext([IntPtr](-4))|Out-Null
 $handle=(Get-Process -Id $BrowserProcessId).MainWindowHandle
 if ($PrivateMenu) {
- if ($Action -notin @('columns','rows')) { throw 'Private restart fixture expects a forward resize' }
+ if ($Action -notmatch '^(columns|rows)') { throw 'Private input requires a grid resize' }
  . (Join-Path $PSScriptRoot 'private_window_input.ps1')
  $handle = [BrowsrSmokeWindow]::OwnedWindows($BrowserProcessId) | Where-Object {
    [Windows.Automation.AutomationElement]::FromHandle($_).Current.Name -like '* - Browsr'
@@ -47,6 +47,7 @@ if($Action -eq 'drag' -or $grid) {
  if ($PrivateMenu) {
    $slider.SetFocus()
    $key=if ($rows) { 0x28 } else { 0x27 }
+   if ($Action -match 'Back$') { $key -= 2 }  # Up or Left
    [BrowsrSmokeWindow]::Dispatch($handle,$BrowserProcessId,$key,$true,$false,$false,$false)
    [BrowsrSmokeWindow]::Dispatch($handle,$BrowserProcessId,$key,$false,$false,$false,$false)
    Start-Sleep -Milliseconds 800

@@ -13,7 +13,10 @@ if ($PrivateMenu) {
         $named=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$label)
         foreach ($hwnd in [BrowsrSmokeWindow]::OwnedWindows($BrowserProcessId)) {
             $surface=[Windows.Automation.AutomationElement]::FromHandle($hwnd)
-            $control=$surface.FindFirst($scope,$named)
+            # The toolbar tooltip has the same name as its button.
+            $control=$surface.FindAll($scope,$named) | Where-Object {
+                $_.Current.ControlType -ne [Windows.Automation.ControlType]::ToolTip
+            } | Select-Object -First 1
             if ($control) { return @{item=$control;hwnd=$hwnd} }
         }
     }
@@ -88,18 +91,34 @@ if ($PrivateMenu) {
         Click-OwnedControl $button
         return
     }
-    if ($Direction -eq 'Grow') {
+    if ($Direction -in 'Grow','Limit') {
         $button = Find-OwnedControl 'Arrange split view'
         foreach ($side in 'right','left','top','bottom') {
             if (!$button) { $button = Find-OwnedControl "Arrange split view - $side view active" }
         }
         if (!$button) { throw 'Missing split controls' }
         for ($attempt=0; $attempt -lt 3; $attempt++) {
-            Click-OwnedControl $button
+            $invoke=$null
+            if ($button.item.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern,[ref]$invoke)) {
+                $invoke.Invoke()
+            } else {
+                Click-OwnedControl $button
+            }
             Start-Sleep -Milliseconds 700
             $choice = Find-OwnedControl 'Add pane'
+            if ($Direction -eq 'Limit') {
+                if ($choice) { throw 'Fifth pane offered' }
+                if (Find-OwnedControl 'Separate views') {
+                    foreach ($down in @($true,$false)) {
+                        [BrowsrSmokeWindow]::Dispatch($button.hwnd,$BrowserProcessId,0x1B,$down,$false,$false,$false)
+                    }
+                    return
+                }
+                continue
+            }
             if ($choice) { break }
         }
+        if ($Direction -eq 'Limit') { throw 'Split menu did not open' }
         if (!$choice) { throw 'Missing Add pane after opening split controls' }
     } else {
         Click-OwnedControl (Await-OwnedControl 'Open tab in split view')
@@ -188,7 +207,7 @@ foreach($label in $labels) {
   if ($Direction -eq 'Limit') {
     if ($element) { throw 'Fifth pane offered' }
     if (-not ($owned | ForEach-Object { $_.FindAll($scope,[System.Windows.Automation.Condition]::TrueCondition) } |
-        Where-Object { $_.Current.Name -match '^Separate views' })) { throw 'Split menu did not open' }
+        Where-Object { $_.Current.Name -eq 'Separate views' })) { throw 'Split menu did not open' }
     [Windows.Forms.SendKeys]::SendWait('{ESC}')
     return
   }
