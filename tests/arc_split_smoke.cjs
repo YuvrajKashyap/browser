@@ -7,7 +7,8 @@ const { spawn, execFileSync } = require('node:child_process');
 
 const [executable, evidence] = process.argv.slice(2);
 const firstPane = process.argv.includes('--first-pane');
-const vacancy = firstPane || process.argv.includes('--vacancy');
+const pairClose = process.argv.includes('--pair-close');
+const vacancy = pairClose || firstPane || process.argv.includes('--vacancy');
 const grid = vacancy || process.argv.includes('--grid');
 const restart = process.argv.includes('--restart');
 const windowed = grid || restart || process.argv.includes('--windowed');
@@ -202,7 +203,7 @@ async function checkDirection(base, direction) {
         await checkRestart(2);
         if (direction === 'Bottom') return;
       }
-      for (const count of [3, 4]) {
+      for (const count of pairClose ? [] : [3, 4]) {
         if (vacancy && privateMenu) input(process.pid, 'columns');
         choose('Grow');
         await delay(1200);
@@ -281,7 +282,9 @@ async function checkDirection(base, direction) {
           })).result.value;
         } finally { client.ws.close(); }
       }
-      if (vacancy) {
+      if (pairClose) {
+        input(process.pid, direction === 'Bottom' ? 'rows' : 'columns');
+      } else if (vacancy) {
         input(process.pid, 'columns');
         input(process.pid, 'rows');
       }
@@ -318,9 +321,9 @@ async function checkDirection(base, direction) {
         console.log('PASS inactive first pane, address refill, Ctrl+W and reflow');
         return;
       }
-      for (const count of [4, 3]) {
+      for (const count of pairClose ? [2] : [4, 3, 2]) {
         const before = await list();
-        const closing = before.find(p => p.url === base + '/pane-' + count);
+        const closing = before.find(p => p.url === base + (count === 2 ? '/first-fallback' : '/pane-' + count));
         const sizes = await Promise.all(before.map(dimensions));
         await closePane(closing);
         let held = await list();
@@ -361,11 +364,14 @@ async function checkDirection(base, direction) {
         await closePane(blank);
         const after = await list();
         if (after.length !== count - 1 || !held.filter(t => t.id !== blank.id).every(p => after.some(t => t.id === p.id))) {
-          throw Error('Second close disturbed another tab');
+          throw Error('Second close disturbed another tab ' + JSON.stringify([held, after].map(group => group.map(t => [t.id, t.url]))));
         }
         const layout = await Promise.all(after.map(dimensions));
         const heights = layout.map(v => v[2]).sort((a,b) => a-b);
-        const reflowed = count === 4
+        const axis = direction === 'Bottom' ? 2 : 1;
+        const reflowed = count === 2
+          ? layout[0][axis] >= sizes[0][axis] + sizes[1][axis]
+          : count === 4
           ? heights[2] > heights[1] && heights[0] + heights[1] <= heights[2]
           : heights[0] === heights[1] && heights[0] > Math.min(...sizes.map(v => v[2]));
         if (layout.some(v => v[0]) || !reflowed) throw Error('Lost split ' + JSON.stringify(layout));
@@ -488,7 +494,7 @@ const server = http.createServer((request, response) => {
 server.listen(0, '127.0.0.1', async () => {
   const base = 'http://127.0.0.1:' + server.address().port;
   try {
-    const directions = restart || rowMenu ? ['Right', 'Bottom'] :
+    const directions = restart || rowMenu || pairClose ? ['Right', 'Bottom'] :
       grid || profileMove ? ['Right'] : ['Right', 'Left', 'Top', 'Bottom'];
     for (const direction of directions) await checkDirection(base, direction);
   } catch (error) {

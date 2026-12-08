@@ -230,7 +230,7 @@ The comparison notes trace [frame behavior](docs/stedding-frame.md), [workspace 
 
 ## Four-pane split view, December 8, 2026
 
-Use the split toolbar menu to add a pane to a pair or trio. Three tabs share a full-height left pane and a stacked right column. Four fill an equal 2 by 2 grid and the menu stops offering Add pane. Drag the vertical divider to resize both columns. Drag the horizontal divider to resize the stacked pair in a trio or both rows in a grid. Either half of the grid's horizontal divider moves both rows together. Drag back near the midpoint to snap to equal sizes. In a three- or four-pane split, close a tab to leave the Space background in its slot. Use the address bar to refill it or close the empty pane to rearrange the remaining tabs. Pairs retain their original close behavior.
+Use the split toolbar menu to add a pane to a pair or trio. Three tabs share a full-height left pane and a stacked right column. Four fill an equal 2 by 2 grid and the menu stops offering Add pane. Drag the vertical divider to resize both columns. Drag the horizontal divider to resize the stacked pair in a trio or both rows in a grid. Either half of the grid's horizontal divider moves both rows together. Drag back near the midpoint to snap to equal sizes. In any split, close a tab to leave the Space background in its slot. Use the address bar to refill it or close the empty pane to rearrange the remaining tabs. Closing an empty half returns the remaining tab to the full content area.
 
 Run `node tests/arc_split_smoke.cjs BROWSER EVIDENCE_DIR --grid` with a disposable fixture. Windows build `63666c7121fecba9` passed the installed grid test, including rendered bounds, four live pages, focus, the menu limit and surviving tab identities. The build also passed the original four-direction, divider, focus and close/archive smoke test.
 
@@ -241,3 +241,5 @@ Windows build `d32710724257d5c4` passed two consecutive clean restarts for side-
 Run `python -m tests.private_desktop node tests/arc_split_smoke.cjs BROWSER EVIDENCE_DIR --restart --private-menu` to resize the native handles with arrow keys in disposable profiles. The fixture launches without a forced restore flag and leaves the dividers untouched between restarts.
 
 Windows build b565554f4765d032 passed all eight clean restart checks. The installed executable passed --vacancy --private-menu with Space artwork, refill, restart and successive four-to-three and three-to-two reflows. The build also passed --first-pane --private-menu for inactive top-left close, address entry and Ctrl+W. Private windows use a plain blank page.
+
+Installed Windows build 17a61712d22aaea9 passed --pair-close --private-menu for resized side-by-side and stacked pairs and --vacancy --private-menu from four panes through restart to one full-size tab. The fixture clicks the close button directly to exclude matching tooltip labels. Accessibility invocation alone was inconclusive.

@@ -377,7 +377,7 @@ index 6382385..61ecb82 100644
    const int last_active_index =
        GetIndexOfLastActiveTab(tab_strip_model, split_id);
 diff --git a/chrome/browser/ui/tabs/tab_strip_model.cc b/chrome/browser/ui/tabs/tab_strip_model.cc
-index 8922a02..7671d72 100644
+index 8922a02..55ee3f9 100644
 --- a/chrome/browser/ui/tabs/tab_strip_model.cc
 +++ b/chrome/browser/ui/tabs/tab_strip_model.cc
 @@ -4,6 +4,8 @@
@@ -389,15 +389,6 @@ index 8922a02..7671d72 100644
  
  #include <algorithm>
  #include <cstddef>
-@@ -827,7 +829,7 @@ TabStripModelChange::Remove TabStripModel::ProcessTabsForDetach(
-       tab->WillBecomeHidden(base::PassKey<TabStripModel>());
-     }
- 
--    // Tell the tab it’s being detached (inserted into another window).
-+    // Tell the tab itÃ¢â‚¬â„¢s being detached (inserted into another window).
-     tab->WillDetach(base::PassKey<TabStripModel>(),
-                     tabs::TabInterface::DetachReason::kInsertIntoOtherWindow);
- 
 @@ -1437,7 +1439,75 @@ void TabStripModel::CloseWebContents(content::WebContents* contents,
  
    CHECK(contents);
@@ -407,13 +398,12 @@ index 8922a02..7671d72 100644
 +  const auto split = closing->GetSplit();
 +  if (!split || closing_all_ || browser_shutdown::HasShutdownStarted() ||
 +      !(close_types & (TabCloseTypes::CLOSE_USER_GESTURE |
-+                       TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB)) ||
-+      GetSplitData(*split)->ListTabs().size() < 3) {
++                       TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB))) {
 +    CloseTabs({contents}, close_types);
 +    return;
 +  }
 +
-+  // Run the normal close path first. Only reconstruct the grid after a
++  // Run the normal close path first. Only reconstruct the split after a
 +  // successful detach, never while a beforeunload prompt is pending.
 +  const auto* data = GetSplitData(*split);
 +  const auto members = data->ListTabs();
@@ -433,7 +423,8 @@ index 8922a02..7671d72 100644
 +
 +  auto self = weak_factory_.GetWeakPtr();
 +  CloseTabs({contents}, vacant ? TabCloseTypes::CLOSE_USER_GESTURE : close_types);
-+  if (!self || closing_all_ || ContainsSplit(*split) ||
++  if (!self || (vacant && survivors.size() == 1) || closing_all_ ||
++      ContainsSplit(*split) ||
 +      browser_shutdown::HasShutdownStarted()) {
 +    return;
 +  }

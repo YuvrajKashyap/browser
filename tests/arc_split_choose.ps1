@@ -59,12 +59,14 @@ if ($PrivateMenu) {
         $named=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,'Close this view')
         $buttons = foreach ($hwnd in [BrowsrSmokeWindow]::OwnedWindows($BrowserProcessId)) {
             $surface=[Windows.Automation.AutomationElement]::FromHandle($hwnd)
-            $surface.FindAll($scope,$named) | Where-Object { !$_.Current.IsOffscreen }
+            $surface.FindAll($scope,$named) | Where-Object {
+                !$_.Current.IsOffscreen -and $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button
+            } | ForEach-Object { @{item=$_;hwnd=$hwnd} }
         }
-        $button = $buttons | Sort-Object { $_.Current.BoundingRectangle.Right + $_.Current.BoundingRectangle.Bottom } -Descending:($Direction -eq 'ClosePane') | Select-Object -First 1
+        $button = $buttons | Sort-Object { $_.item.Current.BoundingRectangle.Right + $_.item.Current.BoundingRectangle.Bottom } -Descending:($Direction -eq 'ClosePane') | Select-Object -First 1
         if (!$button) { throw 'Missing split close button' }
-        Write-Output "Close pane at $($button.Current.BoundingRectangle)"
-        $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        Write-Output "Close pane at $($button.item.Current.BoundingRectangle)"
+        Click-OwnedControl $button
         return
     }
     if ($Direction -eq 'Grow') {
