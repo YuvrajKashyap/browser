@@ -39,7 +39,7 @@ $checks = [ordered]@{
         $browser, (Join-Path $evidence 'visual-pointer'), '--pointer-only')
     'Favorite artwork across redirects' = @('python', '-m', 'tests.arc_favorite_art_smoke', $browser, '--scratch', $evidence)
     'Forced contrast and fullscreen' = @('python', '-m', 'tests.arc_high_contrast_frame', $browser, (Join-Path $evidence 'contrast'))
-    'New tab search contrast' = @('python', '-m', 'tests.arc_web_high_contrast', $browser)
+    'Home wordmark contrast in forced colors' = @('python', '-m', 'tests.arc_web_high_contrast', $browser)
     'Restored frame across connected monitors' = @('python', '-m', 'tests.arc_multimonitor_frame', $browser, (Join-Path $evidence 'monitors'))
     'Normal page outline and fullscreen' = @('python', '-m', 'tests.arc_outline_native', $browser, (Join-Path $evidence 'outline'))
     'Space switching and restart' = @('python', '-m', 'tests.private_desktop', 'node', 'tests/arc_browser_smoke.mjs', $browser, $evidence, '--private-keys')

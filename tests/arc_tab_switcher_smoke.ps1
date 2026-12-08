@@ -219,7 +219,7 @@ Expect-Page 'AnchorHome'
 Tap 40
 Tap 13
 Expect-Page 'Recent7'
-if ((@(Tabs)).Count -ne 9) {throw 'Switch to an address match duplicated an open tab'}
+if ((@(Tabs)).Count -ne 9) {throw "Unexpected tabs after switch: $((Tabs | ForEach-Object {$_.Current.Name}) -join ' | ')"}
 Chord 84
 [void](Wait-Until { $uia::FocusedElement.Current.ControlType -eq $types::Edit } 'Command field did not reopen')
 Tap 9

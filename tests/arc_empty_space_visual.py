@@ -223,10 +223,11 @@ def capture(executable, evidence, secure_page=False, reference_host=False):
                         for x in (.14, .40, .69, .93)]
 
             blank_bar = titlebar_samples(resting)
-            assert all(blank_bar[2][i] - blank_bar[0][i] >= 35 for i in range(3)), (
-                "The light Space gradient does not reach the native titlebar", blank_bar)
-            assert all(blank_bar[3][i] - blank_bar[0][i] >= 24 for i in range(3)), (
-                "The gradients under the toolbar and Windows caption controls are disconnected", blank_bar)
+            # The muted titlebar blends toward a 2.5% highlight, then back at the edge.
+            assert all(1 <= blank_bar[2][i] - blank_bar[0][i] <= 9 for i in range(3)), (
+                "Missing or excessive empty Space highlight", blank_bar)
+            assert max(abs(a-b) for a,b in zip(blank_bar[3], blank_bar[0])) <= 6, (
+                "Caption controls do not blend with the frame", blank_bar)
             controls = json.loads(subprocess.check_output(["powershell", "-NoProfile", "-ExecutionPolicy",
                 "Bypass", "-File", str(Path(__file__).with_name("read_blank_space_controls.ps1")),
                 str(hwnd)], encoding="utf-8", timeout=30))
