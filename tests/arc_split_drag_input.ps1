@@ -1,4 +1,4 @@
-param([int]$BrowserProcessId,[ValidateSet('left','right','drag','close')][string]$Action)
+param([int]$BrowserProcessId,[ValidateSet('left','right','drag','close','columns','rows','columnsBack','rowsBack','rowsRight','rowsRightBack')][string]$Action,[switch]$PrivateMenu)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'focus_fixture_window.ps1')
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
@@ -15,19 +15,49 @@ public static class SplitInput {
 "@
 [SplitInput]::SetThreadDpiAwarenessContext([IntPtr](-4))|Out-Null
 $handle=(Get-Process -Id $BrowserProcessId).MainWindowHandle
-if (-not [BrowsrFixtureFocus]::Select($handle, $BrowserProcessId)) { throw 'Split fixture lost foreground' }
+if ($PrivateMenu) {
+ if ($Action -notin @('columns','rows')) { throw 'Private restart fixture expects a forward resize' }
+ . (Join-Path $PSScriptRoot 'private_window_input.ps1')
+ $handle = [BrowsrSmokeWindow]::OwnedWindows($BrowserProcessId) | Where-Object {
+   [Windows.Automation.AutomationElement]::FromHandle($_).Current.Name -like '* - Browsr'
+ } | Select-Object -First 1
+} elseif (-not [BrowsrFixtureFocus]::Select($handle, $BrowserProcessId)) { throw 'Split fixture lost foreground' }
 $window=[System.Windows.Automation.AutomationElement]::FromHandle($handle)
 $all=$window.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
-$slider=$all | Where-Object {$_.Current.Name -eq 'Split View Resize Handle (draggable)'} | Select-Object -First 1
+$grid = $Action -match '^(columns|rows)'
+$rows = $Action -match '^rows'
+$handles=@($all | Where-Object {
+  $bounds = $_.Current.BoundingRectangle
+  $_.Current.Name -eq 'Split View Resize Handle (draggable)' -and
+    (!$grid -or (!$bounds.IsEmpty -and (($bounds.Width -gt $bounds.Height) -eq $rows)))
+} | Sort-Object { $_.Current.BoundingRectangle.Left })
+$slider = $handles[0]
+if ($Action -match '^rowsRight') {
+  if ($handles.Count -ne 2) { throw 'Expected a row handle in each column' }
+  $slider = $handles[1]
+}
 if(!$slider){throw 'Split resize handle missing'}
 $rect=$slider.Current.BoundingRectangle; $x=[int](($rect.Left+$rect.Right)/2); $y=[int](($rect.Top+$rect.Bottom)/2)
-if($Action -eq 'drag') {
+if($Action -eq 'drag' -or $grid) {
+ $dx=30; $dy=0
+ if ($grid) {
+   $step=if ($Action -match 'Back$') { -12 } else { 12 }
+   if ($rows) { $dx=0; $dy=$step } else { $dx=$step }
+ }
+ if ($PrivateMenu) {
+   $slider.SetFocus()
+   $key=if ($rows) { 0x28 } else { 0x27 }
+   [BrowsrSmokeWindow]::Dispatch($handle,$BrowserProcessId,$key,$true,$false,$false,$false)
+   [BrowsrSmokeWindow]::Dispatch($handle,$BrowserProcessId,$key,$false,$false,$false,$false)
+   Start-Sleep -Milliseconds 800
+   return
+ }
  [SplitInput]::SetCursorPos($x,$y)|Out-Null; Start-Sleep -Milliseconds 300
  $hit=[System.Windows.Automation.AutomationElement]::FromPoint([System.Windows.Point]::new($x,$y))
  Write-Output "pointer target: $($hit.Current.Name); slider=$rect"
- if($hit.Current.Name -ne 'Split View Resize Handle (draggable)'){throw 'Pointer is not over the split handle'}
+ if($hit.Current.ProcessId -ne $BrowserProcessId -or $hit.Current.Name -ne 'Split View Resize Handle (draggable)'){throw 'Pointer is not over the split handle'}
  [SplitInput]::mouse_event(2,0,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 150
- for($i=1;$i -le 10;$i++){[SplitInput]::SetCursorPos(($x+30*$i),$y)|Out-Null;Start-Sleep -Milliseconds 35}
+ for($i=1;$i -le 10;$i++){[SplitInput]::SetCursorPos(($x+$dx*$i),($y+$dy*$i))|Out-Null;Start-Sleep -Milliseconds 35}
  [SplitInput]::mouse_event(4,0,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 600
 } else {
  $px=if($Action -eq 'left'){ $x-500 }else{$x+500}

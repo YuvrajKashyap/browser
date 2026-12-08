@@ -227,3 +227,27 @@ On the 0c535da9 intermediate installation, selecting right, left, top or bottom 
 The private Arc behavior recordings and frame references are indexed in the local project notes. The synthetic acceptance runner is in [tools/verify_windows.ps1](tools/verify_windows.ps1). The direct Chromium revision and ordered changes are in [CHROMIUM_REVISION](CHROMIUM_REVISION) and [patches/series](patches/series).
 
 The comparison notes trace [frame behavior](docs/stedding-frame.md), [workspace behavior](docs/stedding-workspace.md) and [keyboard commands](docs/stedding-commands.md) to the inspected Stedding revision.
+
+## Four-pane split view, December 8, 2026
+
+Use the split toolbar menu to add a pane to a pair or trio. Three tabs share a full-height left pane and a stacked right column. Four fill an equal 2 by 2 grid and the menu stops offering Add pane. Drag the vertical divider to resize both columns. Drag the horizontal divider to resize the stacked pair in a trio or both rows in a grid. Either half of the grid's horizontal divider moves both rows together. Drag back near the midpoint to snap to equal sizes. In any split, close a tab to leave the Space background in its slot. Use the address bar to refill it or close the empty pane to rearrange the remaining tabs. Closing an empty half returns the remaining tab to the full content area.
+
+Run `node tests/arc_split_smoke.cjs BROWSER EVIDENCE_DIR --grid` with a disposable fixture. Windows build `63666c7121fecba9` passed the installed grid test, including rendered bounds, four live pages, focus, the menu limit and surviving tab identities. The build also passed the original four-direction, divider, focus and close/archive smoke test.
+
+Build `434cb9fd2515c496` passed the updated grid test on the installed executable. The fixture dragged each divider 120 physical pixels and returned it to center. It checked both horizontal segments in the four-pane layout and confirmed that the full-height page in the three-pane layout kept its height. The two-pane smoke test passed with `--windowed`. That build reset row heights on restart.
+
+Windows build `d32710724257d5c4` passed two consecutive clean restarts for side-by-side pairs, stacked pairs, three tabs and four tabs. The installed executable restored each visible URL with identical viewport dimensions at the original window size, including grid widths of 600 and 499 and row heights of 463 and 363 CSS pixels. Browsr saves proportions so changed window sizes can scale the panes.
+
+Run `python -m tests.private_desktop node tests/arc_split_smoke.cjs BROWSER EVIDENCE_DIR --restart --private-menu` to resize the native handles with arrow keys in disposable profiles. The fixture launches without a forced restore flag and leaves the dividers untouched between restarts.
+
+Windows build b565554f4765d032 passed all eight clean restart checks. The installed executable passed --vacancy --private-menu with Space artwork, refill, restart and successive four-to-three and three-to-two reflows. The build also passed --first-pane --private-menu for inactive top-left close, address entry and Ctrl+W. Private windows use a plain blank page.
+
+Installed Windows build 17a61712d22aaea9 passed --pair-close --private-menu for resized side-by-side and stacked pairs and --vacancy --private-menu from four panes through restart to one full-size tab. The fixture clicks the close button directly to exclude matching tooltip labels. Accessibility invocation alone was inconclusive.
+
+Drag a standalone tab from the same window's sidebar into an empty pane. Browsr moves the live tab into that slot, preserves the divider positions and focuses the dropped page. Dropping on an occupied pane leaves the split alone. Every tab keeps its own pin state and original group. A drop across sidebar collections links the pane positions without moving the tabs in the sidebar. Space pins keep their catalog entries and home URLs. Mixed layouts use Add pane and Separate tabs in the toolbar and save pane order and both divider proportions with the session.
+
+Installed Windows build afc98a349939fae8 passed --drop --private-menu in tests/arc_split_smoke.cjs on a private fixture desktop. The test checked live JavaScript state, target IDs, unchanged pane sizes, occupied-pane rejection and subsequent two-step closes for four, three, side-by-side and stacked layouts. Touch and cross-window drags remain untested.
+
+Windows build eb405739de5c545a passed 12 sidebar drops with --pinned-drop, --grouped-drop and --space-drop, each with --private-menu in tests/arc_split_smoke.cjs. Fresh side-by-side pairs, stacked pairs, trios and grids retained the same live page, tab identity and pane sizes. Tests compared native pin status, original group ID and the Space pin key, Space and home URL after clean shutdown. The installed executable passed --drop with ordinary tabs and subsequent close and reflow.
+
+Windows build 0d89582adb584fb2 supersedes the shared-membership behavior. The --pinned-drop and --grouped-drop tests compared pin and group membership for every tab before and after dropping, then verified resizing, clean restart and two-step close in side-by-side pairs, stacked pairs, trios and grids. The --space-drop tests checked the saved Space pin in each layout. On the installed executable, --mixed-drop verified a single grid containing one Favorite, one grouped page and two ordinary pages. The --drop regression passed in all four layouts. Run these options individually with --private-menu on the private desktop.

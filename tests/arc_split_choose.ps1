@@ -31,10 +31,82 @@ if ($PrivateMenu) {
         [BrowsrSmokeWindow]::Click($result.hwnd,$BrowserProcessId,
             [int]($rect.Left+$rect.Width/2),[int]($rect.Top+$rect.Height/2))
     }
-    Click-OwnedControl (Await-OwnedControl 'Open tab in split view')
-    foreach ($side in 'Right','Left','Top','Bottom') {
-        $item=Await-OwnedControl "Add $side Split"
-        if ($side -eq $Direction) { $choice=$item }
+    if ($Direction -in 'CloseKey','SpacePin' -or $Direction -like 'Fill:*') {
+        $window = [BrowsrSmokeWindow]::OwnedWindows($BrowserProcessId) | Where-Object {
+            [Windows.Automation.AutomationElement]::FromHandle($_).Current.Name -like '* - Browsr'
+        } | Select-Object -First 1
+        function Key([int]$key,[bool]$control) {
+            foreach ($down in @($true,$false)) {
+                [BrowsrSmokeWindow]::Dispatch($window,$BrowserProcessId,$key,$down,$false,$control,$false)
+            }
+        }
+        if ($Direction -eq 'SpacePin') { Key 0x44 $true; return }
+        if ($Direction -eq 'CloseKey') { Key 0x57 $true; return }
+        Key 0x4C $true
+        Start-Sleep -Milliseconds 500
+        $surface=[Windows.Automation.AutomationElement]::FromHandle($window)
+        $bar = Await-OwnedControl 'Command bar'
+        $condition=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Edit)
+        $edit=$bar.item.FindFirst($scope,$condition)
+        if (!$edit -or $edit.Current.ControlType -ne [Windows.Automation.ControlType]::Edit) { throw 'Address input not focused' }
+        $value=$edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+        if ($value.Current.Value) { throw 'Empty pane exposed an internal address' }
+        $value.SetValue($Direction.Substring(5))
+        Start-Sleep -Milliseconds 400
+        Key 0x0D $false
+        return
+    }
+    $topPane = $Direction -in 'CloseTop','DropTop'
+    if ($topPane -or $Direction -in 'Drop','DropFirst' -or $Direction -eq 'ClosePane' -or $Direction -eq 'CloseFirst') {
+        $named=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,'Close this view')
+        $buttons = foreach ($hwnd in [BrowsrSmokeWindow]::OwnedWindows($BrowserProcessId)) {
+            $surface=[Windows.Automation.AutomationElement]::FromHandle($hwnd)
+            $surface.FindAll($scope,$named) | Where-Object {
+                !$_.Current.IsOffscreen -and $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button
+            } | ForEach-Object { @{item=$_;hwnd=$hwnd} }
+        }
+        if ($topPane) {
+            # Stacked panes share a right edge. Exclude inactive toolbar controls.
+            $right = ($buttons | ForEach-Object { $_.item.Current.BoundingRectangle.Right } | Measure-Object -Maximum).Maximum
+            $buttons = $buttons | Where-Object { $_.item.Current.BoundingRectangle.Right -ge $right - 3 }
+        }
+        $button = $buttons | Sort-Object { $_.item.Current.BoundingRectangle.Right + $_.item.Current.BoundingRectangle.Bottom } -Descending:($Direction -notin 'CloseFirst','DropFirst','CloseTop','DropTop') | Select-Object -First 1
+        if (!$button) { throw 'Missing split close button' }
+        Write-Output "$Direction at $($button.item.Current.BoundingRectangle)"
+        if ($Direction -in 'Drop','DropFirst','DropTop') {
+            $surface=[Windows.Automation.AutomationElement]::FromHandle($button.hwnd)
+            $tabType=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::TabItem)
+            $tabs=$surface.FindAll($scope,$tabType)
+            $source=$tabs | Where-Object { $_.Current.Name -like '*DragSource*' } | Select-Object -First 1
+            if (!$source) { throw "Missing source tab $($tabs | ForEach-Object { $_.Current.Name })" }
+            $r=$source.Current.BoundingRectangle
+            Write-Output "Source $r $($source.Current.Name)"
+            $dest=$button.item.Current.BoundingRectangle
+            [BrowsrSmokeWindow]::Drag($button.hwnd,$BrowserProcessId,[int]($r.Left+$r.Width/2),[int]($r.Top+$r.Height/2),[int]($dest.Left-160),[int]($dest.Top-160))
+            return
+        }
+        Click-OwnedControl $button
+        return
+    }
+    if ($Direction -eq 'Grow') {
+        $button = Find-OwnedControl 'Arrange split view'
+        foreach ($side in 'right','left','top','bottom') {
+            if (!$button) { $button = Find-OwnedControl "Arrange split view - $side view active" }
+        }
+        if (!$button) { throw 'Missing split controls' }
+        for ($attempt=0; $attempt -lt 3; $attempt++) {
+            Click-OwnedControl $button
+            Start-Sleep -Milliseconds 700
+            $choice = Find-OwnedControl 'Add pane'
+            if ($choice) { break }
+        }
+        if (!$choice) { throw 'Missing Add pane after opening split controls' }
+    } else {
+        Click-OwnedControl (Await-OwnedControl 'Open tab in split view')
+        foreach ($side in 'Right','Left','Top','Bottom') {
+            $item=Await-OwnedControl "Add $side Split"
+            if ($side -eq $Direction) { $choice=$item }
+        }
     }
     $invoke=$null
     if ($choice.item.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern,[ref]$invoke)) {
@@ -65,8 +137,10 @@ if ($ViaPalette) {
     return
 }
 function items { return $window.FindAll($scope,[System.Windows.Automation.Condition]::TrueCondition) }
+$expand = $Direction -in @('Grow','Limit')
+$pattern = if ($expand) { '^Arrange split view' } else { '^Open tab in split view$' }
 $button=$null
-for($i=0;$i -lt 30 -and !$button;$i++){ $button=items | Where-Object {$_.Current.Name -eq 'Open tab in split view'} | Select-Object -First 1; if(!$button){Start-Sleep -Milliseconds 500} }
+for($i=0;$i -lt 30 -and !$button;$i++){ $button=items | Where-Object {$_.Current.Name -match $pattern} | Select-Object -First 1; if(!$button){Start-Sleep -Milliseconds 500} }
 if (!$button) { items | ForEach-Object { Write-Output ($_.Current.Name + ' | ' + $_.Current.ControlType.ProgrammaticName) }; throw 'Split button not found' }
 Add-Type @"
 using System;
@@ -78,10 +152,18 @@ public static class SplitMouse {
 }
 "@
 [SplitMouse]::SetThreadDpiAwarenessContext([IntPtr](-4)) | Out-Null
-$rect=$button.Current.BoundingRectangle
-[SplitMouse]::SetCursorPos([int](($rect.Left+$rect.Right)/2),[int](($rect.Top+$rect.Bottom)/2)) | Out-Null
-[SplitMouse]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
-[SplitMouse]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+function Click-FixtureControl($control) {
+  $rect = $control.Current.BoundingRectangle
+  $x = [int]($rect.Left + $rect.Width / 2)
+  $y = [int]($rect.Top + $rect.Height / 2)
+  [SplitMouse]::SetCursorPos($x,$y) | Out-Null
+  Start-Sleep -Milliseconds 150
+  $hit = [Windows.Automation.AutomationElement]::FromPoint([System.Windows.Point]::new($x,$y))
+  if ($hit.Current.ProcessId -ne $BrowserProcessId) { throw 'Split fixture obscured' }
+  [SplitMouse]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+  [SplitMouse]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+}
+Click-FixtureControl $button
 Start-Sleep -Milliseconds 700
 Add-Type -AssemblyName System.Drawing
 $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -92,19 +174,25 @@ $bitmap.Save((Join-Path $EvidenceDirectory ('menu-' + $Direction + '.png')))
 $graphics.Dispose();$bitmap.Dispose()
 $owned=$root.FindAll([System.Windows.Automation.TreeScope]::Children,$condition)
 $wanted = "Add $Direction Split"
-foreach($label in @('Add Right Split','Add Left Split','Add Top Split','Add Bottom Split')) {
+$labels = @('Add Right Split','Add Left Split','Add Top Split','Add Bottom Split')
+if ($expand) { $wanted = 'Add pane'; $labels = @($wanted) }
+foreach($label in $labels) {
   $named=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$label)
   $element=$null
   foreach($surface in $owned) {
     $element=$surface.FindFirst($scope,$named)
     if ($element) { break }
   }
+  if ($Direction -eq 'Limit') {
+    if ($element) { throw 'Fifth pane offered' }
+    if (-not ($owned | ForEach-Object { $_.FindAll($scope,[System.Windows.Automation.Condition]::TrueCondition) } |
+        Where-Object { $_.Current.Name -match '^Separate views' })) { throw 'Split menu did not open' }
+    [Windows.Forms.SendKeys]::SendWait('{ESC}')
+    return
+  }
   if (-not $element) { throw "Missing menu item: $label" }
   if ($label -eq $wanted) { $choice = $element }
 }
 if (-not $choice) { throw "Direction argument was: $Direction" }
-$rect=$choice.Current.BoundingRectangle
-[SplitMouse]::SetCursorPos([int](($rect.Left+$rect.Right)/2),[int](($rect.Top+$rect.Bottom)/2)) | Out-Null
-[SplitMouse]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
-[SplitMouse]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+Click-FixtureControl $choice
 Write-Output "selected $Direction"
