@@ -7,6 +7,10 @@ on:
         type: choice
         options: [windows-x64, macos-arm64, macos-x64]
         required: true
+      upload_downloads:
+        description: Make tested downloads available to repository readers
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -35,6 +39,7 @@ jobs:
           $archive = (Get-ChildItem "$env:BROWSR_STAGE/downloads/*.zip").FullName
           python -m tests.windows_download_smoke $archive "$env:BROWSR_STAGE/install-check"
       - uses: actions/upload-artifact@v4
+        if: inputs.upload_downloads == true
         with:
           name: Browsr-windows-x64
           path: ${{ env.BROWSR_STAGE }}/downloads/*
@@ -57,6 +62,7 @@ jobs:
           python3 -m tools.package_macos_download "$BROWSR_CHROMIUM_SRC/out/Browsr-$cpu/Browsr.app" "$stage/downloads"
           python3 -m tests.macos_download_smoke "$stage"/downloads/*.dmg
       - uses: actions/upload-artifact@v4
+        if: inputs.upload_downloads == true
         with:
           name: Browsr-${{ inputs.platform }}-development
           path: ${{ env.BROWSR_STAGE }}/downloads/*

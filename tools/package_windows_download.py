@@ -18,6 +18,16 @@ BOOTSTRAP = ("install_windows.py", "windows_browser_registration.py", "windows_s
              "windows_uninstall_registration.py")
 
 
+def check_runtime_paths(inventory, version):
+    # Compare names separately from the receipt, which comes from the build machine.
+    baseline = ROOT / "tools/distribution/windows-runtime-paths.txt"
+    expected = set(baseline.read_text(encoding="utf-8").splitlines())
+    actual = set(inventory)
+    if actual != expected or f"{version}.manifest" not in actual:
+        raise ValueError(f"Unreviewed runtime inventory ({len(actual - expected)} extra, "
+                         f"{len(expected - actual)} missing). Review paths before packaging.")
+
+
 def append_runtime(bundle, installed, manifest):
     for name, record in sorted(manifest.items()):
         rel = Path(name)
@@ -58,13 +68,13 @@ def package(receipt_file, output, *, sign_setup=None):
     if version != receipt["version"] or identity != receipt["sha256"]:
         raise ValueError("Installed version or manifest does not match the receipt")
     inventory = json.loads(raw_inventory)
+    check_runtime_paths(inventory, version)
     required = {"chrome.exe", "chrome.dll", "notification_helper.exe", "arc-importer/pythonw.exe",
                 "arc-importer/LICENSE.txt", "licenses/LICENSE", "licenses/LICENSE.chromium",
                 "Uninstall Browsr.ps1", "licenses/chromium-credits.html"}
     if not required.issubset(inventory):
         raise ValueError("Installed runtime is missing required browser, installer or license files")
     check_credits(installed)
-    rev = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     output.mkdir(parents=True, exist_ok=True)
     target = output / f"Browsr-{version}-{identity[:12]}-windows-x64.zip"
     setup = target.with_suffix(".exe")
@@ -74,7 +84,7 @@ def package(receipt_file, output, *, sign_setup=None):
     with tempfile.TemporaryDirectory(dir=output) as temp:
         staging = Path(temp)
         corresponding = staging / "Browsr-source.zip"
-        archive_source(ROOT, corresponding)
+        rev = archive_source(ROOT, corresponding)
         archive = staging / target.name
         with zipfile.ZipFile(archive, "x", zipfile.ZIP_DEFLATED, compresslevel=3) as bundle:
             append_runtime(bundle, installed, inventory)

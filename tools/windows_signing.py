@@ -50,7 +50,7 @@ def signed_runtime(source, dest, manifest, stamp):
 
 def package_signed(receipt, output, tool, plugin, metadata):
     from tools.install_windows import version_of
-    from tools.package_windows_download import package
+    from tools.package_windows_download import check_runtime_paths, package
 
     def stamp(path):
         sign(path, tool, plugin, metadata)
@@ -63,6 +63,7 @@ def package_signed(receipt, output, tool, plugin, metadata):
             version_of(exe) != info["version"] or exe.name != "chrome.exe"):
         raise ValueError("Installation receipt mismatch")
     inventory = json.loads(raw)
+    check_runtime_paths(inventory, info["version"])
     if not BUILT.issubset(inventory):
         raise ValueError("Missing signing inputs")
     output.mkdir(parents=True, exist_ok=True)

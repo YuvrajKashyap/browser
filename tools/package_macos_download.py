@@ -113,8 +113,7 @@ def package(app, output, signing_identity=None, notary_profile=None):
         stage.mkdir()
         command("ditto", app, stage / "Browsr.app")
         (stage / "Applications").symlink_to("/Applications")
-        rev = command("git", "-C", ROOT, "rev-parse", "HEAD")
-        archive_source(ROOT, stage / "Browsr-source.zip")
+        rev = archive_source(ROOT, stage / "Browsr-source.zip")
         (stage / "Read me.txt").write_text(f"Drag Browsr to Applications and open it.\n\n"
             f"Browsr base revision: https://github.com/YuvrajKashyap/browser/tree/{rev}\n"
             f"Chromium source: https://chromium.googlesource.com/chromium/src/+/"
