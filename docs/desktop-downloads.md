@@ -13,7 +13,29 @@ To create a candidate, build and install from the same committed source tree and
     python -m tools.package_windows_download C:/path/to/install.json C:/path/to/downloads
     python -m tests.windows_download_smoke C:/path/to/downloads/Browsr-<version>-<id>-windows-x64.zip C:/path/to/scratch
 
-The smoke installs the EXE and ZIP into separate temporary directories and launches each installed sandbox against a loopback page. It also checks that the ZIP can update the EXE installation and that a modified runtime fails installation. The sibling SHA-256 file covers both downloads. Verify the appropriate entry with `Get-FileHash -Algorithm SHA256`. The packager creates an unsigned setup binary. A publisher that signs it must regenerate the checksum for the signed file.
+The smoke installs the EXE and ZIP into separate temporary directories and launches each installed sandbox against a loopback page. It also checks that the ZIP can update the EXE installation and that a modified runtime fails installation. The sibling SHA-256 file covers both downloads. Verify the appropriate entry with `Get-FileHash -Algorithm SHA256`. The default command creates an unsigned development installer.
+
+### Private Windows signing
+
+Use a reviewed, clean checkout and a matching trusted local build receipt. Keep credentials and metadata outside the checkout. This command contacts Microsoft for signing and timestamping and consumes signing quota. It leaves the installed browser unchanged and does not publish files.
+
+1. Follow the [Microsoft Artifact Signing quickstart](https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart). Create a Public Trust profile after identity validation and grant the operator the Artifact Signing Certificate Profile Signer role scoped to that profile.
+2. Use x64 Windows SDK SignTool, the x64 .NET 8 runtime and the [Microsoft signing client](https://learn.microsoft.com/en-us/azure/artifact-signing/how-to-signing-integrations). For a portable runtime set DOTNET_ROOT and DOTNET_ROOT_X64 to the directory containing dotnet.exe. Authenticate with the intended Azure identity.
+3. Create metadata.json with Endpoint (the exact regional HTTPS service URL), CodeSigningAccountName and CertificateProfileName from the Azure resource. Use a new private output directory.
+
+    python -m tools.windows_signing C:/private/install.json C:/private/signed C:/sdk/x64/signtool.exe C:/client/bin/x64/Azure.CodeSigning.Dlib.dll C:/private/metadata.json
+
+The signer checks the source inventory, signs staged browser components and the uninstaller, then rebuilds the runtime manifest. It signs the EXE after embedding the ZIP and calculates the final hashes last. SignTool verifies trust and timestamps. Third-party files retain their original signatures. The ZIP and its CMD entry point do not provide an Authenticode publisher prompt. Prefer the signed EXE for downloads.
+
+Before distribution, match the certificate subject to the approved publisher, check both hashes, run the download smoke above and repeat installation, launch, restart, update and uninstall on clean supported Windows systems using the exact signed bytes. Check SmartScreen separately on a downloaded copy. A valid signature does not guarantee reputation. Keep the previous installer for recovery.
+
+### Clean Windows test
+
+Use a fresh disposable x64 Windows VM with a standard local account named BrowsrCheck. Keep the developer profile, shared folders and credentials out of the guest. Mount the installer and test script on read-only media and compare the SHA-256 with the original build record. From that account run the following in Windows PowerShell, substituting the actual drive and hash.
+
+    powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File D:\windows_clean_install.ps1 -Setup D:\setup.exe -Sha256 <64-hex-digits>
+
+The test checks the default shortcut, a fresh profile, persistent default space across two launches, absence of imported pins and favorites, and removal of the installed app while preserving preferences. It leaves the profile in place. Restore the clean VM snapshot before testing another candidate. Record Windows edition, build, architecture, account type and package hash. A window title alone does not verify rendering. Inspect the new tab and run the separate loopback smoke.
 
 ## macOS on Apple Silicon and Intel
 

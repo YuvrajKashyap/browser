@@ -48,7 +48,7 @@ def check_credits(installed):
         raise ValueError("Chromium credits are incomplete. Rebuild with generate_about_credits = true")
 
 
-def package(receipt_file, output):
+def package(receipt_file, output, *, sign_setup=None):
     receipt = json.loads(receipt_file.read_bytes())
     executable = full_path(receipt["executable"])
     installed = executable.parent
@@ -110,6 +110,8 @@ def package(receipt_file, output):
                         f"/resource:{archive.name},Browsr.zip", f"/out:{setup.name}", metadata.name,
                         ROOT / "tools/distribution/windows_setup.cs"], cwd=staging, check=True)
         executable_installer = staging / setup.name
+        if sign_setup:
+            sign_setup(executable_installer)
         checksum_temp = staging / checksum_file.name
         checksum_temp.write_text("".join(f"{digest(item)}  {item.name}\n" for item in
                                          (executable_installer, archive)), encoding="ascii")
