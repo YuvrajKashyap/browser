@@ -23,6 +23,7 @@ def run(browser=None, initial_source=None, *, macos=False):
     source = tk.StringVar(value=str(initial or ""))
     status = tk.StringVar(value="Choose your Arc folder, verified workspace ZIP or Arc Markdown export.")
     extras = tk.BooleanVar(value=False)
+    sites = tk.BooleanVar(value=False)
     ttk.Label(frame, text="Import from Arc",
               font=("Helvetica Neue" if macos else "Segoe UI", 17, "bold")).grid(sticky="w")
     scope = ("Preview the Spaces and tabs in your Arc workspace before opening them in a separate Browsr workspace. "
@@ -41,6 +42,13 @@ def run(browser=None, initial_source=None, *, macos=False):
             for button in buttons:
                 button.state(["!disabled"] if not busy else ["disabled"])
             selected = tree.selection()
+            if not macos:
+                from tools.arc_sites import eligible
+                available = verified and eligible(verified.source) and selected and all(
+                    verified.profile_folders[int(n) - 1] for n in selected)
+                site_check.state(["!disabled"] if available and not busy else ["disabled"])
+                if not available:
+                    sites.set(False)
             if not verified or not selected or not all(verified.profile_folders[int(n) - 1] for n in selected):
                 check.state(["disabled"])
                 extras.set(False)
@@ -74,6 +82,7 @@ def run(browser=None, initial_source=None, *, macos=False):
             if not path:
                 return
             source.set(str(path))
+            sites.set(False)
             verified = None
             staged.clear()
             tree.delete(*tree.get_children())
@@ -168,26 +177,55 @@ def run(browser=None, initial_source=None, *, macos=False):
                                 variable=extras)
         check.grid(row=6, sticky="w", pady=10)
         buttons.append(check)
-        ttk.Label(frame, textvariable=status, wraplength=760).grid(row=7, sticky="ew", pady=8)
+        if not macos:
+            site_check = ttk.Checkbutton(frame, variable=sites,
+                text="Keep me signed in where possible (local Arc cookies on this PC only)")
+            site_check.grid(row=7, sticky="w")
+        ttk.Label(frame, textvariable=status, wraplength=760).grid(row=8, sticky="ew", pady=8)
         actions = ttk.Frame(frame)
-        actions.grid(row=8, sticky="e")
+        actions.grid(row=9, sticky="e")
 
         def save():
             numbers = [int(n) for n in tree.selection()]
-            target = filedialog.asksaveasfilename(title="Name a new private folder for your Browsr profiles",
-                initialfile="Browsr import", confirmoverwrite=False, parent=window)
+            keep = sites.get() and not macos
+            if keep:
+                from tools.arc_sites import private_destination
+                labels = "\n".join(verified.cards[n-1]["profile"] for n in numbers)
+                if not messagebox.askyesno("Import private site data?",
+                        f"Selected Arc profiles\n{labels}\n\nQuit Arc first. Anyone using these Browsr profiles "
+                        "may access your signed-in sites. Compatible persistent cookies and their Windows-protected "
+                        "encryption key will stay in a new local workspace. Do not share it. Passwords, session-only "
+                        "and app-bound cookies are excluded. Sites may require verification. Continue?",
+                        default="no", parent=window):
+                    return
+                try:
+                    target = private_destination()
+                except (OSError, ValueError) as error:
+                    messagebox.showerror("Private workspace", str(error), parent=window)
+                    return
+            else:
+                target = filedialog.asksaveasfilename(title="Name a new private folder for your Browsr profiles",
+                    initialfile="Browsr import", confirmoverwrite=False, parent=window)
             if not target:
                 return
             include = extras.get()
             def finished(paths):
                 staged.update(zip(sorted(numbers), paths))
+                if keep:
+                    import json
+                    sites.set(False)
+                    report = json.loads((target / "Import summary.json").read_bytes())
+                    lines = [f"{p['profile']} — {p['site_cookies']['copied']} copied, "
+                             f"{p['site_cookies']['skipped']} skipped" for p in report["profiles"]]
+                    messagebox.showinfo("Site cookies", "\n".join(lines) +
+                        "\n\nSign-ins are unverified. Open each profile and check your accounts.", parent=window)
                 status.set(f"Staged {len(paths)} profile(s) in {target}. "
                            "Select one profile and choose Open in Browsr when you want its pages to load.")
             if macos:
                 from tools.macos_arc_importer import stage_portable
                 action = lambda: stage_portable(verified, Path(target), numbers, include)
             else:
-                action = lambda: stage(verified, Path(target), numbers, include)
+                action = lambda: stage(verified, Path(target), numbers, include, sites=keep)
             task("Staging selected profiles…", action, finished)
 
         def launch():

@@ -6,7 +6,7 @@ import zipfile
 
 
 MODULES = ("arc_appearance", "arc_easels", "arc_history_transfer", "arc_icons", "arc_import", "arc_markdown", "arc_migrate",
-           "arc_migrate_window", "arc_profiles", "arc_snapshot", "arc_transfer")
+           "arc_migrate_window", "arc_profiles", "arc_sites", "arc_snapshot", "arc_transfer")
 
 
 def write_zip(path, entries):
