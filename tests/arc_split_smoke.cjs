@@ -153,8 +153,22 @@ async function checkDirection(base, direction) {
       for(const copy of copies) {
         const page=await connect(copy.webSocketDebuggerUrl);
         try {
-          const cookie=await page.send('Runtime.evaluate',{expression:'document.cookie',returnByValue:true});
-          if(cookie.result.value!=='browsr_fixture=destination') throw Error('Destination cookie context was lost');
+          // DevTools can announce the new target before its document commits.
+          // Never retry a wrong cookie once the destination page has loaded.
+          let loaded = false;
+          for (let attempt = 0; attempt < 100; ++attempt) {
+            const {result} = await page.send('Runtime.evaluate', {
+              expression: '[location.href, document.readyState, document.cookie]', returnByValue: true,
+            });
+            const [url, ready, cookie] = result.value || [];
+            if (url === copy.url && ready === 'complete') {
+              if (cookie !== 'browsr_fixture=destination') throw Error('Destination cookie context was lost');
+              loaded = true;
+              break;
+            }
+            await delay(100);
+          }
+          if (!loaded) throw Error('Transferred pane did not finish loading');
         } finally {page.ws.close();}
       }
       console.log(capture(process.pid,direction,'moved-'+direction+'.png'));

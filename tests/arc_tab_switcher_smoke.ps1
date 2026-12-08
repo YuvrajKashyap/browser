@@ -148,6 +148,7 @@ if ($orderedRows[0].Current.Name -notlike 'AnchorHome*' -or
 $offset=($panelBox.Left+$panelBox.Width/2)-($windowBox.Left+$windowBox.Width/2)
 Write-Output "Command field '$($uia::FocusedElement.Current.Name)' at $fieldBox in window $windowBox (horizontal center offset $offset px)"
 if ($CommandCapture) {
+    New-Item -ItemType File -Path (Join-Path (Split-Path $CommandCapture) 'palette-open') | Out-Null
     $capture = @'
 import ctypes
 import sys

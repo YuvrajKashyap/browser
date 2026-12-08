@@ -209,7 +209,15 @@ try {
     Send-FixtureKeys '{ENTER}'
     Wait-For { @(Get-TabRows).Count -eq 2 } 'second Home created by the command list'
     Send-FixtureKeys '%f'
-    Send-FixtureKeys '{HOME}{DOWN 6}{RIGHT}'
+    # Menu positions change with enabled features. Find the named submenu.
+    Wait-For { $uia::FocusedElement.Current.ProcessId -eq $process.Id -and
+        $uia::FocusedElement.Current.ControlType -eq [Windows.Automation.ControlType]::MenuItem } 'application menu focus'
+    Send-FixtureKeys '{HOME}'
+    for ($i = 0; $i -lt 24 -and $uia::FocusedElement.Current.Name -notmatch '^Tabs\b'; $i++) {
+        Send-FixtureKeys '{DOWN}'
+    }
+    if ($uia::FocusedElement.Current.Name -notmatch '^Tabs\b') { throw 'Missing Tabs submenu' }
+    Send-FixtureKeys '{RIGHT}'
     Wait-For { Find-HomeAction } 'Tabs menu Home action'
     Send-FixtureKeys '{ENTER}'
     Wait-For { @(Get-TabRows).Count -eq 3 -and

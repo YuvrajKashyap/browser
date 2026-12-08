@@ -272,3 +272,4 @@ windows-space-heading-deferred-focus.patch
 windows-space-heading-hover-layout.patch
 chromium-159-8154-59-integration.patch
 command-result-identity-before-url.patch
+command-result-late-favicon.patch

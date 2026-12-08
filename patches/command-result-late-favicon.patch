@@ -1,0 +1,94 @@
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.cc
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+@@ -59,7 +59,10 @@
+ #include "ui/color/color_provider.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/views/border.h"
++#include "base/scoped_observation.h"
+ #include "components/favicon/content/content_favicon_driver.h"
++#include "components/favicon/core/favicon_driver_observer.h"
++#include "content/public/browser/web_contents_observer.h"
+ #include "chrome/browser/favicon/favicon_service_factory.h"
+ #include "components/favicon/core/favicon_service.h"
+ #include "components/favicon_base/favicon_types.h"
+@@ -167,7 +170,9 @@
+ }  // namespace
+ 
+ // Keep the action hint visible when a long page title is elided.
+-class CommandBarView::ResultRow : public views::Button {
++class CommandBarView::ResultRow : public views::Button,
++                                  public content::WebContentsObserver,
++                                  public favicon::FaviconDriverObserver {
+   METADATA_HEADER(ResultRow, views::Button)
+ 
+  public:
+@@ -204,10 +209,41 @@
+   }
+ 
+   void SetDestination(const GURL& url) {
++    favicon_observation_.Reset();
++    Observe(nullptr);
+     destination_ = url;
+     ++favicon_generation_;
+     favicon_priority_ = 0;
+   }
++  // A page may still be loading when the palette takes its first snapshot.
++  // Stop listening when a row is reused, its page closes, or its icon arrives.
++  void WatchFavicon(content::WebContents* contents) {
++    if (auto* driver = favicon::ContentFaviconDriver::FromWebContents(contents)) {
++      Observe(contents);
++      favicon_observation_.Observe(driver);
++    }
++  }
++
++  void WebContentsDestroyed() override {
++    favicon_observation_.Reset();
++    Observe(nullptr);
++  }
++
++  void OnFaviconUpdated(favicon::FaviconDriver* driver,
++                        NotificationIconType type,
++                        const GURL& icon_url,
++                        bool icon_url_changed,
++                        const gfx::Image& image) override {
++    if (type != NON_TOUCH_16_DIP || image.IsEmpty() || icon_url.is_empty() ||
++        !web_contents() || web_contents()->GetVisibleURL() != destination_ ||
++        web_contents()->GetLastCommittedURL() != destination_) {
++      return;
++    }
++    SetFavicon(image, favicon_generation_, 3);
++    favicon_observation_.Reset();
++    Observe(nullptr);
++  }
++
+   const GURL& destination() const { return destination_; }
+   uint64_t favicon_generation() const { return favicon_generation_; }
+   base::WeakPtr<ResultRow> GetWeakPtr() { return weak_factory_.GetWeakPtr(); }
+@@ -255,6 +291,8 @@
+   raw_ptr<views::Label> action_;
+   uint64_t favicon_generation_ = 0;
+   int favicon_priority_ = 0;
++  base::ScopedObservation<favicon::FaviconDriver, favicon::FaviconDriverObserver>
++      favicon_observation_{this};
+   base::WeakPtrFactory<ResultRow> weak_factory_{this};
+ };
+ 
+@@ -785,7 +823,7 @@
+     const std::u16string trailing =
+         result.space.empty() ? u"Switch to Tab" : result.space;
+     ui::ImageModel icon = ui::ImageModel::FromVectorIcon(
+-        (result.archive_id || (result.destination.is_valid() && !result.bookmark_id))
++        (result.tab == tabs::TabHandle() && result.destination.is_valid() && !result.bookmark_id)
+             ? vector_icons::kHistoryIcon : vector_icons::kGlobeIcon,
+         ui::kColorRefNeutral90, 18);
+     if (result.opens_home) {
+@@ -808,6 +846,9 @@
+     // an asynchronous response cannot paint an icon onto a different result.
+     row->SetDestination(result.destination);
+     if (!has_live_favicon && result.destination.is_valid()) {
++      if (auto* tab = result.tab.Get()) {
++        row->WatchFavicon(tab->GetContents());
++      }
+       RequestFavicon(row, result.destination, result.tab, result.tab.Get() != nullptr);
+     }
+     // Imported Arc pins can have artwork even when the page has never been
