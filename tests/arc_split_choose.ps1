@@ -80,10 +80,18 @@ public static class SplitMouse {
 }
 "@
 [SplitMouse]::SetThreadDpiAwarenessContext([IntPtr](-4)) | Out-Null
-$rect=$button.Current.BoundingRectangle
-[SplitMouse]::SetCursorPos([int](($rect.Left+$rect.Right)/2),[int](($rect.Top+$rect.Bottom)/2)) | Out-Null
-[SplitMouse]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
-[SplitMouse]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+function Click-FixtureControl($control) {
+  $rect = $control.Current.BoundingRectangle
+  $x = [int]($rect.Left + $rect.Width / 2)
+  $y = [int]($rect.Top + $rect.Height / 2)
+  [SplitMouse]::SetCursorPos($x,$y) | Out-Null
+  Start-Sleep -Milliseconds 150
+  $hit = [Windows.Automation.AutomationElement]::FromPoint([System.Windows.Point]::new($x,$y))
+  if ($hit.Current.ProcessId -ne $BrowserProcessId) { throw 'Split fixture obscured' }
+  [SplitMouse]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+  [SplitMouse]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+}
+Click-FixtureControl $button
 Start-Sleep -Milliseconds 700
 Add-Type -AssemblyName System.Drawing
 $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -114,8 +122,5 @@ foreach($label in $labels) {
   if ($label -eq $wanted) { $choice = $element }
 }
 if (-not $choice) { throw "Direction argument was: $Direction" }
-$rect=$choice.Current.BoundingRectangle
-[SplitMouse]::SetCursorPos([int](($rect.Left+$rect.Right)/2),[int](($rect.Top+$rect.Bottom)/2)) | Out-Null
-[SplitMouse]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
-[SplitMouse]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+Click-FixtureControl $choice
 Write-Output "selected $Direction"

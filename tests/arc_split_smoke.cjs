@@ -7,6 +7,7 @@ const { spawn, execFileSync } = require('node:child_process');
 
 const [executable, evidence] = process.argv.slice(2);
 const grid = process.argv.includes('--grid');
+const windowed = grid || process.argv.includes('--windowed');
 const viaPalette = process.argv.includes('--palette');
 const profileMove = process.argv.includes('--profile-move');
 const rowMenu = process.argv.includes('--row-menu');
@@ -101,7 +102,9 @@ async function checkDirection(base, direction) {
   const process = spawn(executable, ['--user-data-dir=' + profile, '--no-first-run',
     ...(profileMove ? ['--profile-directory=Default'] : []),
     ...(privateMenu ? ['--enable-features=NetworkServiceInProcess2'] : []),
-    '--no-default-browser-check', '--remote-debugging-port=0', '--start-maximized',
+    '--no-default-browser-check', '--remote-debugging-port=0',
+    ...(windowed
+      ? ['--window-position=80,100', '--window-size=1380,900'] : ['--start-maximized']),
     '--force-renderer-accessibility', base + '/left'], { stdio: 'ignore' });
   let browser, newPage, original;
   try {
@@ -145,7 +148,7 @@ async function checkDirection(base, direction) {
         pane.ws.close();
         await delay(1000);
         targets = pages;
-        const sizes = await Promise.all(pages.map(async page => {
+        const measure = () => Promise.all(pages.map(async page => {
           const client = await connect(page.webSocketDebuggerUrl);
           try {
             return (await client.send('Runtime.evaluate', {
@@ -153,12 +156,31 @@ async function checkDirection(base, direction) {
             })).result.value;
           } finally { client.ws.close(); }
         }));
+        const sizes = await measure();
         if (sizes.some(([hidden,w,h]) => hidden || w <= 0 || h <= 0)) throw Error(JSON.stringify(sizes));
         if (count === 4 && [1,2].some(i => {
           const values = sizes.map(s => s[i]);
           return Math.max(...values) - Math.min(...values) > 2;
         })) throw Error('Unequal quarters ' + JSON.stringify(sizes));
         console.log(capture(process.pid, 'Grid' + count, 'grid-' + count + '.png'), sizes);
+        for (const axis of count === 4 ? ['columns', 'rows', 'rowsRight'] : ['columns', 'rows']) {
+          input(process.pid, axis);
+          const moved = await measure();
+          const dim = axis === 'columns' ? 1 : 2;
+          const deltas = moved.map((v,i) => v[dim] - sizes[i][dim]);
+          const expected = count === 3 && dim === 2 ? 2 : count;
+          if (deltas.filter(d => Math.abs(d) > 20).length !== expected ||
+              !deltas.some(d => d > 20) || !deltas.some(d => d < -20) ||
+              moved.some((v,i) => v[0] || Math.abs(v[3-dim] - sizes[i][3-dim]) > 2)) {
+            throw Error(axis + ' drag changed the wrong panes ' + JSON.stringify(moved));
+          }
+          console.log(capture(process.pid, 'Grid' + count, 'grid-' + count + '-' + axis + '.png'));
+          input(process.pid, axis + 'Back');
+          const reset = await measure();
+          if (reset.some((v,i) => Math.abs(v[dim] - sizes[i][dim]) > 2)) {
+            throw Error(axis + ' did not return to center');
+          }
+        }
       }
       for (const page of targets) {
         await browser.send('Target.activateTarget', {targetId:page.id});

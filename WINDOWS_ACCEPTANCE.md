@@ -230,6 +230,8 @@ The comparison notes trace [frame behavior](docs/stedding-frame.md), [workspace 
 
 ## Four-pane split view, December 8, 2026
 
-Use the split toolbar menu to add a pane to a pair or trio. Three tabs share a full-height left pane and a stacked right column. Four fill an equal 2 by 2 grid and the menu stops offering Add pane. The larger layouts are fixed. Closing a pane separates the surviving tabs.
+Use the split toolbar menu to add a pane to a pair or trio. Three tabs share a full-height left pane and a stacked right column. Four fill an equal 2 by 2 grid and the menu stops offering Add pane. Drag the vertical divider to resize both columns. Drag the horizontal divider to resize the stacked pair in a trio or both rows in a grid. Either half of the grid's horizontal divider moves both rows together. Drag back near the midpoint to snap to equal sizes. Closing a pane separates the surviving tabs.
 
 Run `node tests/arc_split_smoke.cjs BROWSER EVIDENCE_DIR --grid` with a disposable fixture. Windows build `63666c7121fecba9` passed the installed grid test, including rendered bounds, four live pages, focus, the menu limit and surviving tab identities. The build also passed the original four-direction, divider, focus and close/archive smoke test. Restart recovery for larger splits remains unverified.
+
+Build `434cb9fd2515c496` passed the updated grid test on the installed executable. The fixture dragged each divider 120 physical pixels and returned it to center. It checked both horizontal segments in the four-pane layout and confirmed that the full-height page in the three-pane layout kept its height. The two-pane smoke test passed with `--windowed`. The row ratio belongs to the live split and is not saved across browser restarts.

@@ -322,11 +322,134 @@ index 3175f95..7b6f9bf 100644
    }
    return contents_views;
  }
+diff --git a/chrome/browser/ui/views/frame/multi_contents_resize_area.cc b/chrome/browser/ui/views/frame/multi_contents_resize_area.cc
+index 37a68df..5350596 100644
+--- a/chrome/browser/ui/views/frame/multi_contents_resize_area.cc
++++ b/chrome/browser/ui/views/frame/multi_contents_resize_area.cc
+@@ -75,8 +75,10 @@ BEGIN_METADATA(MultiContentsResizeHandle)
+ END_METADATA
+ 
+ MultiContentsResizeArea::MultiContentsResizeArea(
+-    MultiContentsView* multi_contents_view)
+-    : ResizeArea(multi_contents_view),
++    MultiContentsView* multi_contents_view,
++    bool grid_row)
++    : ResizeArea(this),
++      grid_row_(grid_row),
+       multi_contents_view_(multi_contents_view) {
+   flex_layout_manager_ =
+       SetLayoutManager(std::make_unique<views::FlexLayout>());
+@@ -89,6 +91,14 @@ MultiContentsResizeArea::MultiContentsResizeArea(
+   OnLayoutUpdated();
+ }
+ 
++void MultiContentsResizeArea::OnResize(int amount, bool done) {
++  if (grid_row_) {
++    multi_contents_view_->ResizeGridRows(amount, done);
++  } else {
++    multi_contents_view_->OnResize(amount, done);
++  }
++}
++
+ void MultiContentsResizeArea::SetLayout(split_tabs::SplitTabLayout layout) {
+   Axis old_axis = axis();
+   set_axis(layout == split_tabs::SplitTabLayout::kSideBySide ? Axis::kHorizontal
+@@ -130,12 +140,13 @@ bool MultiContentsResizeArea::OnKeyPressed(const ui::KeyEvent& event) {
+     return false;
+   }
+ 
+-  multi_contents_view_->OnResize(resize_amount, true);
++  OnResize(resize_amount, true);
+ 
+   if ((axis() == Axis::kHorizontal ? multi_contents_view_->width()
+                                    : multi_contents_view_->height()) > 0) {
+     const int start_percent =
+-        base::ClampRound(multi_contents_view_->GetSplitRatio() * 100);
++        base::ClampRound((grid_row_ ? multi_contents_view_->GridRowRatio()
++                                   : multi_contents_view_->GetSplitRatio()) * 100);
+     const int end_percent = 100 - start_percent;
+ 
+     auto [start_label_id, end_label_id] = GetAccessibleAlertStringIds();
+diff --git a/chrome/browser/ui/views/frame/multi_contents_resize_area.h b/chrome/browser/ui/views/frame/multi_contents_resize_area.h
+index 460c40a..bfafa29 100644
+--- a/chrome/browser/ui/views/frame/multi_contents_resize_area.h
++++ b/chrome/browser/ui/views/frame/multi_contents_resize_area.h
+@@ -10,6 +10,7 @@
+ #include "ui/base/interaction/element_identifier.h"
+ #include "ui/events/keycodes/keyboard_codes.h"
+ #include "ui/views/controls/resize_area.h"
++#include "ui/views/controls/resize_area_delegate.h"
+ #include "ui/views/focus/focus_manager.h"
+ #include "ui/views/view.h"
+ 
+@@ -46,7 +47,8 @@ class MultiContentsResizeHandle : public views::View,
+ 
+ // ResizeArea meant to draw in between WebContents within a MultiContentsView,
+ // and responsiveness to key events via a focusable MultiContentsResizeHandle.
+-class MultiContentsResizeArea : public views::ResizeArea {
++class MultiContentsResizeArea : public views::ResizeArea,
++                                public views::ResizeAreaDelegate {
+   METADATA_HEADER(MultiContentsResizeArea, ResizeArea)
+ 
+  public:
+@@ -55,7 +57,9 @@ class MultiContentsResizeArea : public views::ResizeArea {
+ 
+   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kMultiContentsResizeAreaElementId);
+ 
+-  explicit MultiContentsResizeArea(MultiContentsView* multi_contents_view);
++  explicit MultiContentsResizeArea(MultiContentsView* multi_contents_view,
++                                   bool grid_row = false);
++  void OnResize(int amount, bool done) override;
+ 
+   void SetLayout(split_tabs::SplitTabLayout layout);
+ 
+@@ -77,6 +81,7 @@ class MultiContentsResizeArea : public views::ResizeArea {
+ 
+   std::pair<int, int> GetAccessibleAlertStringIds();
+ 
++  const bool grid_row_;
+   raw_ptr<MultiContentsView> multi_contents_view_;
+   raw_ptr<MultiContentsResizeHandle> resize_handle_;
+ 
 diff --git a/chrome/browser/ui/views/frame/multi_contents_view.cc b/chrome/browser/ui/views/frame/multi_contents_view.cc
-index 3927e35..826bf51 100644
+index 3927e35..bba32b8 100644
 --- a/chrome/browser/ui/views/frame/multi_contents_view.cc
 +++ b/chrome/browser/ui/views/frame/multi_contents_view.cc
-@@ -120,6 +120,12 @@ MultiContentsView::MultiContentsView(
+@@ -60,6 +60,33 @@
+ namespace {
+ constexpr int kSnapDistance = 15;
+ 
++// Keep row sizing with the first live page across tab switches. A new split
++// containing the same page starts centered, even if its predecessor was resized.
++struct GridRows : base::SupportsUserData::Data {
++  explicit GridRows(split_tabs::SplitTabId split) : id(split) {}
++  split_tabs::SplitTabId id;
++  double ratio = 0.5;
++};
++
++GridRows* RowsFor(content::WebContents* contents, bool create) {
++  static const char key = 0;
++  auto* tab = contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
++  const auto split = tab ? tab->GetSplit() : std::nullopt;
++  if (!split) {
++    return nullptr;
++  }
++  auto* rows = static_cast<GridRows*>(contents->GetUserData(&key));
++  if (!rows || rows->id != *split) {
++    if (!create) {
++      return nullptr;
++    }
++    auto data = std::make_unique<GridRows>(*split);
++    rows = data.get();
++    contents->SetUserData(&key, std::move(data));
++  }
++  return rows;
++}
++
+ // Keep each page visually lifted from the themed window surface.
+ class BrowsrContentsContainerView : public ContentsContainerView {
+   METADATA_HEADER(BrowsrContentsContainerView, ContentsContainerView)
+@@ -120,6 +147,22 @@ MultiContentsView::MultiContentsView(
    contents_container_views_.push_back(
        AddChildView(std::make_unique<BrowsrContentsContainerView>(browser_view_)));
    contents_container_views_[1]->SetVisible(false);
@@ -336,10 +459,29 @@ index 3927e35..826bf51 100644
 +    pane->SetVisible(false);
 +    contents_container_views_.push_back(pane);
 +  }
++
++  auto add_row = [this]() {
++    auto* row = AddChildView(std::make_unique<MultiContentsResizeArea>(
++        this, /*grid_row=*/true));
++    row->SetLayout(split_tabs::SplitTabLayout::kStacked);
++    row->SetVisible(false);
++    return row;
++  };
++  left_row_ = add_row();
++  right_row_ = add_row();
  
    drop_target_view_ =
        AddChildView(std::make_unique<MultiContentsDropTargetView>());
-@@ -292,10 +298,14 @@ bool MultiContentsView::IsInSplitView() const {
+@@ -222,6 +265,8 @@ MultiContentsView::~MultiContentsView() {
+   }
+   drop_target_view_ = nullptr;
+   lens_overlay_view_ = nullptr;
++  left_row_ = nullptr;
++  right_row_ = nullptr;
+   resize_area_ = nullptr;
+   contents_separators_.Reset();
+   background_view_ = nullptr;
+@@ -292,10 +337,15 @@ bool MultiContentsView::IsInSplitView() const {
  void MultiContentsView::SetWebContentsAtIndex(
      content::WebContents* web_contents,
      int index) {
@@ -350,12 +492,20 @@ index 3927e35..826bf51 100644
  
 +  if (index >= 2) {
 +    contents_container_views_[index]->SetVisible(web_contents != nullptr);
++    (index == 2 ? right_row_ : left_row_)->SetVisible(web_contents != nullptr);
 +    InvalidateLayout();
 +  }
    if (index == 1 && !contents_container_views_[1]->GetVisible()) {
      contents_container_views_[1]->SetVisible(true);
      resize_area_->SetVisible(true);
-@@ -333,8 +343,10 @@ void MultiContentsView::CloseSplitView() {
+@@ -330,11 +380,17 @@ void MultiContentsView::CloseSplitView() {
+     return;
+   }
+ 
++  left_row_->SetVisible(false);
++  right_row_->SetVisible(false);
++  initial_row_height_.reset();
++  initial_start_size_on_resize_.reset();
    if (active_index_ != 0) {
      SwapContentsInSplitView();
    }
@@ -368,7 +518,7 @@ index 3927e35..826bf51 100644
    resize_area_->SetVisible(false);
    UpdateContentsBorderAndOverlay();
  
-@@ -349,13 +361,14 @@ void MultiContentsView::SwapContentsInSplitView() {
+@@ -349,13 +405,14 @@ void MultiContentsView::SwapContentsInSplitView() {
    // Reorder the child views so that focus order will be consistent with
    // contents_container_views_.
    ContentsContainerView* start_view = contents_container_views_[0];
@@ -385,7 +535,7 @@ index 3927e35..826bf51 100644
  
    active_index_ = active_index_ == 0 ? 1 : 0;
  }
-@@ -363,12 +376,14 @@ void MultiContentsView::SwapContentsInSplitView() {
+@@ -363,12 +420,14 @@ void MultiContentsView::SwapContentsInSplitView() {
  void MultiContentsView::SetActiveIndex(int index) {
    // Index should never be less than 0 or equal to or greater than the total
    // number of contents views.
@@ -403,7 +553,18 @@ index 3927e35..826bf51 100644
    UpdateContentsBorderAndOverlay();
  }
  
-@@ -425,6 +440,9 @@ void MultiContentsView::SetIsAnimatingContent(bool is_animating,
+@@ -401,7 +460,9 @@ void MultiContentsView::ExecuteOnEachVisibleContentsView(
+ 
+ void MultiContentsView::OnSwap() {
+   CHECK(IsInSplitView());
+-  delegate_->ReverseWebContents();
++  if (!right_row_->GetVisible()) {
++    delegate_->ReverseWebContents();
++  }
+ }
+ 
+ void MultiContentsView::SetTargetContentBounds(
+@@ -425,6 +486,9 @@ void MultiContentsView::SetIsAnimatingContent(bool is_animating,
  std::vector<views::View*> MultiContentsView::GetAccessiblePanes() {
    std::vector<views::View*> accessible_panes;
    for (auto& contents_container_view : contents_container_views_) {
@@ -413,7 +574,63 @@ index 3927e35..826bf51 100644
      auto contents_accessible_panes =
          contents_container_view->GetAccessiblePanes();
      accessible_panes.insert(accessible_panes.end(),
-@@ -479,7 +497,7 @@ void MultiContentsView::OnWebContentsFocused(views::WebView* web_view) {
+@@ -434,6 +498,39 @@ std::vector<views::View*> MultiContentsView::GetAccessiblePanes() {
+   return accessible_panes;
+ }
+ 
++int MultiContentsView::GridExtent(int available, double ratio) {
++  const int minimum = std::min(available / 2, std::clamp(
++      static_cast<int>(available * kMinWebContentsSizePercentage),
++      kConstrainedMinWebContentsSize, kMinWebContentsSize));
++  return std::clamp(static_cast<int>(std::round(available * ratio)),
++                    minimum, available - minimum);
++}
++
++double MultiContentsView::GridRowRatio() const {
++  auto* rows = RowsFor(contents_container_views_[0]->contents_view()->web_contents(),
++                       /*create=*/false);
++  return rows ? rows->ratio : 0.5;
++}
++
++void MultiContentsView::ResizeGridRows(int amount, bool done) {
++  if (!right_row_->GetVisible()) {
++    return;
++  }
++  const int top = contents_container_views_[1]->height();
++  const int total = top + contents_container_views_[2]->height();
++  const int start = initial_row_height_.value_or(top);
++  initial_row_height_ = done ? std::nullopt : std::optional<int>(start);
++  if (total <= 1) {
++    return;
++  }
++  if (auto* rows = RowsFor(contents_container_views_[0]->contents_view()->web_contents(),
++                           /*create=*/true)) {
++    const double ratio = CalculateRatioWithSnapPoints(start + amount, total);
++    rows->ratio = static_cast<double>(GridExtent(total, ratio)) / total;
++    InvalidateLayout();
++  }
++}
++
+ void MultiContentsView::OnResize(int resize_amount, bool done_resizing) {
+   if (!initial_start_size_on_resize_.has_value()) {
+     initial_start_size_on_resize_ = std::make_optional(
+@@ -446,8 +543,13 @@ void MultiContentsView::OnResize(int resize_amount, bool done_resizing) {
+ 
+   // If new_start_size is within the snap point sizes, update to the snap
+   // point.
+-  delegate_->ResizeWebContents(
+-      CalculateRatioWithSnapPoints(new_start_size, total_size), done_resizing);
++  if (total_size > 1) {
++    double ratio = CalculateRatioWithSnapPoints(new_start_size, total_size);
++    if (right_row_->GetVisible()) {
++      ratio = GridExtent(static_cast<int>(total_size), ratio) / total_size;
++    }
++    delegate_->ResizeWebContents(ratio, done_resizing);
++  }
+ 
+   if (done_resizing) {
+     initial_start_size_on_resize_ = std::nullopt;
+@@ -479,7 +581,7 @@ void MultiContentsView::OnWebContentsFocused(views::WebView* web_view) {
    if (IsInSplitView()) {
      // Check whether the widget is visible as otherwise during browser hide,
      // inactive web contents gets focus. See crbug.com/419335827
@@ -422,7 +639,7 @@ index 3927e35..826bf51 100644
          GetWidget()->IsVisible()) {
        delegate_->WebContentsFocused(web_view->web_contents());
      }
-@@ -491,10 +509,10 @@ void MultiContentsView::OnActorOverlayFocused(views::WebView* web_view) {
+@@ -491,10 +593,10 @@ void MultiContentsView::OnActorOverlayFocused(views::WebView* web_view) {
      for (auto& contents_container_view : contents_container_views_) {
        if (contents_container_view->actor_overlay_web_view() &&
            contents_container_view->actor_overlay_web_view() == web_view &&
@@ -435,7 +652,7 @@ index 3927e35..826bf51 100644
        }
      }
    }
-@@ -505,10 +523,10 @@ void MultiContentsView::OnNtpFooterFocused(views::WebView* web_view) {
+@@ -505,10 +607,10 @@ void MultiContentsView::OnNtpFooterFocused(views::WebView* web_view) {
      for (auto& contents_container_view : contents_container_views_) {
        if (contents_container_view->new_tab_footer_view() &&
            contents_container_view->new_tab_footer_view() == web_view &&
@@ -448,7 +665,7 @@ index 3927e35..826bf51 100644
        }
      }
    }
-@@ -518,7 +536,7 @@ void MultiContentsView::OnReadAnythingOverlayFocused(
+@@ -518,7 +620,7 @@ void MultiContentsView::OnReadAnythingOverlayFocused(
      ContentsContainerView* container,
      views::WebView* web_view) {
    if (IsInSplitView() && GetWidget()->IsVisible()) {
@@ -457,16 +674,15 @@ index 3927e35..826bf51 100644
        delegate_->WebContentsFocused(container->contents_view()->web_contents());
      }
    }
-@@ -575,6 +593,31 @@ views::ProposedLayout MultiContentsView::CalculateProposedLayout(
+@@ -575,6 +677,39 @@ views::ProposedLayout MultiContentsView::CalculateProposedLayout(
      }
  #endif
    }
 +  if (contents_container_views_[2]->GetVisible()) {
-+    // Keep the pair divider out of the fixed grid. Allocate odd pixels to
-+    // the trailing column and bottom row so the outside edges stay aligned.
-+    const int gap = std::min({4, available_space.width(), available_space.height()});
-+    const int w = (available_space.width() - gap) / 2;
-+    const int h = (available_space.height() - gap) / 2;
++    const int gap = std::min({resize_area_->GetPreferredSize().width(),
++                              available_space.width(), available_space.height()});
++    const int w = GridExtent(available_space.width() - gap, GetSplitRatio());
++    const int h = GridExtent(available_space.height() - gap, GridRowRatio());
 +    const bool quarters = contents_container_views_[3]->GetVisible();
 +    for (int i = 0; i < (quarters ? 4 : 3); ++i) {
 +      const bool right = quarters ? i % 2 == 1 : i != 0;
@@ -479,7 +695,16 @@ index 3927e35..826bf51 100644
 +                    bottom || (!quarters && i == 0)
 +                        ? available_space.bottom() - y : h));
 +    }
-+    layouts.child_layouts.emplace_back(resize_area_.get(), true, gfx::Rect());
++    const int x = available_space.x() + w;
++    const int y = available_space.y() + h;
++    layouts.child_layouts.emplace_back(
++        resize_area_.get(), true,
++        gfx::Rect(x, available_space.y(), gap, available_space.height()));
++    layouts.child_layouts.emplace_back(
++        left_row_.get(), quarters, gfx::Rect(available_space.x(), y, w, gap));
++    layouts.child_layouts.emplace_back(
++        right_row_.get(), true,
++        gfx::Rect(x + gap, y, available_space.right() - x - gap, gap));
 +    layouts.child_layouts.emplace_back(lens_overlay_view_.get(),
 +                                       lens_overlay_view_->GetVisible(),
 +                                       gfx::Rect(width, height));
@@ -489,7 +714,7 @@ index 3927e35..826bf51 100644
    ViewSizes sizes = GetViewSizes(available_space);
  
    gfx::Rect start_rect, resize_rect, end_rect;
-@@ -611,7 +654,7 @@ views::ProposedLayout MultiContentsView::CalculateProposedLayout(
+@@ -611,7 +746,7 @@ views::ProposedLayout MultiContentsView::CalculateProposedLayout(
  }
  
  void MultiContentsView::BeforeApplyLayout(const views::ProposedLayout& layout) {
@@ -498,6 +723,41 @@ index 3927e35..826bf51 100644
      for (auto& contents : contents_container_views_) {
        contents->SetTargetContentBounds(std::nullopt);
      }
+diff --git a/chrome/browser/ui/views/frame/multi_contents_view.h b/chrome/browser/ui/views/frame/multi_contents_view.h
+index e39f000..5f28d3d 100644
+--- a/chrome/browser/ui/views/frame/multi_contents_view.h
++++ b/chrome/browser/ui/views/frame/multi_contents_view.h
+@@ -46,8 +46,7 @@ namespace views {
+ class WebView;
+ }  // namespace views
+ 
+-// MultiContentsView shows up to two contents web views side by side, and
+-// manages their layout relative to each other.
++// Manages the active page, a split pair, or a grid of three or four tabs.
+ class MultiContentsView
+     : public views::View,
+       public views::ResizeAreaDelegate,
+@@ -171,6 +170,8 @@ class MultiContentsView
+ 
+   // views::ResizeAreaDelegate:
+   void OnResize(int resize_amount, bool done_resizing) override;
++  void ResizeGridRows(int amount, bool done);
++  double GridRowRatio() const;
+ 
+   // views::View:
+   void OnThemeChanged() override;
+@@ -308,6 +309,11 @@ class MultiContentsView
+   // The handle responsible for resizing the two contents views as relative to
+   // each other.
+   raw_ptr<MultiContentsResizeArea> resize_area_ = nullptr;
++  // Two segments keep the column divider draggable at the intersection.
++  raw_ptr<MultiContentsResizeArea> left_row_ = nullptr;
++  raw_ptr<MultiContentsResizeArea> right_row_ = nullptr;
++  std::optional<int> initial_row_height_;
++  static int GridExtent(int available, double ratio);
+ 
+   // The views that are shown for entering split view. E.g., this is shown when
+   // the user drags a link to the edge of the contents view.
 diff --git a/chrome/browser/ui/views/frame/tab_modal_dialog_host.cc b/chrome/browser/ui/views/frame/tab_modal_dialog_host.cc
 index 7ad0e2b..a545bb9 100644
 --- a/chrome/browser/ui/views/frame/tab_modal_dialog_host.cc
