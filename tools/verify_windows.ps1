@@ -72,6 +72,13 @@ $checks = [ordered]@{
         'tests/arc_edge_smoke.ps1', '-Executable', $browser, '-CaptureDirectory', (Join-Path $evidence 'frame'))
 
 }
+# Exercise the production split menu on isolated desktops with disposable tabs.
+foreach ($scenario in 'grid', 'restart', 'vacancy', 'first-pane', 'pair-close',
+                       'drop', 'pinned-drop', 'grouped-drop', 'space-drop', 'mixed-drop') {
+    $checks["Split layout $scenario"] = @('python', '-m', 'tests.private_desktop',
+        'node', 'tests/arc_split_smoke.cjs', $browser, (Join-Path $evidence "layout-$scenario"),
+        "--$scenario", '--private-menu')
+}
 if (Test-Path -LiteralPath (Join-Path $env:ProgramFiles 'GitHub CLI/gh.exe')) {
     $checks['Offline GitHub Live Folder subscription'] = @('python', '-m', 'tests.private_desktop',
         'python', '-m', 'tests.arc_github_live_folder', $browser, '--scratch', $evidence)
