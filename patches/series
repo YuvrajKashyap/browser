@@ -266,10 +266,10 @@ windows-shared-frame-gradient.patch
 sidebar-unopened-pin-reconcile.patch
 windows-gradient-compact-address.patch
 windows-navigation-hover-feedback.patch
+chromium-159-8154-59-integration.patch
+command-result-identity-before-url.patch
+command-result-late-favicon.patch
 windows-space-heading-inline-rename.patch
 windows-webui-navigation-hover.patch
 windows-space-heading-deferred-focus.patch
 windows-space-heading-hover-layout.patch
-chromium-159-8154-59-integration.patch
-command-result-identity-before-url.patch
-command-result-late-favicon.patch
