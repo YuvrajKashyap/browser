@@ -35,7 +35,6 @@ windows-empty-space-bundle.patch
 windows-timed-media.patch
 windows-split-import.patch
 windows-archive-activity-build.patch
-windows-folder-label.patch
 windows-safe-session-shutdown.patch
 windows-archive-restore-activity.patch
 windows-frame-controls.patch
@@ -267,6 +266,9 @@ windows-shared-frame-gradient.patch
 sidebar-unopened-pin-reconcile.patch
 windows-gradient-compact-address.patch
 windows-navigation-hover-feedback.patch
+chromium-159-8154-59-integration.patch
+command-result-identity-before-url.patch
+command-result-late-favicon.patch
 windows-space-heading-inline-rename.patch
 windows-webui-navigation-hover.patch
 windows-space-heading-deferred-focus.patch

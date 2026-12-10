@@ -29,7 +29,9 @@ if (mode === '--wallpaper') {
   }));
   execFileSync('python', ['-m','tests.arc_home_image','create',path.join(directory,'background.jpg')]);
 }
-const child = spawn(executable, ['--headless', '--no-first-run', '--disable-background-networking',
+const child = spawn(executable, ['--headless', '--disable-background-timer-throttling','--no-first-run',
+  '--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding',
+  '--disable-background-networking',
   '--user-data-dir=' + profile, '--remote-debugging-port=0', '--window-size=1280,800',
   '--host-resolver-rules=MAP * ~NOTFOUND,EXCLUDE 127.0.0.1', 'about:blank'], {stdio:'ignore'});
 const exit = once(child, 'exit');
@@ -253,6 +255,7 @@ try {
         const initial=await panel.send('Accessibility.getFullAXTree');
         if (!initial.nodes.some(n=>!n.ignored&&n.role?.value==='button'&&n.name?.value==='Upload an image')) {
           const change=await button('Change theme');
+          await delay(1000);  // Wait for the side panel to finish sliding into place.
           const box=await panel.send('DOM.getBoxModel',{backendNodeId:change.backendDOMNodeId});
           const [x1,y1,,,x2,y2]=box.model.border;
           for (const type of ['mousePressed','mouseReleased']) {
@@ -268,6 +271,7 @@ try {
   console.log('Home captures:',profile);
   const settingsTarget = await (await fetch(base+'/json/new?'+encodeURIComponent('chrome://settings/help'),
       {method:'PUT'})).json();
+  await delay(3000);  // Allow the Settings WebUI renderer to replace the initial target.
   const settings = await connect(settingsTarget.webSocketDebuggerUrl);
   try {
     await settings.send('Accessibility.enable');

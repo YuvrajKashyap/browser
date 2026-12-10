@@ -1,0 +1,318 @@
+diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
+index a0c58e4..b416a09 100644
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -19,6 +19,7 @@
+ #include "base/functional/bind.h"
+ #include "base/i18n/number_formatting.h"
+ #include "base/i18n/rtl.h"
++#include "base/logging.h"
+ #include "base/metrics/histogram_functions.h"
+ #include "base/metrics/user_metrics.h"
+ #include "base/notimplemented.h"
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
+index 7f379d0..a8d582f 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
+@@ -55,6 +55,7 @@ class Label;
+ class ResizeArea;
+ class Separator;
+ class View;
++class ViewDecoration;
+ }  // namespace views
+ 
+ // Container for the vertical tabstrip and the other views sharing space with
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+index ae785b9..5849554 100644
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -23,6 +23,8 @@
+ #include "base/task/sequenced_task_runner.h"
+ #include "base/trace_event/trace_event.h"
+ #include "build/build_config.h"
++#include "cc/paint/paint_flags.h"
++#include "chrome/browser/ui/stedding_ui_metrics.h"
+ #include "chrome/app/vector_icons/vector_icons.h"
+ #include "chrome/app/chrome_command_ids.h"
+ #include "components/vector_icons/vector_icons.h"
+@@ -2613,7 +2615,7 @@ void LocationBarView::OpenOmniboxPopup(bool query_zps) {
+       // click in `OmniboxViewViews` sets the selection after `OnFocus()`.
+       popup_view->ClearSavedSelectionForFocusChange();
+       popup_view->OnFocus(query_zps, /*select_all=*/false,
+-                          /*show_full_url=*/false);
++                          /*show_full_url=*/query_zps);
+     }
+   }
+ }
+diff --git a/chrome/browser/ui/views/omnibox/omnibox_placeholder_util.cc b/chrome/browser/ui/views/omnibox/omnibox_placeholder_util.cc
+index 17091d8..7f6614a 100644
+--- a/chrome/browser/ui/views/omnibox/omnibox_placeholder_util.cc
++++ b/chrome/browser/ui/views/omnibox/omnibox_placeholder_util.cc
+@@ -11,6 +11,8 @@
+ #include "chrome/browser/ui/omnibox/omnibox_controller.h"
+ #include "chrome/browser/ui/omnibox/omnibox_edit_model.h"
+ #include "chrome/browser/ui/omnibox/omnibox_next_features.h"
++#include "chrome/browser/ui/spaces/empty_space_url.h"
++#include "chrome/common/webui_url_constants.h"
+ #include "chrome/grit/generated_resources.h"
+ #include "components/omnibox/browser/autocomplete_controller.h"
+ #include "components/omnibox/browser/autocomplete_provider_client.h"
+@@ -34,9 +36,8 @@ bool IsBrowsrHomeOrEmpty(const GURL& url) {
+           url.host() == "new-tab-page-third-party");
+ }
+ 
+-bool IsEmptySpace(LocationBar* bar) {
+-  auto* contents = bar->GetWebContents();
+-  return contents && IsBrowsrHomeOrEmpty(contents->GetVisibleURL());
++bool IsEmptySpace(const OmniboxController& controller) {
++  return IsBrowsrHomeOrEmpty(controller.client()->GetURL());
+ }
+ 
+ constexpr int kAimHintImpressionLimitTotal = 15;
+@@ -73,6 +74,8 @@ void ComputePlaceholderText(
+     // If `keyword_placeholder()` is set, then the user is in a keyword mode
+     // that has placeholder text, so display that.
+     out_placeholder_text = controller.edit_model()->keyword_placeholder();
++  } else if (IsEmptySpace(controller)) {
++    out_placeholder_text = spaces::kEmptySpaceAddressHint;
+   } else if (ShouldInstallAimPlaceholderText(controller)) {
+     // If the Omnibox is visibly focused w/ AI Mode enabled, display the AI Mode
+     // placeholder text to suggest tabbing into AI Mode. Note, even if the AI
+@@ -103,6 +106,10 @@ bool ShouldShowPlaceholderText(const OmniboxController& controller,
+                                bool in_popup_state_transition,
+                                bool aim_button_visible,
+                                bool aim_hint_currently_shown) {
++  if (IsEmptySpace(controller)) {
++    return true;
++  }
++
+   // If there's keyword placeholder to show, always show it, regardless of
+   // whether the omnibox is focused, because users won't enter keyword mode,
+   // blur the omnibox, read the placeholder text, refocus the omnibox, and begin
+diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_view.cc b/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
+index 21fa778..4850a95 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
+@@ -806,6 +806,12 @@ views::View* TabStripView::AddScrollViewContents(
+           views::AsViewClass<UnpinnedTabContainerView>(view.get())) {
+     CHECK(!unpinned_tabs_container_view_);
+     unpinned_tabs_container_view_ = container;
++    if (HasSpaceRows()) {
++      container->ConfigureSpaceRows(is_space_pin_, space_clear_, space_new_tab_,
++                                    space_heading_);
++      container->SetSpaceHeading(space_heading_, space_heading_name_, space_heading_id_);
++      container->SetSpaceHeadingActions(space_heading_menu_, space_heading_edit_);
++    }
+     if (orientation_ == TabStripOrientation::kHorizontal) {
+       unpinned_leading_edge_paint_scheduled_subscription_ =
+           container->RegisterLeadingEdgePaintScheduledCallback(
+diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+index 30535a3..4711def 100644
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+@@ -11,9 +11,19 @@
+ #include "ui/views/border.h"
+ #include "ui/views/controls/button/label_button.h"
+ #include "ui/views/controls/label.h"
++#include "ui/views/controls/textfield/textfield.h"
++#include "ui/views/controls/textfield/textfield_controller.h"
+ #include "ui/views/controls/separator.h"
+ 
++#include <algorithm>
+ #include <optional>
++#include "base/strings/utf_string_conversions.h"
++#include "base/memory/weak_ptr.h"
++#include "base/task/single_thread_task_runner.h"
++#include "chrome/browser/ui/tabs/tab_strip_prefs.h"
++#include "components/prefs/pref_service.h"
++#include "components/prefs/pref_change_registrar.h"
++#include "components/prefs/scoped_user_pref_update.h"
+ #include <vector>
+ 
+ #include "base/check_op.h"
+@@ -452,6 +462,140 @@ UnpinnedTabContainerView::UnpinnedTabContainerView(
+ 
+ UnpinnedTabContainerView::~UnpinnedTabContainerView() = default;
+ 
++void UnpinnedTabContainerView::ConfigureSpaceRows(
++    base::RepeatingCallback<bool(const views::View*)> is_pin,
++    base::RepeatingClosure clear,
++    base::RepeatingClosure new_tab,
++    const std::u16string& heading) {
++  DCHECK_EQ(orientation_, TabStripOrientation::kVertical);
++  is_space_pin_ = std::move(is_pin);
++  if (!space_heading_) {
++    space_heading_ = AddChildView(std::make_unique<SpaceHeadingRow>());
++    clear_line_ = AddChildView(std::make_unique<ClearTabsSeparator>());
++    auto* line = AddChildView(std::make_unique<views::Separator>());
++    line->SetColorId(kColorTabForegroundInactiveFrameActive);
++    line->SetPaintToLayer();
++    line->layer()->SetFillsBoundsOpaquely(false);
++    line->layer()->SetOpacity(0.15f);
++    plain_line_ = line;
++    auto* button = AddChildView(std::make_unique<SidebarNewTabButton>(
++        base::BindRepeating(&ClearTabsSeparator::SetAdjacentRowHighlighted,
++                            clear_line_->GetWeakPtrForRow())));
++    button->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++    button->SetTextSubpixelRenderingEnabled(false);
++    button->SetEnabledTextColors(kColorTabForegroundInactiveFrameActive);
++    button->SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(0, 36, 0, 8)));
++    button->SetPaintToLayer();
++    button->layer()->SetFillsBoundsOpaquely(false);
++    button->layer()->SetOpacity(0.50f);
++    button->SetAccessibleName(u"New Tab");
++    new_tab_ = button;
++  }
++  clear_line_->SetClearCallback(std::move(clear));
++  static_cast<views::LabelButton*>(new_tab_.get())->SetCallback(std::move(new_tab));
++  SetSpaceHeading(heading);
++}
++
++void UnpinnedTabContainerView::SetFolderSpace(PrefService* prefs,
++                                               const std::string& space) {
++  if (folder_space_ == space && folder_prefs_ == prefs) return;
++  if (folder_prefs_ != prefs) {
++    folder_observer_ = std::make_unique<PrefChangeRegistrar>();
++    folder_observer_->Init(prefs);
++    folder_observer_->Add(tabs::kBrowsrFolderRows, base::BindRepeating(
++        [](UnpinnedTabContainerView* self) {
++          const auto space = std::exchange(self->folder_space_, {});
++          self->SetFolderSpace(self->folder_prefs_, space);
++        }, base::Unretained(this)));
++    folder_observer_->Add(tabs::kBrowsrFolderExpanded, base::BindRepeating(
++        [](UnpinnedTabContainerView* self) {
++          const auto& expanded = self->folder_prefs_->GetDict(tabs::kBrowsrFolderExpanded);
++          for (auto& row : self->folder_rows_) {
++            if (!row.header) continue;
++            row.expanded = expanded.FindBool(row.id).value_or(true);
++            self->UpdateFolderButton(row);
++          }
++          self->InvalidateLayout();
++        }, base::Unretained(this)));
++  }
++  for (auto& row : folder_rows_) {
++    if (row.header) {
++      auto* old = row.header.get();
++      row.header = nullptr;
++      RemoveChildViewT(old);
++    }
++  }
++  folder_rows_.clear();
++  folder_space_ = space;
++  folder_prefs_ = prefs;
++  const auto* rows = prefs->GetDict(tabs::kBrowsrFolderRows).FindList(space);
++  if (rows) {
++    const auto& expanded = prefs->GetDict(tabs::kBrowsrFolderExpanded);
++    for (const auto& value : *rows) {
++      const auto* item = value.GetIfDict();
++      if (!item) continue;
++      const auto* id = item->FindString("id");
++      const auto* name = item->FindString("folder");
++      if (!id) continue;
++      FolderRow row{*id, std::max(0, item->FindInt("depth").value_or(0)),
++                    item->FindBool("pin").value_or(false), {}};
++      if (name) {
++        row.title = base::UTF8ToUTF16(*name);
++        auto* button = AddChildView(std::make_unique<SidebarFolderButton>(
++            base::BindRepeating(&UnpinnedTabContainerView::ToggleFolder,
++                                base::Unretained(this), folder_rows_.size())));
++        button->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++        button->SetTextSubpixelRenderingEnabled(false);
++        button->SetEnabledTextColors(kColorTabForegroundInactiveFrameActive);
++        button->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 8)));
++        button->SetFocusBehavior(FocusBehavior::ALWAYS);
++        row.header = button;
++        row.expanded = expanded.FindBool(*id).value_or(true);
++        UpdateFolderButton(row);
++      }
++      folder_rows_.push_back(std::move(row));
++    }
++  }
++  InvalidateLayout();
++}
++
++void UnpinnedTabContainerView::UpdateFolderButton(FolderRow& row) {
++  auto* button = static_cast<views::LabelButton*>(row.header.get());
++  button->SetText((row.expanded ? u"\u25be  " : u"\u25b8  ") + row.title);
++  button->SetAccessibleName(row.title);
++  if (row.expanded)
++    button->GetViewAccessibility().SetIsExpanded();
++  else
++    button->GetViewAccessibility().SetIsCollapsed();
++}
++
++void UnpinnedTabContainerView::ToggleFolder(size_t index) {
++  auto& row = folder_rows_.at(index);
++  row.expanded = !row.expanded;
++  ScopedDictPrefUpdate update(folder_prefs_, tabs::kBrowsrFolderExpanded);
++  update->Set(row.id, row.expanded);
++  UpdateFolderButton(row);
++  InvalidateLayout();
++}
++
++void UnpinnedTabContainerView::SetSpaceHeading(const std::u16string& text,
++                                                 const std::u16string& name,
++                                                 const std::string& id) {
++  if (space_heading_) {
++    static_cast<SpaceHeadingRow*>(space_heading_.get())->SetText(text, name, id);
++    InvalidateLayout();
++  }
++}
++
++void UnpinnedTabContainerView::SetSpaceHeadingActions(
++    base::RepeatingCallback<void(views::View*)> menu,
++    base::RepeatingCallback<void(const std::string&, const std::u16string&)> edit) {
++  if (space_heading_) {
++    static_cast<SpaceHeadingRow*>(space_heading_.get())->SetActions(
++        std::move(menu), std::move(edit));
++  }
++}
++
+ base::CallbackListSubscription
+ UnpinnedTabContainerView::RegisterLeadingEdgePaintScheduledCallback(
+     base::RepeatingClosure callback) {
+diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
+index 7490e32..537bedf 100644
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
+@@ -6,9 +6,11 @@
+ #define CHROME_BROWSER_UI_VIEWS_TABS_COMMON_UNPINNED_TAB_CONTAINER_VIEW_H_
+ 
+ #include <optional>
++#include <string>
++#include <vector>
+ 
+ #include "base/callback_list.h"
+-#include "base/functional/callback_forward.h"
++#include "base/functional/callback.h"
+ #include "base/memory/raw_ptr.h"
+ #include "chrome/browser/ui/animation/browser_animation_types.h"
+ #include "chrome/browser/ui/views/frame/browser_root_view.h"
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+index 184acee..c28cbc7 100644
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -506,11 +506,6 @@ void ToolbarView::Init() {
+         browser_, base::BindRepeating(callback, browser_, IDC_HOME)));
+   }
+ 
+-  if (!features::IsWebUISplitTabsButtonEnabled()) {
+-    split_tabs_ =
+-        AddChildView(std::make_unique<SplitTabsToolbarButton>(browser_));
+-  }
+-
+   if (location_bar_view) {
+     location_bar_view_ = AddChildView(std::move(location_bar_view));
+     location_bar_ = location_bar_view_;
+@@ -1884,6 +1879,11 @@ void ToolbarView::LayoutCommon() {
+   gfx::Insets interior_margin =
+       GetLayoutInsets(LayoutInset::TOOLBAR_INTERIOR_MARGIN);
+ 
++  if (should_display_vertical_tabs_ &&
++      base::FeatureList::IsEnabled(stedding::kArcStyleWindow)) {
++    interior_margin.set_left(0);
++  }
++
+   if (app_menu_button_) {
+     const bool expanded = app_menu_button_->IsLabelPresentAndVisible();
+     if (expanded) {

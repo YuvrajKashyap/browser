@@ -1,0 +1,28 @@
+--- a/chrome/browser/ui/views/commandbar/command_bar_view.cc
++++ b/chrome/browser/ui/views/commandbar/command_bar_view.cc
+@@ -933,7 +933,13 @@
+     chrome::NewTab(browser_, NewTabTypes::kNewTabCommand);
+     return;
+   }
+-  if (result.destination.is_valid()) {
++  // Live tabs and archive entries also carry URLs for their favicons.
++  // Dispatch using identity first, even when a tab closed after the query.
++  if (result.archive_id) {
++    OpenArchived(result.archive_id);
++    return;
++  }
++  if (result.tab == tabs::TabHandle() && result.destination.is_valid()) {
+     auto* profile = browser_->GetProfile();
+     if (profile->IsOffTheRecord() || !IsStoredPage(result.destination)) return;
+     if (result.bookmark_id) {
+@@ -955,10 +961,6 @@
+     Close();
+     Navigate(&params);
+     browsr::CommandResultSource::Attach(params.navigated_or_inserted_contents, source);
+-    return;
+-  }
+-  if (result.archive_id) {
+-    OpenArchived(result.archive_id);
+     return;
+   }
+   if (result.command) {

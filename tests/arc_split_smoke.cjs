@@ -65,7 +65,9 @@ function archivedItems(value, url) {
 
 async function seedDestination(profile, base) {
   const child = spawn(executable, ['--user-data-dir=' + profile, '--profile-directory=Profile 1',
-    '--no-first-run','--no-default-browser-check','--disable-background-mode','--disable-background-networking',
+    '--disable-background-timer-throttling','--no-first-run',
+      '--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding',
+      '--no-default-browser-check','--disable-background-mode','--disable-background-networking',
     '--disable-component-update','--remote-debugging-port=0','--headless',base + '/seed'],
     {stdio:'ignore'});
   let browser, page;
@@ -120,7 +122,8 @@ async function checkDirection(base, direction, paneCount) {
   }
   const launch = urls => spawn(executable, [
     ...(useProbe ? ['--load-extension=' + probe, '--disable-extensions-except=' + probe] : []),
-    '--user-data-dir=' + profile, '--no-first-run',
+    '--user-data-dir=' + profile, '--no-first-run', '--disable-background-timer-throttling',
+    '--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding',
     ...(profileMove ? ['--profile-directory=Default'] : []),
     ...(privateMenu ? ['--enable-features=NetworkServiceInProcess2'] : []),
     '--no-default-browser-check', '--remote-debugging-port=0',
@@ -600,8 +603,22 @@ async function checkDirection(base, direction, paneCount) {
       for(const copy of copies) {
         const page=await connect(copy.webSocketDebuggerUrl);
         try {
-          const cookie=await page.send('Runtime.evaluate',{expression:'document.cookie',returnByValue:true});
-          if(cookie.result.value!=='browsr_fixture=destination') throw Error('Destination cookie context was lost');
+          // DevTools can announce the new target before its document commits.
+          // Never retry a wrong cookie once the destination page has loaded.
+          let loaded = false;
+          for (let attempt = 0; attempt < 100; ++attempt) {
+            const {result} = await page.send('Runtime.evaluate', {
+              expression: '[location.href, document.readyState, document.cookie]', returnByValue: true,
+            });
+            const [url, ready, cookie] = result.value || [];
+            if (url === copy.url && ready === 'complete') {
+              if (cookie !== 'browsr_fixture=destination') throw Error('Destination cookie context was lost');
+              loaded = true;
+              break;
+            }
+            await delay(100);
+          }
+          if (!loaded) throw Error('Transferred pane did not finish loading');
         } finally {page.ws.close();}
       }
       console.log(capture(process.pid,direction,'moved-'+direction+'.png'));

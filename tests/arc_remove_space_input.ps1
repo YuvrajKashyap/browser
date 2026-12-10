@@ -32,7 +32,8 @@ if (![BrowsrFixtureFocus]::Select([IntPtr]$window.Current.NativeWindowHandle,$Br
 Start-Sleep -Milliseconds 400
 function ChipPoint($surface, [string]$name) {
     $button = [Windows.Automation.PropertyCondition]::new($uia::ControlTypeProperty,[Windows.Automation.ControlType]::Button)
-    $chip = $surface.FindFirst($scope::Descendants,[Windows.Automation.AndCondition]::new((Named $name),$button))
+    $chip = $surface.FindAll($scope::Descendants,[Windows.Automation.AndCondition]::new((Named $name),$button)) |
+        Where-Object { !$_.Current.IsOffscreen } | Sort-Object { $_.Current.BoundingRectangle.Top } -Descending | Select-Object -First 1
     if (!$chip) { throw "Missing Space chip $name" }
     $b = $chip.Current.BoundingRectangle
     return [Drawing.Point]::new([int]($b.X+$b.Width/2),[int]($b.Y+$b.Height/2))

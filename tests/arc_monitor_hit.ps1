@@ -27,7 +27,7 @@ function Find-Control([string]$pattern) {
  do {
    foreach ($surface in [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children,$owned)) {
      $nodes=$surface.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
-     $control=$nodes | Where-Object { !$_.Current.IsOffscreen -and $_.Current.Name -match $pattern } | Select-Object -First 1
+     $control=$nodes | Where-Object { !$_.Current.IsOffscreen -and $_.Current.ControlType -ne [Windows.Automation.ControlType]::ToolTip -and $_.Current.Name -match $pattern } | Select-Object -First 1
      if($control){return $control}
    }
    Start-Sleep -Milliseconds 100
@@ -44,6 +44,12 @@ function Click-Control([string]$pattern) {
      throw "Control is obstructed: $pattern"
  }
  if(![BrowsrMonitorHit]::SetCursorPos($point.x,$point.y)){throw 'Cursor positioning failed'}
+ Start-Sleep -Milliseconds 150
+ $actual=New-Object BrowsrMonitorHit+Point
+ if (![BrowsrMonitorHit]::GetCursorPos([ref]$actual) -or !$box.Contains($actual.x,$actual.y) -or
+     [BrowsrMonitorHit]::GetAncestor([BrowsrMonitorHit]::WindowFromPoint($actual),2) -ne $handle) {
+     throw "Pointer left the fixture control: $pattern"
+ }
  [BrowsrMonitorHit]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
  [BrowsrMonitorHit]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
 }
@@ -77,6 +83,7 @@ try {
  } finally {
      [BrowsrMonitorHit]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
  }
+ Start-Sleep -Milliseconds 700
  $after=$window.Current.BoundingRectangle
  if ($after.Left-$before.Left -lt 15 -or $after.Top-$before.Top -lt 15) {
      throw 'Dragging a blank title-bar region did not move the fixture'
@@ -89,6 +96,7 @@ try {
  Start-Sleep -Milliseconds ([Windows.Forms.SystemInformation]::DoubleClickTime + 50)
  Click-Control '^Expand (vertical )?tabs'
  [void](Find-Control '^Collapse (vertical )?tabs')
+ Start-Sleep -Milliseconds 500
  Click-Control '^Open tab in split view$'
  [void](Find-Control '^Add Right Split$')
  [Windows.Forms.SendKeys]::SendWait('{ESC}')

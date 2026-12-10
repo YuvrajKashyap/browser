@@ -73,7 +73,22 @@ if ($Action.StartsWith('Switch')) {
   $chip.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
   return
 }
-$chip = Await-Control 'Workspace' ([Windows.Automation.ControlType]::Button)
+# The active Space heading has the same name as the bottom switcher chip.
+$root = $uia::FromHandle([IntPtr]$WindowHandle)
+if ($root.Current.ProcessId -ne $BrowserProcessId) {throw 'Foreign Space fixture'}
+$filter = [Windows.Automation.AndCondition]::new(
+  [Windows.Automation.PropertyCondition]::new($uia::NameProperty,'Workspace'),
+  [Windows.Automation.PropertyCondition]::new($uia::ControlTypeProperty,[Windows.Automation.ControlType]::Button))
+$until = (Get-Date).AddSeconds(8)
+do {
+  $bounds = $root.Current.BoundingRectangle
+  $chip = $root.FindAll($scope,$filter) | Where-Object {
+    !$_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Top -gt $bounds.Top + $bounds.Height / 2
+  } | Sort-Object { $_.Current.BoundingRectangle.Top } -Descending | Select-Object -First 1
+  if ($chip) {break}
+  Start-Sleep -Milliseconds 100
+} while ((Get-Date) -lt $until)
+if (!$chip) {throw 'Missing Workspace switcher chip'}
 $bounds = $chip.Current.BoundingRectangle
 $point = [ExportWindow+Point]::new()
 $point.X = [int]($bounds.Left + $bounds.Width / 2)

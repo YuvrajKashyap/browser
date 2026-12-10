@@ -1,15 +1,125 @@
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+index 7fc6753..01cf7d0 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -1054,7 +1054,7 @@ void VerticalTabStripRegionView::AddTabStripView(
+       static_cast<TabStripView*>(tab_strip_view())->SetSpaceHeadingActions(
+           base::BindRepeating(&spaces::SpaceSwitcherView::ShowSpacePicker,
+                               base::Unretained(space_switcher_.get())),
+-          base::BindRepeating(&spaces::SpaceSwitcherView::BeginRenameActiveSpace,
++          base::BindRepeating(&spaces::SpaceSwitcherView::RenameSpaceFromHeading,
+                               base::Unretained(space_switcher_.get())));
+     }
+     // The container itself stays: it is the flexible spacer that keeps the
+diff --git a/chrome/browser/ui/views/spaces/space_switcher_view.cc b/chrome/browser/ui/views/spaces/space_switcher_view.cc
+index ab79fba..605a09a 100644
+--- a/chrome/browser/ui/views/spaces/space_switcher_view.cc
++++ b/chrome/browser/ui/views/spaces/space_switcher_view.cc
+@@ -814,8 +814,10 @@ void SpaceSwitcherView::ShowSpacePicker(views::View* anchor) {
+                           views::MenuAnchorPosition::kTopLeft, ui::mojom::MenuSourceType::kMouse);
+ }
+ 
+-void SpaceSwitcherView::BeginRenameActiveSpace() {
+-  BeginRename(model_->active_id());
++void SpaceSwitcherView::RenameSpaceFromHeading(const std::string& id,
++                                               const std::u16string& name) {
++  if (model_->active_id().ToString() == id)
++    model_->SetSpaceName(model_->active_id(), base::UTF16ToUTF8(name));
+ }
+ 
+ void SpaceSwitcherView::BeginRename(const SpaceId& id) {
+diff --git a/chrome/browser/ui/views/spaces/space_switcher_view.h b/chrome/browser/ui/views/spaces/space_switcher_view.h
+index d0cbdd3..7aa605a 100644
+--- a/chrome/browser/ui/views/spaces/space_switcher_view.h
++++ b/chrome/browser/ui/views/spaces/space_switcher_view.h
+@@ -65,7 +65,7 @@ class SpaceSwitcherView : public views::View,
+   ~SpaceSwitcherView() override;
+ 
+   void ShowSpacePicker(views::View* anchor);
+-  void BeginRenameActiveSpace();
++  void RenameSpaceFromHeading(const std::string& id, const std::u16string& name);
+ 
+   // SpaceModel::Observer:
+   void OnSpaceAdded(const SpaceId& id) override;
+diff --git a/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc b/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc
+index e794a3c..cab4055 100644
+--- a/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc
++++ b/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc
+@@ -104,7 +104,8 @@ void SpaceTabVisibilityController::UpdateSpaceHeading() {
+     const auto& icon = space->icon();
+     strip->SetSpaceHeading((icon.empty() ? std::u16string()
+                                           : base::UTF8ToUTF16(icon) + u"  ") +
+-                           model_->DisplayName(space->id()));
++                           model_->DisplayName(space->id()),
++                           base::UTF8ToUTF16(space->name()), space->id().ToString());
+   }
+ }
+ 
+diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_view.cc b/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
+index 7125db9..21fa778 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
+@@ -354,7 +354,8 @@ void TabStripView::ConfigureSpaceRows(
+ }
+ 
+ void TabStripView::SetSpaceHeadingActions(
+-    base::RepeatingCallback<void(views::View*)> menu, base::RepeatingClosure edit) {
++    base::RepeatingCallback<void(views::View*)> menu,
++    base::RepeatingCallback<void(const std::string&, const std::u16string&)> edit) {
+   space_heading_menu_ = std::move(menu);
+   space_heading_edit_ = std::move(edit);
+   if (unpinned_tabs_container_view_) {
+@@ -362,10 +363,14 @@ void TabStripView::SetSpaceHeadingActions(
+   }
+ }
+ 
+-void TabStripView::SetSpaceHeading(const std::u16string& text) {
++void TabStripView::SetSpaceHeading(const std::u16string& text,
++                                   const std::u16string& name,
++                                   const std::string& id) {
+   space_heading_ = text;
++  space_heading_name_ = name;
++  space_heading_id_ = id;
+   if (unpinned_tabs_container_view_) {
+-    unpinned_tabs_container_view_->SetSpaceHeading(text);
++    unpinned_tabs_container_view_->SetSpaceHeading(text, name, id);
+   }
+ }
+ 
+diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_view.h b/chrome/browser/ui/views/tabs/common/tab_strip_view.h
+index 896955b..b4b1c12 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_strip_view.h
++++ b/chrome/browser/ui/views/tabs/common/tab_strip_view.h
+@@ -56,9 +56,10 @@ class TabStripView final : public views::View,
+   void ConfigureSpaceRows(base::RepeatingCallback<bool(const views::View*)> is_pin,
+                           base::RepeatingClosure clear,
+                           base::RepeatingClosure new_tab);
+-  void SetSpaceHeading(const std::u16string& text);
++  void SetSpaceHeading(const std::u16string& text, const std::u16string& name,
++                       const std::string& id);
+   void SetSpaceHeadingActions(base::RepeatingCallback<void(views::View*)> menu,
+-                              base::RepeatingClosure edit);
++                              base::RepeatingCallback<void(const std::string&, const std::u16string&)> edit);
+   bool HasSpaceRows() const { return !space_new_tab_.is_null(); }
+ 
+   PinnedTabContainerView* GetPinnedTabsContainer() const;
+@@ -207,8 +208,10 @@ class TabStripView final : public views::View,
+   base::RepeatingClosure space_clear_;
+   base::RepeatingClosure space_new_tab_;
+   std::u16string space_heading_;
++  std::u16string space_heading_name_;
++  std::string space_heading_id_;
+   base::RepeatingCallback<void(views::View*)> space_heading_menu_;
+-  base::RepeatingClosure space_heading_edit_;
++  base::RepeatingCallback<void(const std::string&, const std::u16string&)> space_heading_edit_;
+   raw_ptr<views::ScrollView> unpinned_tabs_scroll_view_ = nullptr;
+   raw_ptr<UnpinnedTabContainerView> unpinned_tabs_container_view_ = nullptr;
+   raw_ptr<HorizontalTabStripOverflowIndicatorView>
+diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+index 4c51902..c7642f6 100644
 --- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
-@@ -11,6 +11,8 @@
- #include "ui/views/border.h"
- #include "ui/views/controls/button/label_button.h"
- #include "ui/views/controls/label.h"
-+#include "ui/views/controls/textfield/textfield.h"
-+#include "ui/views/controls/textfield/textfield_controller.h"
- #include "ui/views/controls/separator.h"
- 
- #include <algorithm>
-@@ -79,7 +81,7 @@
+@@ -75,7 +75,7 @@ class SpaceHeadingNameButton : public views::LabelButton {
  BEGIN_METADATA(SpaceHeadingNameButton)
  END_METADATA
  
@@ -18,12 +128,10 @@
    METADATA_HEADER(SpaceHeadingRow, views::View)
   public:
    SpaceHeadingRow() {
-@@ -98,16 +100,32 @@
+@@ -94,16 +94,32 @@ class SpaceHeadingRow : public views::View {
      edit_->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 8)));
      edit_->SetTooltipText(u"Rename Space");
      edit_->SetVisible(false);
--  }
--  void SetText(const std::u16string& text) { name_->SetText(text); }
 +    editor_ = AddChildView(std::make_unique<views::Textfield>());
 +    editor_->set_controller(this);
 +    editor_->GetViewAccessibility().SetName(u"Space name");
@@ -35,7 +143,8 @@
 +    space_id_ = id;
 +    space_name_ = name;
 +    name_->SetText(text);
-+  }
+   }
+-  void SetText(const std::u16string& text) { name_->SetText(text); }
    void SetActions(base::RepeatingCallback<void(views::View*)> menu,
 -                  base::RepeatingClosure edit) {
 +                  base::RepeatingCallback<void(const std::string&, const std::u16string&)> edit) {
@@ -55,7 +164,7 @@
    }
    void OnMouseExited(const ui::MouseEvent& event) override {
      views::View::OnMouseExited(event);
-@@ -120,13 +138,41 @@
+@@ -116,13 +132,41 @@ class SpaceHeadingRow : public views::View {
                                      std::max(0, width() - edit_width));
      name_->SetBounds(0, 0, name_width, height());
      edit_->SetBounds(width() - edit_width, 0, edit_width, height());
@@ -99,31 +208,11 @@
  };
  BEGIN_METADATA(SpaceHeadingRow)
  END_METADATA
-@@ -515,15 +561,18 @@
-   InvalidateLayout();
- }
- 
--void UnpinnedTabContainerView::SetSpaceHeading(const std::u16string& text) {
-+void UnpinnedTabContainerView::SetSpaceHeading(const std::u16string& text,
-+                                                 const std::u16string& name,
-+                                                 const std::string& id) {
-   if (space_heading_) {
--    static_cast<SpaceHeadingRow*>(space_heading_.get())->SetText(text);
-+    static_cast<SpaceHeadingRow*>(space_heading_.get())->SetText(text, name, id);
-     InvalidateLayout();
-   }
- }
- 
- void UnpinnedTabContainerView::SetSpaceHeadingActions(
--    base::RepeatingCallback<void(views::View*)> menu, base::RepeatingClosure edit) {
-+    base::RepeatingCallback<void(views::View*)> menu,
-+    base::RepeatingCallback<void(const std::string&, const std::u16string&)> edit) {
-   if (space_heading_) {
-     static_cast<SpaceHeadingRow*>(space_heading_.get())->SetActions(
-         std::move(menu), std::move(edit));
+diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
+index db8fdca..7490e32 100644
 --- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
 +++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
-@@ -83,9 +83,10 @@
+@@ -81,9 +81,10 @@ class UnpinnedTabContainerView
                            base::RepeatingClosure new_tab,
                            const std::u16string& heading);
    void SetFolderSpace(PrefService* prefs, const std::string& space);
@@ -136,116 +225,3 @@
  
    // TabCollectionAnimatingLayoutManager::Delegate:
    bool IsDragging() const override;
---- a/chrome/browser/ui/views/tabs/common/tab_strip_view.h
-+++ b/chrome/browser/ui/views/tabs/common/tab_strip_view.h
-@@ -53,9 +53,10 @@
-   void ConfigureSpaceRows(base::RepeatingCallback<bool(const views::View*)> is_pin,
-                           base::RepeatingClosure clear,
-                           base::RepeatingClosure new_tab);
--  void SetSpaceHeading(const std::u16string& text);
-+  void SetSpaceHeading(const std::u16string& text, const std::u16string& name,
-+                       const std::string& id);
-   void SetSpaceHeadingActions(base::RepeatingCallback<void(views::View*)> menu,
--                              base::RepeatingClosure edit);
-+                              base::RepeatingCallback<void(const std::string&, const std::u16string&)> edit);
-   bool HasSpaceRows() const { return !space_new_tab_.is_null(); }
- 
-   PinnedTabContainerView* GetPinnedTabsContainer() const;
-@@ -203,8 +204,10 @@
-   base::RepeatingClosure space_clear_;
-   base::RepeatingClosure space_new_tab_;
-   std::u16string space_heading_;
-+  std::u16string space_heading_name_;
-+  std::string space_heading_id_;
-   base::RepeatingCallback<void(views::View*)> space_heading_menu_;
--  base::RepeatingClosure space_heading_edit_;
-+  base::RepeatingCallback<void(const std::string&, const std::u16string&)> space_heading_edit_;
-   raw_ptr<views::ScrollView> unpinned_tabs_scroll_view_ = nullptr;
-   raw_ptr<UnpinnedTabContainerView> unpinned_tabs_container_view_ = nullptr;
-   raw_ptr<HorizontalTabStripOverflowIndicatorView>
---- a/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
-+++ b/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
-@@ -347,7 +347,8 @@
- }
- 
- void TabStripView::SetSpaceHeadingActions(
--    base::RepeatingCallback<void(views::View*)> menu, base::RepeatingClosure edit) {
-+    base::RepeatingCallback<void(views::View*)> menu,
-+    base::RepeatingCallback<void(const std::string&, const std::u16string&)> edit) {
-   space_heading_menu_ = std::move(menu);
-   space_heading_edit_ = std::move(edit);
-   if (unpinned_tabs_container_view_) {
-@@ -355,10 +356,14 @@
-   }
- }
- 
--void TabStripView::SetSpaceHeading(const std::u16string& text) {
-+void TabStripView::SetSpaceHeading(const std::u16string& text,
-+                                   const std::u16string& name,
-+                                   const std::string& id) {
-   space_heading_ = text;
-+  space_heading_name_ = name;
-+  space_heading_id_ = id;
-   if (unpinned_tabs_container_view_) {
--    unpinned_tabs_container_view_->SetSpaceHeading(text);
-+    unpinned_tabs_container_view_->SetSpaceHeading(text, name, id);
-   }
- }
- 
-@@ -782,6 +787,7 @@
-     if (HasSpaceRows()) {
-       container->ConfigureSpaceRows(is_space_pin_, space_clear_, space_new_tab_,
-                                     space_heading_);
-+      container->SetSpaceHeading(space_heading_, space_heading_name_, space_heading_id_);
-       container->SetSpaceHeadingActions(space_heading_menu_, space_heading_edit_);
-     }
-     return unpinned_tabs_scroll_view_->SetContents(std::move(view));
---- a/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc
-+++ b/chrome/browser/ui/views/spaces/space_tab_visibility_controller.cc
-@@ -104,7 +104,8 @@
-     const auto& icon = space->icon();
-     strip->SetSpaceHeading((icon.empty() ? std::u16string()
-                                           : base::UTF8ToUTF16(icon) + u"  ") +
--                           model_->DisplayName(space->id()));
-+                           model_->DisplayName(space->id()),
-+                           base::UTF8ToUTF16(space->name()), space->id().ToString());
-   }
- }
- 
---- a/chrome/browser/ui/views/spaces/space_switcher_view.h
-+++ b/chrome/browser/ui/views/spaces/space_switcher_view.h
-@@ -65,7 +65,7 @@
-   ~SpaceSwitcherView() override;
- 
-   void ShowSpacePicker(views::View* anchor);
--  void BeginRenameActiveSpace();
-+  void RenameSpaceFromHeading(const std::string& id, const std::u16string& name);
- 
-   // SpaceModel::Observer:
-   void OnSpaceAdded(const SpaceId& id) override;
---- a/chrome/browser/ui/views/spaces/space_switcher_view.cc
-+++ b/chrome/browser/ui/views/spaces/space_switcher_view.cc
-@@ -814,8 +814,10 @@
-                           views::MenuAnchorPosition::kTopLeft, ui::mojom::MenuSourceType::kMouse);
- }
- 
--void SpaceSwitcherView::BeginRenameActiveSpace() {
--  BeginRename(model_->active_id());
-+void SpaceSwitcherView::RenameSpaceFromHeading(const std::string& id,
-+                                               const std::u16string& name) {
-+  if (model_->active_id().ToString() == id)
-+    model_->SetSpaceName(model_->active_id(), base::UTF16ToUTF8(name));
- }
- 
- void SpaceSwitcherView::BeginRename(const SpaceId& id) {
---- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-+++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-@@ -1054,7 +1054,7 @@
-       static_cast<TabStripView*>(tab_strip_view())->SetSpaceHeadingActions(
-           base::BindRepeating(&spaces::SpaceSwitcherView::ShowSpacePicker,
-                               base::Unretained(space_switcher_.get())),
--          base::BindRepeating(&spaces::SpaceSwitcherView::BeginRenameActiveSpace,
-+          base::BindRepeating(&spaces::SpaceSwitcherView::RenameSpaceFromHeading,
-                               base::Unretained(space_switcher_.get())));
-     }
-     // The container itself stays: it is the flexible spacer that keeps the

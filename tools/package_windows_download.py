@@ -18,6 +18,16 @@ BOOTSTRAP = ("install_windows.py", "windows_browser_registration.py", "windows_s
              "windows_uninstall_registration.py")
 
 
+def check_runtime_paths(inventory, version):
+    # Compare names separately from the receipt, which comes from the build machine.
+    baseline = ROOT / "tools/distribution/windows-runtime-paths.txt"
+    expected = set(baseline.read_text(encoding="utf-8").splitlines())
+    actual = set(inventory)
+    if actual != expected or f"{version}.manifest" not in actual:
+        raise ValueError(f"Unreviewed runtime inventory ({len(actual - expected)} extra, "
+                         f"{len(expected - actual)} missing). Review paths before packaging.")
+
+
 def append_runtime(bundle, installed, manifest):
     for name, record in sorted(manifest.items()):
         rel = Path(name)
@@ -39,7 +49,16 @@ def installer_icon_argument():
     return f"/win32icon:{INSTALLER_ICON}"
 
 
-def package(receipt_file, output):
+def check_credits(installed):
+    page = installed / "licenses/chromium-credits.html"
+    if not page.is_file():
+        raise ValueError("Missing Chromium credits. Rebuild with generate_about_credits = true")
+    text = page.read_bytes()
+    if b'class="product"' not in text or b'class="license"' not in text:
+        raise ValueError("Chromium credits are incomplete. Rebuild with generate_about_credits = true")
+
+
+def package(receipt_file, output, *, sign_setup=None):
     receipt = json.loads(receipt_file.read_bytes())
     executable = full_path(receipt["executable"])
     installed = executable.parent
@@ -49,12 +68,13 @@ def package(receipt_file, output):
     if version != receipt["version"] or identity != receipt["sha256"]:
         raise ValueError("Installed version or manifest does not match the receipt")
     inventory = json.loads(raw_inventory)
+    check_runtime_paths(inventory, version)
     required = {"chrome.exe", "chrome.dll", "notification_helper.exe", "arc-importer/pythonw.exe",
                 "arc-importer/LICENSE.txt", "licenses/LICENSE", "licenses/LICENSE.chromium",
-                "Uninstall Browsr.ps1"}
+                "Uninstall Browsr.ps1", "licenses/chromium-credits.html"}
     if not required.issubset(inventory):
         raise ValueError("Installed runtime is missing required browser, installer or license files")
-    rev = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    check_credits(installed)
     output.mkdir(parents=True, exist_ok=True)
     target = output / f"Browsr-{version}-{identity[:12]}-windows-x64.zip"
     setup = target.with_suffix(".exe")
@@ -64,7 +84,7 @@ def package(receipt_file, output):
     with tempfile.TemporaryDirectory(dir=output) as temp:
         staging = Path(temp)
         corresponding = staging / "Browsr-source.zip"
-        archive_source(ROOT, corresponding)
+        rev = archive_source(ROOT, corresponding)
         archive = staging / target.name
         with zipfile.ZipFile(archive, "x", zipfile.ZIP_DEFLATED, compresslevel=3) as bundle:
             append_runtime(bundle, installed, inventory)
@@ -100,6 +120,8 @@ def package(receipt_file, output):
                         f"/resource:{archive.name},Browsr.zip", f"/out:{setup.name}", metadata.name,
                         ROOT / "tools/distribution/windows_setup.cs"], cwd=staging, check=True)
         executable_installer = staging / setup.name
+        if sign_setup:
+            sign_setup(executable_installer)
         checksum_temp = staging / checksum_file.name
         checksum_temp.write_text("".join(f"{digest(item)}  {item.name}\n" for item in
                                          (executable_installer, archive)), encoding="ascii")

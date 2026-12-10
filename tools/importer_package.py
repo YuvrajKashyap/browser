@@ -6,7 +6,7 @@ import zipfile
 
 
 MODULES = ("arc_appearance", "arc_easels", "arc_history_transfer", "arc_icons", "arc_import", "arc_markdown", "arc_migrate",
-           "arc_migrate_window", "arc_profiles", "arc_snapshot", "arc_transfer")
+           "arc_migrate_window", "arc_profiles", "arc_sites", "arc_snapshot", "arc_transfer")
 
 
 def write_zip(path, entries):
@@ -42,6 +42,10 @@ def importer_files(scratch):
             files[bundle / "DLLs" / source.name] = source
     for component, release in (("tcl", tkinter.TclVersion), ("tk", tkinter.TkVersion)):
         directory = root / "tcl" / f"{component}{release}"
+        # Official Windows Tcl/Tk 9 embeds its scripts in signed DLLs via zipfs.
+        if release == 9.0 and all((root / "DLLs" / n).is_file()
+                                  for n in ("tcl90.dll", "tcl9tk90.dll")):
+            continue
         if not directory.is_dir():
             raise FileNotFoundError(f"Missing Tcl/Tk installation: {directory}")
         for source in directory.rglob("*"):
@@ -69,8 +73,11 @@ def importer_files(scratch):
 from pathlib import Path
 import sys
 root = Path(sys.executable).resolve().parent
-os.environ["TCL_LIBRARY"] = str(root / "tcl" / "tcl{tkinter.TclVersion}")
-os.environ["TK_LIBRARY"] = str(root / "tcl" / "tk{tkinter.TkVersion}")
+for key in ("TCL_LIBRARY", "TK_LIBRARY", "TCLLIBPATH"):
+    os.environ.pop(key, None)
+if (root / "tcl").is_dir():
+    os.environ["TCL_LIBRARY"] = str(root / "tcl" / "tcl{tkinter.TclVersion}")
+    os.environ["TK_LIBRARY"] = str(root / "tcl" / "tk{tkinter.TkVersion}")
 from tools.arc_migrate import main
 main()
 '''

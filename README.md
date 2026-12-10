@@ -2,7 +2,9 @@
 
 a browser for windows built on chromium, with a vertical sidebar, spaces, peek, and split view.
 
-browsr is in development and is available for windows only right now. i want to work on macos and ios once i have a permanent mac to build in xcode and debug whenever something goes wrong. there are experimental macos build and packaging notes in the repo, but there is no supported macos or ios release yet.
+**[Download Browsr for Windows x64](https://github.com/YuvrajKashyap/browser/releases/download/v159.0.8154.59-preview.1/Browsr-159.0.8154.59-62d2c3f1bf40-windows-x64.exe)** · [Release notes, ZIP and checksums](https://github.com/YuvrajKashyap/browser/releases/tag/v159.0.8154.59-preview.1)
+
+This first public preview is unsigned. Windows may show an unknown-publisher warning. The download runs on x64 Windows. macOS and iOS builds are still in development.
 
 [install](#install) · [get started](#get-started) · [coming from arc](#coming-from-arc) · [build from source](#build-from-source) · [back up your workspace](#back-up-a-browsr-workspace-on-windows)
 
@@ -10,9 +12,7 @@ browsr is in development and is available for windows only right now. i want to 
 
 ### windows
 
-there isn't a published browsr download yet. you can [check the releases page](https://github.com/YuvrajKashyap/browser/releases) for a future release. until one is published, installing browsr means building it yourself or getting a build from someone you trust.
-
-if you already have a browsr windows package:
+Download the installer above. To verify it, compare its SHA-256 with the checksum file on the release page.
 
 1. open **Install Browsr**. if you have the zip instead, extract it and open **Install Browsr.cmd**.
 2. follow the installer prompt, then open **Browsr** from the start menu.
@@ -65,7 +65,7 @@ Use a dedicated checkout following the [Chromium Windows build instructions](htt
         git apply "$browsr/patches/$name"
         if ($LASTEXITCODE) { throw "Failed to apply $name" }
     }
-    gn gen out/Browsr
+    gn gen out/Browsr --args="generate_about_credits=true is_debug=false is_component_build=false symbol_level=0"
     autoninja -j 4 -C out/Browsr chrome notification_helper
 
 The patch changes Windows product and profile names on the pinned revision. Use a disposable user-data directory for local development. The workspace patch integrates the Windows Space shortcuts and a five-card recent-tab switcher into Chromium keyboard dispatch. Its browser tests cover Space wraparound and delayed activation on Ctrl release. The small standalone recent-tab test exercises ordering separately.
@@ -111,7 +111,11 @@ The version manifest hashes the importer, its local runtime and the licenses alo
 
 Double-click **Import Arc Workspace.cmd** from the repository. The picker detects Arc's local workspace and also accepts a saved workspace ZIP or Arc’s official Markdown export. The original workspace provides the most detail. The Windows Markdown export can group shared Favorites, pins and Today links together under “Favorites” in each Space. Browsr preserves those links as per-Space pins, including duplicates and their original order. The preview shows counts and source limitations. Choose a fresh destination. Staging saves a verified copy of the source documents and keeps live pages closed until you open the staged profile with Browsr.
 
-The optional Chromium profile import includes standard bookmarks when present and a consistent copy of browsing history and download records. Sign-ins and downloaded files require separate handling. Archive links and imported folder and split groups appear under **Other bookmarks â†’ Arc Library**. Split groups in the Library retain their member links and order. The importer maps supported two-page groups to Chromium split views. More complex layouts retain their ordered links in the Library.
+The optional Chromium profile import includes standard bookmarks when present and a consistent copy of browsing history and download records. Downloaded files require separate handling. Archive links and imported folder and split groups appear under **Other bookmarks â†’ Arc Library**. Split groups in the Library retain their member links and order. The importer maps supported two-page groups to Chromium split views. More complex layouts retain their ordered links in the Library.
+
+**Keep me signed in where possible** is off by default. Quit Arc and select its installed local folder in the Windows picker. Select your profiles, check the option and review the confirmation. Browsr creates separate profiles under %LOCALAPPDATA%/Browsr/Workspaces. Treat each folder as access to your accounts. Never share it. Compatible persistent encrypted cookies retain their original Windows protection. These profiles share the protected encryption key with Arc. Cookie values and keys stay out of the workspace ZIP and import report.
+
+The result counts copied and skipped cookies. Verify your accounts after opening each profile. App-bound, expired, plaintext and session-only cookies are skipped. Sites may still require login or verification. Passwords, passkeys, local storage, payment data and browser sync identities do not transfer. This option is unavailable for ZIP or Markdown imports.
 
 For a command-line preview and staging, run:
 

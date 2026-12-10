@@ -1,6 +1,5 @@
 """Exercise the Windows tab switcher and pinned-home action against loopback pages."""
 import argparse
-import base64
 from contextlib import ExitStack, closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
@@ -11,6 +10,7 @@ import sqlite3
 import subprocess
 import tempfile
 import threading
+import time
 from PIL import Image
 
 from tests.timed_archive_smoke import launched, wait_for
@@ -26,15 +26,24 @@ class Page(BaseHTTPRequestHandler):
 
     def do_GET(self):
         name = self.path.partition("?")[0].strip("/")
+        if name == "anchor.png":
+            # Force the initially empty icon to arrive after palette creation.
+            deadline = time.monotonic() + 30
+            while not self.server.palette_open.exists() and time.monotonic() < deadline:
+                time.sleep(.05)
+            icon = io.BytesIO()
+            Image.new("RGB", (32, 32), (253, 35, 142)).save(icon, format="PNG")
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.end_headers()
+            self.wfile.write(icon.getvalue())
+            return
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=UTF-8")
         self.end_headers()
         html = "<title>" + name + "</title>"
         if name == "AnchorHome":
-            icon = io.BytesIO()
-            Image.new("RGB", (32, 32), (253, 35, 142)).save(icon, format="PNG")
-            encoded = base64.b64encode(icon.getvalue()).decode("ascii")
-            html += f'<link rel="icon" href="data:image/png;base64,{encoded}">'
+            html += '<link rel="icon" href="/anchor.png">'
             html += '<a href="/AnchorAway">Navigate inside this pin</a>'
         self.wfile.write(html.encode())
 
@@ -93,6 +102,9 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         cleanup.callback(server.shutdown)
         root = Path(tempfile.mkdtemp(prefix="browsr-tab-switcher-", dir=args.scratch))
+        server.palette_open = root / "palette-open"
+        if args.private_mru:
+            server.palette_open.touch()
         (root / "Default").mkdir()
         base = f"http://127.0.0.1:{server.server_port}/"
         if not args.private_mru:
@@ -119,6 +131,8 @@ def main():
         proc = subprocess.Popen([str(args.executable), "--user-data-dir="+str(root),
                                  *(["--enable-features=NetworkServiceInProcess2"] if args.private_mru else []),
                                  "--force-renderer-accessibility", "--no-first-run", "--no-default-browser-check",
+                                 "--disable-features=CalculateNativeWinOcclusion",
+                                 "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
                                  "--disable-background-mode", "--disable-background-networking",
                                  "--browsr-import-workspace", "--browsr-import-launcher", "about:blank"])
         try:

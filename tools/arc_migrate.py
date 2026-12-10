@@ -23,7 +23,8 @@ from tools.arc_transfer import build_transfer
 SCOPE = ("Stages Spaces, Favorites, pins, Today tabs, folder and split groups, and supported archived links. "
          "The Library preserves folder and split order. Chromium bookmarks, history and download records "
          "are optional. Supported two-page splits reopen in native panes. More complex layouts retain their links. "
-         "Passwords, sign-ins, extensions, downloaded files and autofill require separate handling.")
+         "Compatible site cookies are optional on this PC. Some sites require sign-in again. "
+         "Passwords, extensions, downloaded files and autofill require separate handling.")
 
 
 def default_arc_folder():
@@ -149,8 +150,13 @@ def preview(source, scratch):
     return Preview(source, frozen, digest(frozen), cards, transfers, missing, folders, notes)
 
 
-def stage(frozen, destination, numbers, include_chromium=False, easels=None):
+def stage(frozen, destination, numbers, include_chromium=False, easels=None, *, sites=False):
     destination = destination.absolute()
+    if sites:
+        from tools.arc_sites import eligible, stage_sites
+        if (not eligible(frozen.source) or destination.resolve() != destination or
+                destination.parent != Path(os.environ["LOCALAPPDATA"]) / "Browsr/Workspaces"):
+            raise ValueError("Use the local Arc installation and a new private Browsr workspace.")
     if os.path.lexists(destination):
         raise FileExistsError(f"Choose a new folder. {destination} already exists.")
     if destination.resolve().is_relative_to(frozen.source):
@@ -186,6 +192,11 @@ def stage(frozen, destination, numbers, include_chromium=False, easels=None):
                                      "Use the original Arc folder or stage the workspace only.")
                 summary["chromium"] = stage_chromium_files(original, path)
                 summary["extensions_on_disk"] = extension_inventory(original)
+            if sites:
+                original = frozen.profile_folders[number - 1]
+                if not original or original.parent != frozen.source / "User Data":
+                    raise ValueError("No matching local Arc profile. Import without site data.")
+                summary["site_cookies"] = stage_sites(original, path)
             inventory = workspace_inventory(transfer, summary)
             if frozen.notes:
                 inventory += "\n" + "\n".join(frozen.notes) + "\n"

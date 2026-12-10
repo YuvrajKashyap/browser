@@ -27,7 +27,7 @@ function Find-UI($type, [string]$name = '') {
         foreach ($element in $window.FindAll($scope::Descendants,$kind)) {
             if ($type -eq $types::TabItem -and ($element.Current.Name -notmatch 'Favorite' -or
                 $element.Current.BoundingRectangle.Top -gt $window.Current.BoundingRectangle.Top + 190)) { continue }
-            if (!$element.Current.IsOffscreen -and (!$name -or $element.Current.Name -eq $name)) {
+            if (!$element.Current.IsOffscreen -and (!$name -or $element.Current.Name.TrimEnd([char]0x2026) -eq $name)) {
                 return $element
             }
         }

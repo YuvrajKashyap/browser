@@ -45,7 +45,9 @@ def check(executable, output):
         page = root / 'fixture.html'
         page.write_text('<title>Browsr monitor fixture</title><body style="background:white">monitor fixture</body>', encoding='utf-8')
         process = subprocess.Popen([str(executable), '--user-data-dir=' + str(root / 'profile'),
-                                    '--no-first-run', '--no-default-browser-check',
+                                    '--no-first-run',
+                                      '--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding',
+                                      '--no-default-browser-check',
                                     '--force-renderer-accessibility', '--window-size=1100,760', page.as_uri()])
         handle = None
         results = []

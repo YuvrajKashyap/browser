@@ -124,6 +124,11 @@ $value=$uia::FocusedElement.GetCurrentPattern([System.Windows.Automation.ValuePa
 if ($value -notmatch '/AnchorHome$') { throw 'Ctrl+L did not prefill the current address' }
 Tap 27
 Expect-Page 'AnchorHome'
+[void](Wait-Until {
+    $focused = $uia::FocusedElement
+    $focused -and $focused.Current.ProcessId -eq $BrowserProcessId -and
+        $focused.Current.ControlType -ne $types::Edit
+} 'Escape did not return focus from the address editor')
 Chord 84
 [void](Wait-Until { $uia::FocusedElement.Current.ControlType -eq $types::Edit } 'Ctrl+T did not focus the command field')
 $fieldBox=$uia::FocusedElement.Current.BoundingRectangle
@@ -148,6 +153,7 @@ if ($orderedRows[0].Current.Name -notlike 'AnchorHome*' -or
 $offset=($panelBox.Left+$panelBox.Width/2)-($windowBox.Left+$windowBox.Width/2)
 Write-Output "Command field '$($uia::FocusedElement.Current.Name)' at $fieldBox in window $windowBox (horizontal center offset $offset px)"
 if ($CommandCapture) {
+    New-Item -ItemType File -Path (Join-Path (Split-Path $CommandCapture) 'palette-open') | Out-Null
     $capture = @'
 import ctypes
 import sys
@@ -219,7 +225,7 @@ Expect-Page 'AnchorHome'
 Tap 40
 Tap 13
 Expect-Page 'Recent7'
-if ((@(Tabs)).Count -ne 9) {throw 'Switch to an address match duplicated an open tab'}
+if ((@(Tabs)).Count -ne 9) {throw "Unexpected tabs after switch: $((Tabs | ForEach-Object {$_.Current.Name}) -join ' | ')"}
 Chord 84
 [void](Wait-Until { $uia::FocusedElement.Current.ControlType -eq $types::Edit } 'Command field did not reopen')
 Tap 9

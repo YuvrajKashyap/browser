@@ -1,7 +1,64 @@
+diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+index 065beaa..5abd515 100644
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+@@ -159,7 +159,7 @@ class SidebarNewTabButton : public views::LabelButton {
+   METADATA_HEADER(SidebarNewTabButton, views::LabelButton)
+  public:
+   explicit SidebarNewTabButton(base::RepeatingCallback<void(bool)> highlight)
+-      : views::LabelButton(PressedCallback(), u"\uff0b   New Tab"),
++      : views::LabelButton(PressedCallback(), u"New Tab"),
+         highlight_(std::move(highlight)) {
+     label()->SetFontList(gfx::FontList({"Segoe UI"}, gfx::Font::NORMAL, 14,
+                                       gfx::Font::Weight::NORMAL));
+@@ -193,6 +193,14 @@ class SidebarNewTabButton : public views::LabelButton {
+   }
+   void OnPaintBackground(gfx::Canvas* canvas) override {
+     views::LabelButton::OnPaintBackground(canvas);
++    // Keep the thin plus at the same optical size across system fonts.
++    const int center_x = GetMirroredXInView(15);
++    const int center_y = height() / 2;
++    const SkColor color = label()->GetEnabledColor();
++    canvas->DrawLine(gfx::Point(center_x - 7, center_y),
++                     gfx::Point(center_x + 7, center_y), color);
++    canvas->DrawLine(gfx::Point(center_x, center_y - 7),
++                     gfx::Point(center_x, center_y + 7), color);
+     if (!highlighted_ || width() < 120) {
+       return;
+     }
+diff --git a/chrome/browser/ui/views/toolbar/reload_button.cc b/chrome/browser/ui/views/toolbar/reload_button.cc
+index ce66761..937f600 100644
+--- a/chrome/browser/ui/views/toolbar/reload_button.cc
++++ b/chrome/browser/ui/views/toolbar/reload_button.cc
+@@ -14,7 +14,9 @@
+ #include "chrome/browser/external_protocol/external_protocol_handler.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/themes/theme_properties.h"
++#include "chrome/browser/ui/browser_commands.h"
+ #include "chrome/browser/ui/browser_element_identifiers.h"
++#include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/browser/ui/view_ids.h"
+ #include "chrome/browser/ui/waap/initial_webui_metrics_dispatcher.h"
+@@ -111,8 +113,11 @@ void ReloadButton::ChangeMode(Mode mode, bool force) {
+     double_click_timer_.Stop();
+     mode_switch_timer_.Stop();
+     SetVisibleMode(mode);
+-    SetEnabled(mode == Mode::kStop || !command_updater_ ||
+-               command_updater_->IsCommandEnabled(IDC_RELOAD));
++    auto* frame = GetWidget() ? BrowserView::GetBrowserViewForNativeWindow(
++                                    GetWidget()->GetNativeWindow()) : nullptr;
++    const bool page_available = !frame || chrome::CanReload(frame->browser());
++    SetEnabled(page_available && (mode == Mode::kStop || !command_updater_ ||
++                                  command_updater_->IsCommandEnabled(IDC_RELOAD)));
+ 
+     // We want to disable the button if we're preventing a change from stop to
+     // reload due to hovering, but not if we're preventing a change from
 diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+index 6a0924c..526d013 100644
 --- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
 +++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
-@@ -1271,10 +1271,14 @@
+@@ -1249,10 +1249,14 @@ void ToolbarView::AnimationProgressed(const gfx::Animation* animation) {
  }
  
  void ToolbarView::Update(WebContents* tab) {
@@ -19,7 +76,7 @@ diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui
    }
    if (location_bar_) {
      location_bar_->Update(tab);
-@@ -1460,6 +1464,10 @@
+@@ -1438,6 +1442,10 @@ void ToolbarView::EnabledStateChangedForCommand(int id, bool enabled) {
    auto it = std::ranges::find_if(
        kButtons, [id](views::Button* b) { return b && b->tag() == id; });
    if (it != kButtons.end()) {
@@ -30,66 +87,3 @@ diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui
      (*it)->SetEnabled(enabled);
    }
  }
-diff --git a/chrome/browser/ui/views/toolbar/reload_button.cc b/chrome/browser/ui/views/toolbar/reload_button.cc
---- a/chrome/browser/ui/views/toolbar/reload_button.cc
-+++ b/chrome/browser/ui/views/toolbar/reload_button.cc
-@@ -14,7 +14,9 @@
- #include "chrome/browser/external_protocol/external_protocol_handler.h"
- #include "chrome/browser/profiles/profile.h"
- #include "chrome/browser/themes/theme_properties.h"
-+#include "chrome/browser/ui/browser_commands.h"
- #include "chrome/browser/ui/browser_element_identifiers.h"
-+#include "chrome/browser/ui/views/frame/browser_view.h"
- #include "chrome/browser/ui/ui_features.h"
- #include "chrome/browser/ui/view_ids.h"
- #include "chrome/browser/ui/waap/initial_webui_metrics_dispatcher.h"
-@@ -111,8 +113,11 @@
-     double_click_timer_.Stop();
-     mode_switch_timer_.Stop();
-     SetVisibleMode(mode);
--    SetEnabled(mode == Mode::kStop || !command_updater_ ||
--               command_updater_->IsCommandEnabled(IDC_RELOAD));
-+    auto* frame = GetWidget() ? BrowserView::GetBrowserViewForNativeWindow(
-+                                    GetWidget()->GetNativeWindow()) : nullptr;
-+    const bool page_available = !frame || chrome::CanReload(frame->browser());
-+    SetEnabled(page_available && (mode == Mode::kStop || !command_updater_ ||
-+                                  command_updater_->IsCommandEnabled(IDC_RELOAD)));
- 
-     // We want to disable the button if we're preventing a change from stop to
-     // reload due to hovering, but not if we're preventing a change from
-diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
---- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
-+++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
-@@ -162,7 +162,7 @@
-   METADATA_HEADER(SidebarNewTabButton, views::LabelButton)
-  public:
-   explicit SidebarNewTabButton(base::RepeatingCallback<void(bool)> highlight)
--      : views::LabelButton(PressedCallback(), u"\uff0b   New Tab"),
-+      : views::LabelButton(PressedCallback(), u"New Tab"),
-         highlight_(std::move(highlight)) {
-     label()->SetFontList(gfx::FontList({"Segoe UI"}, gfx::Font::NORMAL, 14,
-                                       gfx::Font::Weight::NORMAL));
-@@ -196,6 +196,14 @@
-   }
-   void OnPaintBackground(gfx::Canvas* canvas) override {
-     views::LabelButton::OnPaintBackground(canvas);
-+    // Keep the thin plus at the same optical size across system fonts.
-+    const int center_x = GetMirroredXInView(15);
-+    const int center_y = height() / 2;
-+    const SkColor color = label()->GetEnabledColor();
-+    canvas->DrawLine(gfx::Point(center_x - 7, center_y),
-+                     gfx::Point(center_x + 7, center_y), color);
-+    canvas->DrawLine(gfx::Point(center_x, center_y - 7),
-+                     gfx::Point(center_x, center_y + 7), color);
-     if (!highlighted_ || width() < 120) {
-       return;
-     }
-@@ -354,7 +362,7 @@
-     button->SetHorizontalAlignment(gfx::ALIGN_LEFT);
-     button->SetTextSubpixelRenderingEnabled(false);
-     button->SetEnabledTextColors(kColorTabForegroundInactiveFrameActive);
--    button->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 8)));
-+    button->SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(0, 36, 0, 8)));
-     button->SetPaintToLayer();
-     button->layer()->SetFillsBoundsOpaquely(false);
-     button->layer()->SetOpacity(0.50f);
