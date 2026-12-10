@@ -2,7 +2,9 @@
 
 a browser for windows built on chromium, with a vertical sidebar, spaces, peek, and split view.
 
-browsr is in development and is available for windows only right now. i want to work on macos and ios once i have a permanent mac to build in xcode and debug whenever something goes wrong. there are experimental macos build and packaging notes in the repo, but there is no supported macos or ios release yet.
+**[Download Browsr for Windows x64](https://github.com/YuvrajKashyap/browser/releases/download/v159.0.8154.59-preview.1/Browsr-159.0.8154.59-62d2c3f1bf40-windows-x64.exe)** · [Release notes, ZIP and checksums](https://github.com/YuvrajKashyap/browser/releases/tag/v159.0.8154.59-preview.1)
+
+This first public preview is unsigned. Windows may show an unknown-publisher warning. The download runs on x64 Windows. macOS and iOS builds are still in development.
 
 [install](#install) · [get started](#get-started) · [coming from arc](#coming-from-arc) · [build from source](#build-from-source) · [back up your workspace](#back-up-a-browsr-workspace-on-windows)
 
@@ -10,9 +12,7 @@ browsr is in development and is available for windows only right now. i want to 
 
 ### windows
 
-there isn't a published browsr download yet. you can [check the releases page](https://github.com/YuvrajKashyap/browser/releases) for a future release. until one is published, installing browsr means building it yourself or getting a build from someone you trust.
-
-if you already have a browsr windows package:
+Download the installer above. To verify it, compare its SHA-256 with the checksum file on the release page.
 
 1. open **Install Browsr**. if you have the zip instead, extract it and open **Install Browsr.cmd**.
 2. follow the installer prompt, then open **Browsr** from the start menu.
